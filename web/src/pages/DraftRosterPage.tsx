@@ -23,6 +23,13 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   // Review sections follow the loaded revision: any edit, generation result or conflict reload re-reads them.
   const rosterId = state.roster?.value.rosterId, etag = state.roster?.etag, revision = state.roster?.value.revision
   const showReadiness = !!state.ward && !state.loading && state.noDraft
+  // Refresh re-reads the review sections too, even for an unchanged revision (e.g. after a failed check).
+  const refresh = async () => {
+    await store.reload()
+    const s = store.getSnapshot(), r = s.roster
+    if (r) void review.load(r.value.rosterId, r.etag, r.value.revision, true)
+    else if (s.ward && s.noDraft) void review.loadWard()
+  }
   useEffect(() => {
     if (rosterId && etag && revision !== undefined) void review.load(rosterId, etag, revision)
     else if (showReadiness) void review.loadWard()
@@ -40,7 +47,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
         <label className="off-month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
         <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
-        <button type="button" disabled={state.busy || state.loading || running} onClick={() => void store.reload()}>새로고침</button>
+        <button type="button" disabled={state.busy || state.loading || running} onClick={() => void refresh()}>새로고침</button>
       </div>
       {state.loading && <p role="status">초안을 불러오고 있어요…</p>}
       {state.busy && <p role="status">처리 중이에요. 잠시 기다려 주세요.</p>}
@@ -68,7 +75,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
       {reviewState.published && <section className="card draft-published" aria-label="확정 결과">
         <h2>{reviewState.published.month} 근무표를 공개했어요</h2>
         <p>공개 revision {reviewState.published.revision}. 간호사 달력에서 공개된 내용을 확인해 주세요. 이후 수정은 새 초안을 만들어 다시 확정해요.</p>
-        <div className="actions"><Link className="button" to={`/wards/${encodeURIComponent(wardId)}/published-roster`}>공개 근무표 보기</Link><button type="button" className="secondary" onClick={() => review.clearPublished()}>닫기</button></div>
+        <div className="actions"><Link className="button" to={`/wards/${encodeURIComponent(wardId)}/published-roster?${new URLSearchParams({ month: reviewState.published.month })}`}>공개 근무표 보기</Link><button type="button" className="secondary" onClick={() => review.clearPublished()}>닫기</button></div>
       </section>}
       {showReadiness && <ReadinessCard state={reviewState} />}
       {state.roster && <DraftContent state={state} store={store} locked={locked || state.conflict} running={running} />}

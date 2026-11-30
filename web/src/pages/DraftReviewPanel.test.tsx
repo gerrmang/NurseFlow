@@ -54,7 +54,7 @@ it('confirms only after each item is checked and then shows the published result
   await user.click(within(screen.getByRole('group', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
   const result = await screen.findByRole('region', { name: '확정 결과' })
   expect(result).toHaveTextContent('공개 revision 2')
-  expect(within(result).getByRole('link', { name: '공개 근무표 보기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/published-roster`)
+  expect(within(result).getByRole('link', { name: '공개 근무표 보기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/published-roster?month=${app.draft.month}`)
   expect(app.draft.published).toBe(true)
   expect(app.draft.requests.filter(r => r.path.endsWith('/confirm'))).toHaveLength(1)
 })
@@ -111,4 +111,14 @@ it('keeps the confirm recovery after a reload shows the draft already published'
   expect(await screen.findByRole('region', { name: '확정 결과' })).toHaveTextContent('공개 revision 2')
   expect(screen.queryByRole('region', { name: '확정 결과 확인 필요' })).toBeNull()
   await waitFor(() => expect(screen.getByRole('button', { name: '다음 달' })).toBeEnabled())
+})
+
+it('re-reads a failed confirmation check on refresh even when the revision is unchanged', async () => {
+  const app = setup(); const user = userEvent.setup()
+  app.draft.failures.push({ match: '/confirmation-check', status: 500, body: { code: 'INTERNAL_ERROR' } })
+  expect(await screen.findByText('확정 전 확인 항목을 불러오지 못해 확정할 수 없어요. 새로고침해 주세요.')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '새로고침' }))
+  const card = await screen.findByRole('region', { name: '확정 전 확인' })
+  expect(within(card).getByRole('button', { name: '확정하고 공개' })).toBeDisabled()
+  expect(within(card).getByRole('checkbox', { name: /일반 미충원 모두 확인/ })).toBeInTheDocument()
 })
