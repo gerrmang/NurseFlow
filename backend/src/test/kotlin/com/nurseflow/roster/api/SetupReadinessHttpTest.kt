@@ -157,4 +157,24 @@ class SetupReadinessHttpTest : ApiTestBase() {
         assertEquals("COMPLETE", item(precheck, "NIGHT_POLICY").get("status").asString())
         assertEquals("COMPLETE", item(precheck, "NIGHT_DEDICATED").get("status").asString())
     }
+
+    @Test
+    fun `saving the default night policy on a new ward marks it as set`() {
+        val ward = insertWard()
+        val (admin, token) = userToken()
+        grant(ward, admin, "WARD_ADMIN")
+        val policyPath = "/api/v1/wards/$ward/night-policy"
+        val initial = http.get(policyPath, token)
+        val defaults = mapOf(
+            "sofNightThreshold" to 6, "sofDays" to 1, "dedicatedHeadcount" to 2, "dedicatedRotationMonths" to 3,
+            "dedicatedMinNights" to 15,
+        )
+        val saved = http.put(policyPath, defaults, token, mapOf("If-Match" to initial.header("ETag")!!))
+        assertEquals(200, saved.status, saved.body)
+        assertEquals("\"policy-1\"", saved.header("ETag"))
+        val readiness = http.get("/api/v1/wards/$ward/setup-readiness", token).json!!
+        assertEquals("COMPLETE", item(readiness, "NIGHT_POLICY").get("status").asString())
+        // Once saved, the same values again change nothing.
+        assertEquals(saved.header("ETag"), http.put(policyPath, defaults, token, mapOf("If-Match" to saved.header("ETag")!!)).header("ETag"))
+    }
 }
