@@ -119,4 +119,62 @@ class SetupReadinessHttpTest : ApiTestBase() {
             token, idem() + ("If-Match" to saved.header("ETag")!!))
         assertEquals(202, started.status, started.body)
     }
+
+    @Test
+    fun `night policy default and dedicated terms of the month are notices`() {
+        val ward = insertWard()
+        val (admin, token) = userToken()
+        grant(ward, admin, "WARD_ADMIN")
+        shiftType(ward, "N", "NIGHT", "22:00:00", "07:30:00", true)
+        val team = team(ward, "가상 A팀", 1)
+        val first = memberNurse(ward, team, senior = true)
+        val second = memberNurse(ward, team, senior = false)
+
+        val wardPath = "/api/v1/wards/$ward/setup-readiness"
+        assertEquals("DEFAULT", item(http.get(wardPath, token).json!!, "NIGHT_POLICY").get("status").asString())
+
+        val created = http.post("/api/v1/wards/$ward/rosters", mapOf("month" to "2027-01"), token, idem())
+        val precheckPath = "/api/v1/rosters/${created.json!!.get("rosterId").asString()}/generation-precheck"
+        val none = item(http.get(precheckPath, token).json!!, "NIGHT_DEDICATED")
+        assertEquals("WARNING", none.get("status").asString())
+        assertFalse(none.get("blocking").asBoolean())
+
+        val terms = "/api/v1/wards/$ward/night-dedicated-terms"
+        assertEquals(201, http.post(terms, mapOf("nurseId" to first, "startMonth" to "2026-12"), token).status)
+        // A term starting after the roster's month does not cover it.
+        assertEquals(201, http.post(terms, mapOf("nurseId" to second, "startMonth" to "2027-02"), token).status)
+        val short = item(http.get(precheckPath, token).json!!, "NIGHT_DEDICATED")
+        assertEquals("WARNING", short.get("status").asString())
+        assertTrue(short.get("message").asString().contains("1/2"), short.toString())
+
+        val policyPath = "/api/v1/wards/$ward/night-policy"
+        val tag = mapOf("If-Match" to http.get(policyPath, token).header("ETag")!!)
+        assertEquals(200, http.put(policyPath, mapOf(
+            "sofNightThreshold" to 6, "sofDays" to 1, "dedicatedHeadcount" to 1, "dedicatedRotationMonths" to 3,
+            "dedicatedMinNights" to 15,
+        ), token, tag).status)
+        val precheck = http.get(precheckPath, token).json!!
+        assertEquals("COMPLETE", item(precheck, "NIGHT_POLICY").get("status").asString())
+        assertEquals("COMPLETE", item(precheck, "NIGHT_DEDICATED").get("status").asString())
+    }
+
+    @Test
+    fun `saving the default night policy on a new ward marks it as set`() {
+        val ward = insertWard()
+        val (admin, token) = userToken()
+        grant(ward, admin, "WARD_ADMIN")
+        val policyPath = "/api/v1/wards/$ward/night-policy"
+        val initial = http.get(policyPath, token)
+        val defaults = mapOf(
+            "sofNightThreshold" to 6, "sofDays" to 1, "dedicatedHeadcount" to 2, "dedicatedRotationMonths" to 3,
+            "dedicatedMinNights" to 15,
+        )
+        val saved = http.put(policyPath, defaults, token, mapOf("If-Match" to initial.header("ETag")!!))
+        assertEquals(200, saved.status, saved.body)
+        assertEquals("\"policy-1\"", saved.header("ETag"))
+        val readiness = http.get("/api/v1/wards/$ward/setup-readiness", token).json!!
+        assertEquals("COMPLETE", item(readiness, "NIGHT_POLICY").get("status").asString())
+        // Once saved, the same values again change nothing.
+        assertEquals(saved.header("ETag"), http.put(policyPath, defaults, token, mapOf("If-Match" to saved.header("ETag")!!)).header("ETag"))
+    }
 }
