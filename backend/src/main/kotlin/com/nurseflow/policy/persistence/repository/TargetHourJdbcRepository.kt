@@ -165,9 +165,8 @@ class TargetHourJdbcRepository(private val jdbc: JdbcTemplate) {
         }, rosterId,
     )
 
-    /** [includeSuggested] false leaves out the SOF days the last generation suggested (it is about to replace them). */
-    fun restDays(rosterId: UUID, includeSuggested: Boolean = true): List<HourRestDay> = jdbc.query(
-        "SELECT nurse_id,rest_date,kind FROM roster_rest_days WHERE roster_id=?" + if (includeSuggested) "" else " AND suggested=FALSE",
+    fun restDays(rosterId: UUID): List<HourRestDay> = jdbc.query(
+        "SELECT nurse_id,rest_date,kind FROM roster_rest_days WHERE roster_id=?",
         { rs, _ ->
             HourRestDay(UUID.fromString(rs.getString("nurse_id")), rs.getDate("rest_date").toLocalDate(), RestDayKind.valueOf(rs.getString("kind")))
         }, rosterId,

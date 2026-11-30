@@ -74,6 +74,18 @@ it('starts generation after confirmation, shows progress and cancels', async () 
   expect(app.draft.requests.some(r => r.path.endsWith('/cancel'))).toBe(true)
 })
 
+it('lists what to check after a finished run, such as suggested SOF days', async () => {
+  const app = setup(); const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: '자동배치 시작' }))
+  await user.click(screen.getByRole('button', { name: '시작' }))
+  await screen.findByRole('progressbar', { name: '자동배치 진행률' })
+  app.draft.completeJob([{ code: 'SOF_SUGGESTED', severity: 'SOFT', message: 'Night 근무가 많은 간호사 1명에게 이날 SOF 휴무를 넣었습니다.', affectedDate: `${app.draft.month}-03` }])
+  const review = await screen.findByRole('region', { name: '자동배치 결과에서 확인할 내용' }, { timeout: 5000 })
+  expect(review).toHaveTextContent('확정하기 전에 아래 날짜를 달력에서 한 번 살펴봐 주세요.')
+  expect(review).toHaveTextContent(`${app.draft.month}-03`)
+  expect(review).toHaveTextContent('SOF 휴무를 넣었습니다')
+}, 10000)
+
 it('tells non-admins the page is admin only', async () => {
   setup({ admin: false })
   expect(await screen.findByRole('alert')).toHaveTextContent('초안 편집은 병동 관리자만 할 수 있어요.')

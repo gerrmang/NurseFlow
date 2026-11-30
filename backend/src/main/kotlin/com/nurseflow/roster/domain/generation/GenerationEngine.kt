@@ -22,8 +22,10 @@ data class EngineSlot(
     val seniorRequired: Boolean,
     /** Shift type, so slots of one type, date and team form one shift group for career mixing (A19b). */
     val shiftTypeId: UUID? = null,
-    /** Minutes this shift adds toward the month's target; 0 when its hours count toward the next month. */
+    /** Target credit of the shift type (before a nurse's dedicated Night credit). */
     val creditMinutes: Int = 0,
+    /** False when the shift's hours count toward the next month (decision 14): it then adds nothing this month. */
+    val countsThisMonth: Boolean = true,
     /** A weekend or holiday of the month (the target calendar's rest dates): weekend shifts are spread evenly. */
     val weekend: Boolean = false,
 ) {
@@ -259,13 +261,20 @@ class GenerationEngine(
 
         fun of(nurseId: UUID): List<ShiftAssignment> = byNurse[nurseId] ?: emptyList()
 
-        private fun slotCredit(slot: EngineSlot, nurse: EngineNurse): Int =
-            if (slot.kind == ShiftKind.NIGHT && slot.creditMinutes > 0) nurse.nightCreditMinutes ?: slot.creditMinutes else slot.creditMinutes
+        private fun slotCredit(slot: EngineSlot, nurse: EngineNurse): Int = when {
+            !slot.countsThisMonth -> 0
+            slot.kind == ShiftKind.NIGHT -> nurse.nightCreditMinutes ?: slot.creditMinutes
+            else -> slot.creditMinutes
+        }
 
-        /** Credit so far, with the SOF the run will suggest once the nurse reaches the SOF Night count. */
-        private fun creditOf(nurse: EngineNurse): Int {
-            val sof = nurse.sofNightThreshold?.takeIf { (nights[nurse.id] ?: 0) >= it }?.let { nurse.anticipatedSofMinutes } ?: 0
-            return (credit[nurse.id] ?: 0) + sof
+        /**
+         * Credit the nurse would have with [slot] placed: shifts so far plus this one, and the SOF the run will
+         * suggest once their Nights (this one included) reach the SOF count.
+         */
+        private fun creditAfter(slot: EngineSlot, nurse: EngineNurse): Int {
+            val nightsAfter = (nights[nurse.id] ?: 0) + if (slot.kind == ShiftKind.NIGHT) 1 else 0
+            val sof = nurse.sofNightThreshold?.takeIf { nightsAfter >= it }?.let { nurse.anticipatedSofMinutes } ?: 0
+            return (credit[nurse.id] ?: 0) + slotCredit(slot, nurse) + sof
         }
 
         /** 0 when the nurse adds a missing tier to the slot's shift group, 1 when neutral, 2 when it repeats one. */
@@ -281,10 +290,10 @@ class GenerationEngine(
                 { (it.id to slot.date) in requestedOffs },
                 // Nights go to dedicated nurses first; Day and Evening to everyone else first.
                 { (slot.kind == ShiftKind.NIGHT) != it.dedicatedNight },
-                { n -> n.targetMinutes?.let { creditOf(n) + slotCredit(slot, n) > it } ?: false },
+                { n -> n.targetMinutes?.let { creditAfter(slot, n) > it } ?: false },
                 { careerKey(slot, it) },
                 { if (slot.weekend) weekends[it.id] ?: 0 else 0 },
-                { n -> n.targetMinutes?.let { creditOf(n) - it } ?: 0 },
+                { n -> n.targetMinutes?.let { creditAfter(slot, n) - it } ?: 0 },
                 { counts[it.id] ?: 0 },
                 { nights[it.id] ?: 0 },
                 { it.id.toString() },

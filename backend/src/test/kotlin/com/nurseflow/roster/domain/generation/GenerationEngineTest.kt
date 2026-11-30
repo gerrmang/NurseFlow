@@ -235,6 +235,30 @@ class GenerationEngineTest {
         assertEquals(mapOf(slots[0].id to sof.id, slots[1].id to other.id), result.selected)
     }
 
+    @Test
+    fun `a Night with no base credit still earns the nurse's dedicated Night credit`() {
+        // Nurse 1's Nights are credited 600 minutes by the ward even though the shift type credits none.
+        val a = EngineNurse(id(1), null, targetMinutes = 600, nightCreditMinutes = 600)
+        val b = EngineNurse(id(2), null, targetMinutes = 600, initialCreditMinutes = 120)
+        val night = slot(1, 4, ShiftKind.NIGHT, "22:00", "07:00").copy(creditMinutes = 0)
+        val day = slot(2, 8, ShiftKind.DAY, "07:00", "15:00").copy(creditMinutes = 480)
+        // Nurse 2 works no Nights, so nurse 1 takes it.
+        val check = realCheck(maxDays = 31, patterns = mapOf(b.id to WorkPattern.DAY_EVENING_ONLY))
+        val result = GenerationEngine(check).run(EngineInput(listOf(night, day), listOf(a, b), emptyList()))
+        // After the Night nurse 1 is at the target, so the Day goes to nurse 2.
+        assertEquals(mapOf(night.id to a.id, day.id to b.id), result.selected)
+    }
+
+    @Test
+    fun `the Night that reaches the SOF count is judged with the SOF it brings`() {
+        // Taking this Night would give nurse 1 480 + a 480-minute SOF = 960, over its 720 target.
+        val a = EngineNurse(id(1), null, targetMinutes = 720, sofNightThreshold = 1, anticipatedSofMinutes = 480)
+        val b = EngineNurse(id(2), null, targetMinutes = 960, initialCreditMinutes = 480)
+        val night = slot(1, 4, ShiftKind.NIGHT, "22:00", "07:00").copy(creditMinutes = 480)
+        val result = GenerationEngine(realCheck(maxDays = 31)).run(EngineInput(listOf(night), listOf(a, b), emptyList()))
+        assertEquals(mapOf(night.id to b.id), result.selected)
+    }
+
     private fun assertNoViolations(input: EngineInput, check: PlacementCheck, selected: Map<UUID, UUID>) {
         val slots = input.slots.associateBy { it.id }
         val byNurse = selected.entries.groupBy({ it.value }, { slots.getValue(it.key) })

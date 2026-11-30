@@ -481,22 +481,36 @@ class RosterService(
         val preserveLocked = repo.preserveLocked(jobId)
         val preserved = allSlots.filter { it.nurseId != null && it.locked && preserveLocked }
         val removedIds = allSlots.filter { it.nurseId != null && it !in preserved }.map { it.id }.toSet()
-        // The SOF days the last run suggested are replaced by this one, so they do not block placement.
-        val context = loadValidationContext(roster, allSlots, includeSuggestedRest = false)
-        val assignments = context.assignments.filterNot { it.assignmentId in removedIds }.toMutableList()
         val nurses = repo.activeNurses(roster.wardId)
         val nurseMap = nurses.associateBy { it.id }
-        val preexistingViolations = draftAbsenceConflicts(roster) + draftRestConflicts(roster, context) + preserved.flatMap { slot ->
-            val nurse = nurseMap[slot.nurseId]
-            val candidate = slot.assignment()!!
-            if (nurse == null || !nurse.qualifications.containsAll(slot.requiredQualifications)) {
-                listOf(RuleDiagnostic("LOCKED_ASSIGNMENT_INVALID", "HARD", "고정 배치가 현재 자격 또는 활성 상태와 맞지 않습니다.", slot.date))
-            } else {
-                teamViolations(slot, nurse, context.crossTeam) + validator.validate(
-                    candidate, assignments, context.absences, nurse.workPattern, context.consecutiveWork, context.confirmedOffs,
-                ).map(RuleDiagnostic::from)
+        fun preservedViolations(context: ValidationContext): List<RuleDiagnostic> {
+            val kept = context.assignments.filterNot { it.assignmentId in removedIds }
+            return draftAbsenceConflicts(roster) + draftRestConflicts(roster, context) + preserved.flatMap { slot ->
+                val nurse = nurseMap[slot.nurseId]
+                val candidate = slot.assignment()!!
+                if (nurse == null || !nurse.qualifications.containsAll(slot.requiredQualifications)) {
+                    listOf(RuleDiagnostic("LOCKED_ASSIGNMENT_INVALID", "HARD", "고정 배치가 현재 자격 또는 활성 상태와 맞지 않습니다.", slot.date))
+                } else {
+                    teamViolations(slot, nurse, context.crossTeam) + validator.validate(
+                        candidate, kept, context.absences, nurse.workPattern, context.consecutiveWork, context.confirmedOffs,
+                    ).map(RuleDiagnostic::from)
+                }
             }
         }
+        // The SOF days the last run suggested are replaced by this one, so they do not block placement. A suggested
+        // SOF that a locked shift kept by this run relies on (e.g. it ends a run of work days) stays: each one is
+        // dropped only when the kept shifts remain valid without it.
+        val suggestedRests = repo.restDays(roster.id).filter { it.suggested }
+            .sortedWith(compareBy({ it.date }, { it.nurseId.toString() }))
+        val lockedNurses = preserved.mapNotNull { it.nurseId }.toSet()
+        val dropped = suggestedRests.filter { it.nurseId !in lockedNurses }.toMutableSet()
+        for (rest in suggestedRests.filter { it.nurseId in lockedNurses }) {
+            val trial = dropped + rest
+            if (preservedViolations(loadValidationContext(roster, allSlots, droppedRest = trial)).isEmpty()) dropped += rest
+        }
+        val context = loadValidationContext(roster, allSlots, droppedRest = dropped)
+        val assignments = context.assignments.filterNot { it.assignmentId in removedIds }.toMutableList()
+        val preexistingViolations = preservedViolations(context)
         if (preexistingViolations.isNotEmpty()) {
             finishFailedUnlessCancelled(jobId, preexistingViolations.distinctBy { it.code to it.affectedDate })
             return
@@ -517,7 +531,7 @@ class RosterService(
                 ).forEach { add(it.code) }
             }
         }
-        val soft = softGoals(roster, nurses)
+        val soft = softGoals(roster, nurses, dropped.map { it.nurseId to it.date }.toSet())
         val deadline = System.nanoTime() + repo.timeLimitNanos(jobId)
         val result = GenerationEngine(check).run(
             EngineInput(
@@ -544,7 +558,7 @@ class RosterService(
         }
         if (preserveLocked) repo.clearUnlockedAssignments(roster.id) else repo.clearAllAssignments(roster.id)
         selected.forEach { (slotId, nurseId) -> repo.assignSlot(slotId, roster.id, nurseId, false) }
-        repo.deleteSuggestedRestDays(roster.id)
+        repo.deleteRestDays(roster.id, dropped.toList())
         val placedSlots = repo.slots(roster.id)
         val (sofSuggestions, sofDiagnostics) = suggestSof(roster, placedSlots, soft)
         repo.insertRestDays(roster.id, sofSuggestions)
@@ -692,7 +706,8 @@ class RosterService(
     private fun loadValidationContext(
         roster: DbRoster,
         ownSlots: List<DbSlot> = repo.slots(roster.id),
-        includeSuggestedRest: Boolean = true,
+        /** Suggested SOF days this generation replaces: left out as if already removed. */
+        droppedRest: Set<RosterRestDay> = emptySet(),
     ): ValidationContext {
         val publishedMonths = repo.adjacentPublishedMonths(roster.wardId, roster.month)
         val adjacentPublished = publishedMonths.flatMap { (_, id) -> repo.slots(id) }
@@ -709,7 +724,7 @@ class RosterService(
         while (first.minusMonths(1) in available) first = first.minusMonths(1)
         while (last.plusMonths(1) in available) last = last.plusMonths(1)
         val covered = first.atDay(1)..last.atEndOfMonth()
-        val rests = repo.restDays(roster.id).filter { includeSuggestedRest || !it.suggested }
+        val rests = repo.restDays(roster.id).filter { it !in droppedRest }
         val adjacentRests = repo.adjacentPublishedRestDays(roster.wardId, roster.month)
         val annualLeave = (ownAbsences + adjacentAbsences).filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }
             .groupBy { it.nurseId }
@@ -795,15 +810,18 @@ class RosterService(
      * whether an SOF will be suggested, the career tier from the team's manual order, and each slot's credit and
      * weekend flag. They only order candidates; hard rules stay with [PlacementCheck].
      */
-    private inner class SoftGoals(val roster: DbRoster, nurseList: List<DbNurse>) {
+    private inner class SoftGoals(val roster: DbRoster, nurseList: List<DbNurse>, dropped: Set<Pair<UUID, LocalDate>>) {
         val month: YearMonth = YearMonth.parse(roster.month)
-        val hours = hourDiagnostics.generationBaseline(roster)
+        val hours = hourDiagnostics.generationBaseline(roster, dropped)
         val nightPolicy: NightPolicy = nightPolicies.policyOf(roster.wardId)
         val dedicated: Set<UUID> = nightTerms.list(roster.wardId)
             .filter { it.status != NightDedicatedTermStatus.CANCELLED && it.covers(month) }.map { it.nurseId }.toSet() +
             nurseList.filter { it.workPattern == WorkPattern.NIGHT_ONLY }.map { it.id }
-        /** Admin-entered SOF days per nurse; a suggestion is made only for a nurse with none (decision 16). */
-        val adminSof: Map<UUID, Int> = repo.restDays(roster.id).filter { it.kind == RestDayKind.SOF && !it.suggested }
+        /**
+         * SOF days per nurse that stay through this run: admin-entered ones and suggested ones a locked shift still
+         * needs. A suggestion is made only for a nurse with none (decision 16).
+         */
+        val adminSof: Map<UUID, Int> = repo.restDays(roster.id).filter { it.kind == RestDayKind.SOF && (it.nurseId to it.date) !in dropped }
             .groupingBy { it.nurseId }.eachCount()
         val upperCareer: Map<UUID, Boolean> = careerTiers(roster.wardId)
         val nurses: List<EngineNurse> = nurseList.map { n ->
@@ -822,16 +840,19 @@ class RosterService(
         }
 
         fun slot(slot: DbSlot): EngineSlot {
-            // Decision 14: a shift whose hours count toward the next month adds nothing to this month's target.
-            val credit = hours.slots[slot.id]?.takeIf { TargetHourCalculator.attributedMonth(it, roster.zone) == month }?.creditMinutes ?: 0
+            // Decision 14: a shift whose hours count toward the next month adds nothing to this month's target. That
+            // is kept apart from a zero credit, since a dedicated nurse's Night credit replaces the type's own.
+            val shift = hours.slots[slot.id]
             return EngineSlot(
                 slot.id, slot.date, slot.kind, slot.startsAt, slot.endsAt, slot.teamId, slot.seniorRequired,
-                slot.shiftTypeId, credit, slot.date in hours.target.restDates,
+                slot.shiftTypeId, shift?.creditMinutes ?: 0,
+                shift?.let { TargetHourCalculator.attributedMonth(it, roster.zone) == month } ?: true,
+                slot.date in hours.target.restDates,
             )
         }
     }
 
-    private fun softGoals(roster: DbRoster, nurses: List<DbNurse>) = SoftGoals(roster, nurses)
+    private fun softGoals(roster: DbRoster, nurses: List<DbNurse>, dropped: Set<Pair<UUID, LocalDate>>) = SoftGoals(roster, nurses, dropped)
 
     /**
      * True for the upper half of each team by the admin's manual order, false for the lower half (decision 12: the
@@ -867,8 +888,10 @@ class RosterService(
         val failed = mutableListOf<UUID>()
         for (nurse in soft.nurses.filter { it.sofNightThreshold != null }.sortedBy { it.id.toString() }) {
             val own = byNurse[nurse.id].orEmpty()
-            val nightDates = own.filter { it.kind == ShiftKind.NIGHT && YearMonth.from(it.date) == month }.map { it.date }.toSet()
-            if (nightDates.size < nurse.sofNightThreshold!!) continue
+            val nightShifts = own.filter { it.kind == ShiftKind.NIGHT && YearMonth.from(it.date) == month }
+            // Counted per assignment, like the Night diagnosis: two Nights on one date are two. Dates only pick the day.
+            if (nightShifts.size < nurse.sofNightThreshold!!) continue
+            val nightDates = nightShifts.map { it.date }.toSet()
             val worked = own.map { it.date }.toSet()
             val rested = rests[nurse.id].orEmpty().map { it.date }.toSet()
             val free = days.filter { day ->
@@ -881,9 +904,9 @@ class RosterService(
             picked.forEach { suggestions += RosterRestDay(nurse.id, it, RestDayKind.SOF, suggested = true) }
         }
         val diagnostics = suggestions.groupingBy { it.date }.eachCount().toSortedMap().map { (date, count) ->
-            RuleDiagnostic("SOF_SUGGESTED", "SOFT", "Night가 많은 간호사 ${count}명의 SOF를 제안 배치했습니다. 확인 후 확정하세요.", date)
+            RuleDiagnostic("SOF_SUGGESTED", "SOFT", "Night 근무가 많은 간호사 ${count}명에게 이날 SOF 휴무를 넣었습니다. 확정 전에 확인해 주세요.", date)
         } + if (failed.isEmpty()) emptyList() else listOf(
-            RuleDiagnostic("SOF_NOT_SUGGESTED", "SOFT", "빈 날이 없어 간호사 ${failed.size}명의 SOF를 제안하지 못했습니다."),
+            RuleDiagnostic("SOF_NOT_SUGGESTED", "SOFT", "빈 날이 없어 간호사 ${failed.size}명에게 SOF 휴무를 넣지 못했습니다. 직접 넣어 주세요."),
         )
         return suggestions to diagnostics
     }
@@ -901,7 +924,7 @@ class RosterService(
             }
             .keys.groupingBy { it.first }.eachCount().toSortedMap()
             .map { (date, count) ->
-                RuleDiagnostic("CAREER_MIX_UNMET", "SOFT", "팀 순서상 하위 절반 간호사로만 구성된 근무가 ${count}개 있습니다.", date)
+                RuleDiagnostic("CAREER_MIX_UNMET", "SOFT", "팀 순서 아래쪽 간호사끼리만 일하는 근무가 ${count}개 있습니다.", date)
             }
 
     /** Night-dedicated nurses left below the ward's monthly minimum Nights (A15 value, A19b placement). Soft only. */
@@ -912,7 +935,7 @@ class RosterService(
         return if (short == 0) emptyList() else listOf(
             RuleDiagnostic(
                 "DEDICATED_NIGHT_SHORTFALL", "SOFT",
-                "Night 전담 간호사 ${short}명이 월 최소 Night ${soft.nightPolicy.dedicatedMinNights}회에 못 미칩니다.",
+                "Night 전담 간호사 ${short}명이 한 달 최소 Night ${soft.nightPolicy.dedicatedMinNights}회를 채우지 못했습니다.",
             ),
         )
     }

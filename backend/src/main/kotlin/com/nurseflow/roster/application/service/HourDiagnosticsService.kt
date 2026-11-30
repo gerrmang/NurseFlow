@@ -63,15 +63,15 @@ class HourDiagnosticsService(
     /**
      * What automatic placement starts from (A19b): each rosterable nurse's target and the minutes already credited
      * by leave, half-days, admin-entered SOF and a carried-in Night, plus every slot's shift minutes. Shifts of this
-     * roster are left out: the engine adds the kept ones itself. The SOF days the last generation suggested are left out, since this run replaces them. The caller
-     * holds the roster lock and has checked access.
+     * roster are left out: the engine adds the kept ones itself. So are the [dropped] SOF days (suggested ones this
+     * run replaces). The caller holds the roster lock and has checked access.
      */
-    fun generationBaseline(roster: DbRoster): GenerationHours {
+    fun generationBaseline(roster: DbRoster, dropped: Set<Pair<UUID, java.time.LocalDate>> = emptySet()): GenerationHours {
         val month = YearMonth.parse(roster.month)
         val policy = policies.policyOf(roster.wardId)
         val target = policies.monthTarget(roster.wardId, month, policy)
         val slots = hours.slotShifts(roster.id)
-        val (_, nurses) = compute(roster, month, policy, target, emptyList(), hours.restDays(roster.id, includeSuggested = false))
+        val (_, nurses) = compute(roster, month, policy, target, emptyList(), hours.restDays(roster.id).filter { (it.nurseId to it.date) !in dropped })
         val rosterable = rosters.activeNurses(roster.wardId).map { it.id }.toSet()
         return GenerationHours(policy, target, slots, nurses.filter { it.nurse.nurseId in rosterable }.associateBy { it.nurse.nurseId })
     }

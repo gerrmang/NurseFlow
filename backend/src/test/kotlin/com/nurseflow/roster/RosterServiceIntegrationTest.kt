@@ -840,6 +840,42 @@ class RosterServiceIntegrationTest @Autowired constructor(
         assertTrue(job.diagnostics.none { it.code == "SOF_SUGGESTED" }, "a dedicated nurse needs no SOF")
     }
 
+    @Test
+    fun `regenerating with locked shifts keeps a suggested SOF those shifts need`() {
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=3 WHERE ward_id=?", wardId)
+        val dates = listOf(1, 2, 3, 5, 6, 7).map { LocalDate.of(2026, 11, it) }
+        val draft = newRoster("2026-11", dates, dayTypeId)
+        // An SOF the last run suggested on the 4th splits the six locked Days into two runs of three.
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-04"))
+        jdbc.update("UPDATE roster_slots SET nurse_id=?,locked=TRUE WHERE roster_id=?", nurseId, draft.rosterId)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin), preserveLocked = true)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 4), RestDayKind.SOF, suggested = true)),
+            service.listRestDays(draft.rosterId, admin).items)
+    }
+
+    @Test
+    fun `two Nights on one day both count toward the SOF threshold`() {
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
+        val early = UUID.randomUUID()
+        val late = UUID.randomUUID()
+        jdbc.update("""INSERT INTO shift_types(shift_type_id,ward_id,code,display_name,kind,start_time,end_time,spans_midnight)
+            VALUES(?,?,'N1','새벽 나이트','NIGHT','00:00:00','06:00:00',FALSE)""", early, wardId)
+        jdbc.update("""INSERT INTO shift_types(shift_type_id,ward_id,code,display_name,kind,start_time,end_time,spans_midnight)
+            VALUES(?,?,'N2','저녁 나이트','NIGHT','18:00:00','23:00:00',FALSE)""", late, wardId)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        // Six Nights on five dates: the 11th has both.
+        service.replaceRequirements(draft.rosterId, tag(draft), ReplaceRequirementsRequest(
+            listOf(2, 4, 6, 9, 11).map { StaffingRequirement(LocalDate.of(2026, 11, it), late, 1, emptyList()) } +
+                StaffingRequirement(LocalDate.of(2026, 11, 11), early, 1, emptyList()),
+        ), admin)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(1, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
+        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.count { it.suggested })
+    }
+
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =
         newRoster(month, listOf(date), shiftTypeId)
 

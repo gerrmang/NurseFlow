@@ -112,8 +112,12 @@ class RosterJdbcRepository(
         )
     }
 
-    fun deleteSuggestedRestDays(rosterId: UUID) {
-        jdbc.update("DELETE FROM roster_rest_days WHERE roster_id=? AND suggested=TRUE", rosterId)
+    fun deleteRestDays(rosterId: UUID, items: List<RosterRestDay>) {
+        if (items.isEmpty()) return
+        jdbc.batchUpdate(
+            "DELETE FROM roster_rest_days WHERE roster_id=? AND nurse_id=? AND rest_date=?",
+            items.map { arrayOf<Any>(rosterId, it.nurseId, java.sql.Date.valueOf(it.date)) },
+        )
     }
 
     /**

@@ -167,10 +167,10 @@ export class FakeDraftServer {
   }
 
   /** Simulates the server finishing the queued job by filling every slot it can. */
-  completeJob() {
+  completeJob(diagnostics: GenerationJob['diagnostics'] = []) {
     const r = this.roster!
     r.slots.forEach(s => { if (!s.assignment) { s.assignment = { nurseId: 'n-1', displayName: NURSES[0]!.displayName, locked: false }; s.status = 'FILLED' } })
     this.bump()
-    this.job = { ...this.job!, status: 'COMPLETED', progressPercent: 100, resultRosterRevision: r.revision, staffing: r.staffing, finishedAt: '2026-11-30T00:00:10Z' }
+    this.job = { ...this.job!, status: 'COMPLETED', progressPercent: 100, resultRosterRevision: r.revision, staffing: r.staffing, finishedAt: '2026-11-30T00:00:10Z', diagnostics }
   }
 }

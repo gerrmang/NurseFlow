@@ -50,6 +50,25 @@ it('runs generation with If-Match, locks editing while polling and reloads the r
   expect(store.getSnapshot().notice).toContain('자동배치가 끝났어요. 필요 2 · 배정 2 · 미충원 0')
 })
 
+it('keeps the review items of a finished job, such as suggested SOF days, until the next start or month', async () => {
+  const { server, store, timers } = setup()
+  await store.reload()
+  await store.startGeneration(true)
+  server.completeJob([
+    { code: 'SOF_SUGGESTED', severity: 'SOFT', message: 'Night가 많은 간호사 1명의 SOF를 제안 배치했습니다.', affectedDate: '2026-12-03' },
+    { code: 'CAREER_MIX_UNMET', severity: 'SOFT', message: '팀 순서상 하위 절반 간호사로만 구성된 근무가 1개 있습니다.', affectedDate: '2026-12-05' },
+  ])
+  timers.length = 0
+  await store.pollOnce()
+  await vi.waitFor(() => expect(store.getSnapshot().review.map(d => d.code)).toEqual(['SOF_SUGGESTED', 'CAREER_MIX_UNMET']))
+  expect(store.getSnapshot().violations).toEqual([])
+  expect(store.getSnapshot().error).toBe(false)
+  store.selectSlot(server.roster!.slots[0]!.slotId)
+  expect(store.getSnapshot().review).toHaveLength(2)
+  store.selectMonth('2027-01')
+  expect(store.getSnapshot().review).toEqual([])
+})
+
 it('cancels a running job and keeps existing assignments', async () => {
   const { server, store } = setup()
   await store.reload()
