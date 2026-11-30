@@ -69,6 +69,21 @@ it('keeps the review items of a finished job, such as suggested SOF days, until 
   expect(store.getSnapshot().review).toEqual([])
 })
 
+it('says the draft is unchanged when the time limit ran out before placement started', async () => {
+  const { server, store, timers } = setup()
+  await store.reload()
+  await store.startGeneration(false)
+  server.job = {
+    ...server.job!, status: 'TIMED_OUT', progressPercent: 100, resultRosterRevision: undefined, staffing: undefined,
+    diagnostics: [{ code: 'TIME_LIMIT_REACHED', severity: 'SOFT', message: '제한 시간 안에 배치를 시작하지 못해 근무표를 바꾸지 않았습니다.' }],
+  }
+  timers.length = 0
+  await store.pollOnce()
+  await vi.waitFor(() => expect(store.getSnapshot().notice).toContain('기존 배정은 바뀌지 않았어요'))
+  expect(store.getSnapshot().review).toEqual([])
+  expect(store.getSnapshot().roster?.value.revision).toBe(1)
+})
+
 it('cancels a running job and keeps existing assignments', async () => {
   const { server, store } = setup()
   await store.reload()

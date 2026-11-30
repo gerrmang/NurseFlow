@@ -66,7 +66,10 @@ function jobNotice(job: GenerationJob): string {
   switch (job.status) {
     case 'COMPLETED': return `자동배치가 끝났어요.${result} 초안은 아직 공개되지 않았어요.`
     case 'PARTIAL': return `자동배치가 끝났지만 채우지 못한 칸이 있어요.${result} 달력에서 직접 배치하거나 검토해 주세요.`
-    case 'TIMED_OUT': return `제한 시간에 도달해 배치를 멈췄어요.${result} 남은 칸을 검토해 주세요.`
+    case 'TIMED_OUT': return job.resultRosterRevision == null
+      // Stopped before it placed anyone: the server left the draft as it was.
+      ? '제한 시간 안에 배치를 시작하지 못했어요. 기존 배정은 바뀌지 않았어요. 제한 시간을 늘려 다시 시도해 주세요.'
+      : `제한 시간에 도달해 배치를 멈췄어요.${result} 남은 칸을 검토해 주세요.`
     case 'CANCELLED': return '자동배치를 취소했어요. 기존 배정은 바뀌지 않았어요.'
     case 'FAILED': return '자동배치가 실패했어요. 기존 배정은 바뀌지 않았어요. 아래 사유를 확인해 주세요.'
     default: return ''
@@ -318,7 +321,7 @@ export class DraftRosterStore {
       error: job.status === 'FAILED' || !loaded,
       violations: job.status === 'FAILED' ? job.diagnostics ?? [] : [],
       // A finished run can still leave things to check before confirming, e.g. the SOF days it suggested.
-      review: job.status === 'FAILED' || job.status === 'CANCELLED' ? [] : (job.diagnostics ?? []).filter(d => d.severity === 'SOFT'),
+      review: job.status === 'FAILED' || job.status === 'CANCELLED' || job.resultRosterRevision == null ? [] : (job.diagnostics ?? []).filter(d => d.severity === 'SOFT'),
     })
   }
 

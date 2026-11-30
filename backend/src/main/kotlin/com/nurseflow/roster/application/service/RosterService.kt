@@ -18,6 +18,7 @@ import com.nurseflow.roster.domain.model.RestDayKind
 import com.nurseflow.roster.domain.model.WorkPattern
 import com.nurseflow.roster.domain.model.NightDedicatedTermStatus
 import com.nurseflow.policy.application.service.NightPolicyService
+import com.nurseflow.policy.domain.MonthTarget
 import com.nurseflow.policy.domain.NightPolicy
 import com.nurseflow.policy.domain.TargetHourCalculator
 import com.nurseflow.roster.persistence.repository.NightDedicatedTermJdbcRepository
@@ -470,8 +471,11 @@ class RosterService(
         // A19a, after the setup check (its diagnostics are more specific): nurse settings, off requests and
         // neighbouring published months can change without moving the draft revision; any change since the job was
         // accepted leaves the draft as it is.
+        // The calendar is read once and used for this check and for placement: imported public holidays are not
+        // ward-locked, so a second read could see a holiday the check never saw.
+        val calendar = hourDiagnostics.monthTarget(roster)
         val sourceInputHash = repo.readGenerationJob(jobId)?.sourceInputHash
-        if (sourceInputHash != null && generationInputHash(roster) != sourceInputHash) {
+        if (sourceInputHash != null && generationInputHash(roster, calendar) != sourceInputHash) {
             finishFailedUnlessCancelled(
                 jobId, listOf(RuleDiagnostic("STALE_GENERATION_INPUT", "HARD", "간호사 설정이나 희망 오프가 바뀌어 자동배치를 적용하지 않았습니다.")),
             )
@@ -525,6 +529,11 @@ class RosterService(
                 if (preservedViolations(source.context(roster, dropped + rest)).isEmpty()) dropped += rest
             }
         }
+        // Out of time or cancelled before placement starts: the draft, its assignments and SOF days stay as they are.
+        stopSignal()?.let {
+            finishStoppedBeforePlacement(jobId, it)
+            return
+        }
         val context = source.context(roster, dropped)
         val assignments = context.assignments.filterNot { it.assignmentId in removedIds }.toMutableList()
         val preexistingViolations = preservedViolations(context)
@@ -548,7 +557,7 @@ class RosterService(
                 ).forEach { add(it.code) }
             }
         }
-        val soft = softGoals(roster, nurses, dropped.map { it.nurseId to it.date }.toSet())
+        val soft = softGoals(roster, nurses, calendar, dropped.map { it.nurseId to it.date }.toSet())
         val result = GenerationEngine(check).run(
             EngineInput(
                 slots = toFill.map(soft::slot),
@@ -565,6 +574,12 @@ class RosterService(
         val timedOut = result.stopped == EngineStop.TIME_LIMIT
         if (cancelRequestedUnderJobLock(jobId) || cancelled) {
             finishGeneration(jobId, "CANCELLED", null, null, emptyList())
+            return
+        }
+        // Stopped before placing anything (the limit ran out as placement began): replacing the draft with an empty
+        // one would only lose the admin's assignments.
+        if (timedOut && selected.isEmpty()) {
+            finishStoppedBeforePlacement(jobId, EngineStop.TIME_LIMIT)
             return
         }
         if (preserveLocked) repo.clearUnlockedAssignments(roster.id) else repo.clearAllAssignments(roster.id)
@@ -838,9 +853,11 @@ class RosterService(
      * whether an SOF will be suggested, the career tier from the team's manual order, and each slot's credit and
      * weekend flag. They only order candidates; hard rules stay with [PlacementCheck].
      */
-    private inner class SoftGoals(val roster: DbRoster, nurseList: List<DbNurse>, dropped: Set<Pair<UUID, LocalDate>>) {
+    private inner class SoftGoals(
+        val roster: DbRoster, nurseList: List<DbNurse>, calendar: MonthTarget, dropped: Set<Pair<UUID, LocalDate>>,
+    ) {
         val month: YearMonth = YearMonth.parse(roster.month)
-        val hours = hourDiagnostics.generationBaseline(roster, dropped)
+        val hours = hourDiagnostics.generationBaseline(roster, calendar, dropped)
         val nightPolicy: NightPolicy = nightPolicies.policyOf(roster.wardId)
         val dedicated: Set<UUID> = nightTerms.list(roster.wardId)
             .filter { it.status != NightDedicatedTermStatus.CANCELLED && it.covers(month) }.map { it.nurseId }.toSet() +
@@ -900,7 +917,8 @@ class RosterService(
         }
     }
 
-    private fun softGoals(roster: DbRoster, nurses: List<DbNurse>, dropped: Set<Pair<UUID, LocalDate>>) = SoftGoals(roster, nurses, dropped)
+    private fun softGoals(roster: DbRoster, nurses: List<DbNurse>, calendar: MonthTarget, dropped: Set<Pair<UUID, LocalDate>>) =
+        SoftGoals(roster, nurses, calendar, dropped)
 
     /**
      * True for the upper half of each team by the admin's manual order, false for the lower half (decision 12: the
@@ -1075,7 +1093,7 @@ class RosterService(
      * published rosters. The parts are serialized as JSON arrays, so list boundaries survive (["A","B"] and ["A, B"]
      * differ), and every list is sorted, so the same input gives the same hash.
      */
-    private fun generationInputHash(roster: DbRoster): String {
+    private fun generationInputHash(roster: DbRoster, calendarTarget: MonthTarget = hourDiagnostics.monthTarget(roster)): String {
         val month = YearMonth.parse(roster.month)
         val nurses = repo.activeNurses(roster.wardId).sortedBy { it.id.toString() }.map {
             listOf(it.id.toString(), it.active, it.teamId?.toString(), it.seniorEligible, it.qualifications.sorted(), it.workPattern.toString())
@@ -1095,7 +1113,7 @@ class RosterService(
             .map { listOf(it.nurseId.toString(), it.teamOrder, it.careerStartedOn) }
         val terms = nightTerms.list(roster.wardId).filter { it.status != NightDedicatedTermStatus.CANCELLED && it.covers(month) }
             .sortedBy { it.id.toString() }.map { listOf(it.id.toString(), it.nurseId.toString(), it.startMonth.toString(), it.endMonth.toString()) }
-        val calendar = hourDiagnostics.monthTarget(roster).restDates.sorted().map { it.toString() }
+        val calendar = calendarTarget.restDates.sorted().map { it.toString() }
         val json = mapper.writeValueAsString(listOf(nurses, confirmedOffs, submittedOffs, allowances, published, careers, terms, calendar))
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(json.toByteArray())
         return digest.joinToString("") { "%02x".format(it) }
@@ -1132,6 +1150,17 @@ class RosterService(
         repo.lockGenerationJob(jobId)
         return repo.generationCancelled(jobId)
     }
+
+    /** Ends a run that stopped before it placed anything; nothing in the draft has changed. */
+    private fun finishStoppedBeforePlacement(jobId: UUID, stop: EngineStop) =
+        if (stop == EngineStop.CANCELLED || cancelRequestedUnderJobLock(jobId)) {
+            finishGeneration(jobId, "CANCELLED", null, null, emptyList())
+        } else {
+            finishGeneration(
+                jobId, "TIMED_OUT", null, null,
+                listOf(RuleDiagnostic("TIME_LIMIT_REACHED", "SOFT", "제한 시간 안에 배치를 시작하지 못해 근무표를 바꾸지 않았습니다.")),
+            )
+        }
 
     private fun finishFailedUnlessCancelled(jobId: UUID, diagnostics: List<RuleDiagnostic>) =
         if (cancelRequestedUnderJobLock(jobId)) {

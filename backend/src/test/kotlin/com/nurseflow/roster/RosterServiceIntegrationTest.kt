@@ -8,6 +8,7 @@ import com.nurseflow.roster.application.service.RosterEligibilityService
 import com.nurseflow.offrequest.application.service.OffRequestService
 import com.nurseflow.policy.application.model.ShiftTypeCommand
 import com.nurseflow.policy.application.service.ShiftTypeService
+import com.nurseflow.policy.application.service.TargetHourPolicyService
 import com.nurseflow.roster.domain.model.ShiftKind
 import com.nurseflow.roster.domain.model.RestDayKind
 import com.nurseflow.roster.domain.model.RosterRestDay
@@ -21,6 +22,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import org.mockito.ArgumentMatchers
+import org.mockito.Mockito
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -45,6 +49,10 @@ class RosterServiceIntegrationTest @Autowired constructor(
     private lateinit var dayTypeId: UUID
     private lateinit var nightTypeId: UUID
     private val admin = "test-admin"
+
+    /** Real calendar reads; one test adds a public holiday right after the run's first read. */
+    @MockitoSpyBean
+    private lateinit var targetPolicies: TargetHourPolicyService
 
     @Test
     fun `unlinked staff cannot be validated assigned or confirmed until demo mode is enabled`() {
@@ -950,6 +958,53 @@ class RosterServiceIntegrationTest @Autowired constructor(
         assertEquals("CANCELLED", service.getGenerationJob(job.jobId, admin).status)
         assertEquals(1, service.listRestDays(draft.rosterId, admin).items.size)
         assertEquals(draft.revision, service.getRoster(draft.rosterId, admin).revision)
+    }
+
+    @Test
+    fun `a generation out of time before placement keeps the draft and its suggested SOF days`() {
+        val draft = assign(newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId), nurseId)
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-05"))
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        service.markGenerationRunning(job.jobId)
+        // The limit is already spent when the run reaches placement (as if the work before it had taken that long).
+        jdbc.update("UPDATE generation_jobs SET time_limit_seconds=0 WHERE job_id=?", job.jobId)
+        service.processGeneration(job.jobId)
+        val finished = service.getGenerationJob(job.jobId, admin)
+        assertEquals("TIMED_OUT", finished.status)
+        assertEquals(null, finished.resultRosterRevision)
+        val after = service.getRoster(draft.rosterId, admin)
+        assertEquals(draft.revision, after.revision)
+        assertEquals(nurseId, after.slots.single().assignment?.nurseId)
+        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.size)
+    }
+
+    @Test
+    fun `a generation checks and places with the one calendar it read`() {
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId)
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        service.markGenerationRunning(job.jobId)
+        var reads = 0
+        Mockito.doAnswer { call ->
+            val target = call.callRealMethod()
+            // A public holiday imported right after the input check (holidays are not ward-locked).
+            if (++reads == 1) jdbc.update("INSERT INTO public_holidays(holiday_date,kind,name) VALUES(DATE '2026-11-20','PUBLIC_HOLIDAY','테스트')")
+            target
+        }.`when`(targetPolicies).monthTarget(anyValue(), anyValue(), anyValue())
+        try {
+            service.processGeneration(job.jobId)
+        } finally {
+            Mockito.reset(targetPolicies)
+            jdbc.update("DELETE FROM public_holidays")
+        }
+        assertEquals("COMPLETED", service.getGenerationJob(job.jobId, admin).status)
+        assertEquals(1, reads, "the input check and placement read the calendar once")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> anyValue(): T {
+        ArgumentMatchers.any<T>()
+        return null as T
     }
 
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =
