@@ -1,5 +1,6 @@
 package com.nurseflow.roster.domain.readiness
 
+import com.nurseflow.policy.domain.NightPolicy
 import com.nurseflow.roster.domain.model.ShiftKind
 import com.nurseflow.roster.domain.model.WorkPattern
 import java.time.Instant
@@ -14,6 +15,10 @@ import java.util.UUID
 enum class ReadinessKey {
     SHIFT_TYPES, STAFF, TEAM_SENIORS, WORK_RULES, OFF_REQUEST_POLICY, TARGET_HOURS,
     REQUIREMENTS, HOLIDAY_CALENDAR, PENDING_OFF_REQUESTS,
+    /** Ward Night policy (A15): DEFAULT while the admin has not saved one (A18b). */
+    NIGHT_POLICY,
+    /** Night-dedicated nurses recorded for the roster's month against the policy headcount (A18b). Never blocks. */
+    NIGHT_DEDICATED,
 }
 
 enum class ReadinessStatus {
@@ -89,6 +94,8 @@ data class WardSetupInput(
     val maxOffRequestsPerMonth: Int,
     val offRequestDeadlineDay: Int,
     val targetHourPolicySet: Boolean,
+    /** The ward's saved Night policy, or null when none is saved and [NightPolicy] defaults apply. */
+    val nightPolicy: NightPolicy? = null,
 )
 
 data class RosterSetupInput(
@@ -97,6 +104,8 @@ data class RosterSetupInput(
     val needsRevalidation: Boolean,
     val holidaysKnown: Boolean,
     val pendingOffRequests: Int,
+    /** Nurses with a non-cancelled Night-dedicated term covering [month]. */
+    val dedicatedNurseIds: Set<UUID> = emptySet(),
 )
 
 object SetupReadinessEvaluator {
@@ -114,6 +123,7 @@ object SetupReadinessEvaluator {
         } else {
             ReadinessItem(ReadinessKey.TARGET_HOURS, ReadinessStatus.DEFAULT, "목표 시간 기준이 없어 기본값(하루 8시간)을 사용합니다.")
         },
+        nightPolicy(input),
     )
 
     fun roster(ward: WardSetupInput, roster: RosterSetupInput): List<ReadinessItem> = ward(ward) + listOf(
@@ -134,7 +144,56 @@ object SetupReadinessEvaluator {
                 "확정하지 않은 희망 오프 ${roster.pendingOffRequests}건은 선호로만 반영됩니다.",
             )
         },
+        nightDedicated(ward, roster),
     )
+
+    private fun nightPolicy(input: WardSetupInput): ReadinessItem {
+        val policy = input.nightPolicy
+        return if (policy != null) {
+            ReadinessItem(ReadinessKey.NIGHT_POLICY, ReadinessStatus.COMPLETE, "Night 정책: ${describe(policy)}")
+        } else {
+            ReadinessItem(
+                ReadinessKey.NIGHT_POLICY, ReadinessStatus.DEFAULT,
+                "Night 정책이 없어 기본값(${describe(NightPolicy())})을 사용합니다.",
+            )
+        }
+    }
+
+    private fun describe(p: NightPolicy): String =
+        "Night ${p.sofNightThreshold}회 이상 SOF ${p.sofDays}일 · 전담 ${p.dedicatedHeadcount}명 · ${p.dedicatedRotationMonths}개월 순환 · 월 최소 ${p.dedicatedMinNights}회"
+
+    /**
+     * Night-dedicated headcount for the month, counted like the A15 diagnostics: only a recorded term of a
+     * rosterable nurse serves. NIGHT_ONLY nurses without a term are listed in [ReadinessItem.missing], because a
+     * bare work pattern does not fill the rotation. A notice only; generation still runs.
+     */
+    private fun nightDedicated(ward: WardSetupInput, roster: RosterSetupInput): ReadinessItem {
+        val required = (ward.nightPolicy ?: NightPolicy()).dedicatedHeadcount
+        val serving = ward.nurses.count { it.id in roster.dedicatedNurseIds }
+        val unrecorded = ward.nurses.filter { it.workPattern == WorkPattern.NIGHT_ONLY && it.id !in roster.dedicatedNurseIds }
+            .map { it.id.toString() }
+        val month = roster.month
+        return when {
+            serving == 0 && required > 0 -> ReadinessItem(
+                ReadinessKey.NIGHT_DEDICATED, ReadinessStatus.WARNING,
+                "$month Night 전담 기간이 기록된 간호사가 없습니다(정책 ${required}명).", unrecorded,
+            )
+            serving < required -> ReadinessItem(
+                ReadinessKey.NIGHT_DEDICATED, ReadinessStatus.WARNING,
+                "$month Night 전담 인원이 부족합니다(${serving}/${required}명).", unrecorded,
+            )
+            serving > required -> ReadinessItem(
+                ReadinessKey.NIGHT_DEDICATED, ReadinessStatus.WARNING,
+                "$month Night 전담 인원이 정책보다 많습니다(${serving}/${required}명).", unrecorded,
+            )
+            unrecorded.isNotEmpty() -> ReadinessItem(
+                ReadinessKey.NIGHT_DEDICATED, ReadinessStatus.WARNING,
+                "Night 전담 근무 형태인데 $month 전담 기간이 없는 간호사 ${unrecorded.size}명이 있습니다.", unrecorded,
+            )
+            required == 0 -> ReadinessItem(ReadinessKey.NIGHT_DEDICATED, ReadinessStatus.COMPLETE, "Night 전담 인원을 두지 않습니다.")
+            else -> ReadinessItem(ReadinessKey.NIGHT_DEDICATED, ReadinessStatus.COMPLETE, "$month Night 전담 ${serving}/${required}명")
+        }
+    }
 
     /**
      * Senior demand against supply per team and shift kind, plus the team as a whole. It follows the placement

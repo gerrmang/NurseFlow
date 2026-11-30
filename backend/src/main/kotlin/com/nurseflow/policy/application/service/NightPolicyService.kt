@@ -43,7 +43,9 @@ class NightPolicyService(
         if (ifMatch != ShiftTypeService.policyEtag(current)) {
             throw BusinessException(ErrorCode.STALE_POLICY_REVISION, currentRevision = current)
         }
-        if (policyOf(wardId) == policy) return NightPolicyResult(policy, current)
+        // Skip only when a saved policy already holds these values. Saving the defaults on a new ward still stores
+        // them, so setup readiness (A18b) stops reporting NIGHT_POLICY as DEFAULT.
+        if (repo.policy(wardId) == policy) return NightPolicyResult(policy, current)
         val now = Instant.now()
         repo.save(wardId, policy, actor, now)
         revisions.bumpPolicyRevision(wardId, actor, now)
