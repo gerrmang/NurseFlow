@@ -63,10 +63,11 @@ class OffRequestViewModelTest {
     private var valid = true
     private var expired = 0
     private var accessRead: suspend () -> Unit = {}
+    private var onExpired: () -> Unit = {}
     private fun model(admin: Boolean = false, instant: String = "2026-11-15T23:59:59Z") = OffRequestViewModel(api, "w1", admin, {
         accessRead()
         if (access) listOf(MembershipDto("w1", "가상 병동", listOf(if (admin) "WARD_ADMIN" else "WARD_MEMBER"), true)) else emptyList()
-    }, { valid }, { expired++ }, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), YearMonth.of(2026, 12), scope)
+    }, { valid }, { expired++; onExpired() }, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), YearMonth.of(2026, 12), scope)
     private fun open(admin: Boolean = false): OffRequestViewModel = model(admin).also { it.activate(); assertTrue(it.state.value.editable) }
 
     @Test fun nurseEntryUsesOwnListAndSubmitsWithoutTarget() {
@@ -250,6 +251,29 @@ class OffRequestViewModelTest {
         vm.reload()
         assertNull(vm.state.value.data); assertFalse(vm.state.value.forbidden)
         vm.submit("2026-12-10"); assertEquals(0, api.writes)
+    }
+    @Test fun crossThreadReentryDuringDeniedReadKeepsNewLoad() = runBlocking {
+        // Defensive test that assumes a cross-thread race. The app runs this ViewModel on Dispatchers.Main.immediate,
+        // where the catch block and deactivate()/activate() cannot interleave, and its session callback only logs out.
+        // Here the session callback forces a re-entry on another thread right after failure(), while the new entry's
+        // access check is held, to show that the guard keeps the old catch block off the new entry's loading state.
+        val vm = open(); val gate = CompletableDeferred<Unit>()
+        api.listRead = { throw ApiException(401, "UNAUTHORIZED", "fixed") }
+        onExpired = {
+            onExpired = {}; api.listRead = {}; accessRead = { gate.await() }
+            kotlin.concurrent.thread { vm.deactivate(); vm.activate() }.join()
+        }
+        vm.reload()
+        assertEquals(1, expired)
+        assertTrue(vm.state.value.loading); assertFalse(vm.state.value.forbidden); assertNull(vm.state.value.notice)
+        gate.complete(Unit); yield()
+        assertTrue(vm.state.value.editable)
+    }
+    @Test fun failedReloadAfterDenialEndsLoading() {
+        val vm = open(); api.listRead = { throw ApiException(403, "WARD_ADMIN_REQUIRED", "fixed") }; vm.reload()
+        assertTrue(vm.state.value.forbidden); assertFalse(vm.state.value.loading)
+        api.listRead = {}; accessRead = { throw java.io.IOException() }; vm.reload()
+        assertFalse(vm.state.value.loading); assertTrue(vm.state.value.forbidden); assertNull(vm.state.value.data)
     }
     @Test fun mixedMonthAndDuplicateIdsFailClosed() {
         api.rows = listOf(FakeOffApi.row(), FakeOffApi.row()); val vm = model(); vm.activate(); assertTrue(vm.state.value.stale); assertNull(vm.state.value.data)
