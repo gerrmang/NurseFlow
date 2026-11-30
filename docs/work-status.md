@@ -1,12 +1,5 @@
 # 공유 작업 현황
 
-## B10b-1 웹 초안 생성·편집 (2026-11-30, Claude)
-
-- 브랜치 `feat/web-draft-generation`, 최신 dev `1799cf5`(#69 병합 포함)에서 분기. 결정 사항은 docs PR #74 §3.5·§7을 따랐다.
-- 웹 관리자 `/wards/:wardId/draft-roster`: 초안 만들기, 자동배치 시작·진행률·취소, 초안 달력에서 칸별 후보 가능/불가 사유(서버 validate), 배치·고정·해제, 412/409 충돌 시 재조회·재전송 없음·확인 후 재개. 병동 목록에 관리자용 `근무표 초안` 링크와 라우터 연결.
-- 검증: api:check·typecheck·lint·build 성공, 웹 전체 579개 통과·opt-in 7개 건너뜀·실패 0(신규 Store 11·화면 6). 실서버 opt-in 1개는 이 환경에서 Gradle 의존성 다운로드가 막혀 bootJar를 만들지 못해 실행하지 못했다. 로컬에서 `NURSEFLOW_B10B_E2E=1`로 실행해야 한다. 상세는 `web/B10b-1-verification.md`.
-- API·DB·설정 변경 없음. 다음 순서: B10b-2(준비 상태·진단·확인 후 확정) → B7c → B10a.
-
 ## Android 희망 오프 화면 늦은 상태 쓰기 수정 (2026-11-30, Claude)
 
 - 브랜치 `fix/android-offrequest-late-write`(최신 `dev` `6d5ac24`에서 분기). #72와 같은 경합이 `OffRequestViewModel.load`의 실패 처리에 있었다. 401/403/`WARD_NOT_FOUND`이면 `failure()`가 `deny()`로 최종 거부 상태를 넣은 뒤 같은 블록이 상태를 한 번 더 `copy`로 덮어써, 그 사이 화면을 나갔다 다시 들어오면 새 로딩의 `loading=true`를 지웠다.
