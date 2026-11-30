@@ -107,6 +107,37 @@ class GenerationEngineTest {
     }
 
     @Test
+    fun `a stop that arrives after the greedy pass ends the improvement and is reported`() {
+        val day = slot(1, 4, ShiftKind.DAY, "07:00", "15:00")
+        val mid = slot(2, 4, ShiftKind.DAY, "11:00", "19:00")
+        val a = EngineNurse(id(1), null)
+        val b = EngineNurse(id(2), null)
+        var calls = 0
+        // Two slot checks in the greedy pass, then the stop is seen before the first improvement.
+        val result = GenerationEngine(realCheck(cannot = setOf(b.id to mid.id)))
+            .run(EngineInput(listOf(day, mid), listOf(a, b), emptyList())) { if (++calls > 2) EngineStop.TIME_LIMIT else null }
+        assertEquals(EngineStop.TIME_LIMIT, result.stopped)
+        assertEquals(mapOf(day.id to a.id), result.selected)
+        assertEquals(0, result.improvements)
+        assertEquals(GenerationEngine.NOT_ATTEMPTED, result.unfilled.single().reason)
+    }
+
+    @Test
+    fun `a stop is seen between rule checks inside one slot`() {
+        val s = slot(1, 3, ShiftKind.DAY, "07:00", "15:00")
+        val nurses = (1..200).map { EngineNurse(id(it), null) }
+        val checks = intArrayOf(0)
+        val blocked = PlacementCheck { _, _, _ -> checks[0]++; listOf("QUALIFICATION_MISSING") }
+        var calls = 0
+        val result = GenerationEngine(blocked).run(EngineInput(listOf(s), nurses, emptyList())) {
+            if (++calls > 1) EngineStop.CANCELLED else null
+        }
+        assertEquals(EngineStop.CANCELLED, result.stopped)
+        assertEquals(GenerationEngine.POLL_EVERY - 1, checks[0], "stops at the first poll inside the slot, not after all 200 nurses")
+        assertEquals(GenerationEngine.NOT_ATTEMPTED, result.unfilled.single().reason)
+    }
+
+    @Test
     fun `a month for a large ward finishes within the bound`() {
         // 31 days × D/E/N × 6 = 558 slots, with the real validator and a 5-day consecutive limit. 60 nurses can
         // cover it; 12 cannot, which makes the improvement phase search the most.

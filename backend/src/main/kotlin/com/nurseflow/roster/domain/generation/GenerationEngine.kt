@@ -83,42 +83,65 @@ class GenerationEngine(
     fun run(input: EngineInput, stop: () -> EngineStop? = { null }): EngineResult {
         val state = State(input)
         val ordered = input.slots.sortedWith(SLOT_ORDER)
-        var stopped: EngineStop? = null
+        val poll = Poll(stop)
         val attempted = mutableSetOf<UUID>()
         greedy@ for (slot in ordered) {
-            stop()?.let { stopped = it; break@greedy }
-            attempted += slot.id
+            if (poll.now() != null) break@greedy
             for (nurse in state.candidates(slot)) {
+                // A stop between checks leaves this slot unattempted rather than judged.
+                if (poll.tick() != null) break@greedy
                 if (check.blockers(slot, nurse, state.of(nurse.id)).isEmpty()) {
                     state.place(slot, nurse.id)
                     break
                 }
             }
+            attempted += slot.id
         }
         var improvements = 0
-        if (stopped == null) {
+        if (poll.stopped == null) {
             var budget = improvementBudget
             improve@ for (slot in ordered) {
                 if (slot.id in state.selected) continue
-                stop()?.let { stopped = it; break@improve }
-                if (budget <= 0) break
-                val (filled, used) = improve(slot, state, budget)
+                if (poll.now() != null || budget <= 0) break@improve
+                val (filled, used) = improve(slot, state, budget, poll)
                 budget -= used
                 if (filled) improvements++
             }
         }
         val unfilled = ordered.filter { it.id !in state.selected }.map { slot ->
-            if (slot.id !in attempted) UnfilledCause(slot.id, input.nurses.size, NOT_ATTEMPTED, emptyList())
-            else cause(slot, state, input.nurses)
+            if (slot.id !in attempted || poll.now() != null) UnfilledCause(slot.id, input.nurses.size, NOT_ATTEMPTED, emptyList())
+            else cause(slot, state, input.nurses, poll) ?: UnfilledCause(slot.id, input.nurses.size, NOT_ATTEMPTED, emptyList())
         }
-        return EngineResult(LinkedHashMap(state.selected), stopped, unfilled, improvements)
+        return EngineResult(LinkedHashMap(state.selected), poll.stopped, unfilled, improvements)
     }
 
-    /** Returns whether the slot got filled and how many checks it used. */
-    private fun improve(slot: EngineSlot, state: State, budget: Int): Pair<Boolean, Int> {
+    /**
+     * Stop signal shared by every phase. [now] asks at once; [tick] asks every [POLL_EVERY] rule checks, since a
+     * check is cheap and asking may read the database. Once stopped it stays stopped.
+     */
+    private class Poll(private val signal: () -> EngineStop?) {
+        var stopped: EngineStop? = null
+            private set
+        private var count = 0
+
+        fun now(): EngineStop? {
+            if (stopped == null) stopped = signal()
+            return stopped
+        }
+
+        fun tick(): EngineStop? = if (stopped != null || ++count % POLL_EVERY == 0) now() else null
+    }
+
+    /** Returns whether the slot got filled and how many checks it used. Never changes state once stopped. */
+    private fun improve(slot: EngineSlot, state: State, budget: Int, poll: Poll): Pair<Boolean, Int> {
         var used = 0
+        fun allowed(target: EngineSlot, nurse: EngineNurse, own: Collection<ShiftAssignment>): Boolean? {
+            if (used >= budget || poll.tick() != null) return null
+            used++
+            return check.blockers(target, nurse, own).isEmpty()
+        }
         for (nurse in state.candidates(slot)) {
-            if (used >= budget) break
+            if (used >= budget || poll.tick() != null) break
             val now = check.blockers(slot, nurse, state.of(nurse.id)).also { used++ }
             if (now.isEmpty()) {
                 state.place(slot, nurse.id)
@@ -126,17 +149,23 @@ class GenerationEngine(
             }
             if (!PLACEMENT_CODES.containsAll(now)) continue
             for (moved in state.movable(nurse.id, slot.date)) {
-                if (used >= budget) break
                 val rest = state.of(nurse.id).filterNot { it.assignmentId == moved.id }
-                if (check.blockers(slot, nurse, rest).also { used++ }.isNotEmpty()) continue
+                when (allowed(slot, nurse, rest)) {
+                    null -> return false to used
+                    false -> continue
+                    true -> Unit
+                }
                 for (other in state.candidates(moved)) {
                     if (other.id == nurse.id) continue
-                    if (used >= budget) break
-                    if (check.blockers(moved, other, state.of(other.id)).also { used++ }.isEmpty()) {
-                        state.unplace(moved)
-                        state.place(slot, nurse.id)
-                        state.place(moved, other.id)
-                        return true to used
+                    when (allowed(moved, other, state.of(other.id))) {
+                        null -> return false to used
+                        false -> continue
+                        true -> {
+                            state.unplace(moved)
+                            state.place(slot, nurse.id)
+                            state.place(moved, other.id)
+                            return true to used
+                        }
                     }
                 }
             }
@@ -144,11 +173,13 @@ class GenerationEngine(
         return false to used
     }
 
-    private fun cause(slot: EngineSlot, state: State, nurses: List<EngineNurse>): UnfilledCause {
+    /** Null when a stop arrives part-way: the caller reports the slot as not attempted. */
+    private fun cause(slot: EngineSlot, state: State, nurses: List<EngineNurse>, poll: Poll): UnfilledCause? {
         if (nurses.isEmpty()) return UnfilledCause(slot.id, 0, NO_ACTIVE_NURSES, emptyList())
         val counts = mutableMapOf<String, Int>()
         var free = false
         for (nurse in nurses.sortedBy { it.id.toString() }) {
+            if (poll.tick() != null) return null
             val codes = check.blockers(slot, nurse, state.of(nurse.id)).distinct()
             if (codes.isEmpty()) free = true
             codes.forEach { counts[it] = (counts[it] ?: 0) + 1 }
@@ -207,6 +238,8 @@ class GenerationEngine(
     companion object {
         const val NAME = "HEURISTIC_V2"
         const val DEFAULT_IMPROVEMENT_BUDGET = 2_000_000
+        /** Rule checks between stop polls inside a phase. */
+        const val POLL_EVERY = 64
         const val NO_ACTIVE_NURSES = "NO_ACTIVE_NURSES"
         const val NOT_ATTEMPTED = "NOT_ATTEMPTED"
 
