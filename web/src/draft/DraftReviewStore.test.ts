@@ -17,8 +17,8 @@ async function setup(options: { draft?: boolean } = {}) {
   const store = new DraftRosterStore(WARD_1.wardId, api, wards, { now: new Date('2026-11-15T00:00:00Z'), key, setTimer: () => 0, clearTimer: () => undefined })
   const review = new DraftReviewStore(api, store, key)
   await store.reload()
-  const load = async () => { const r = store.getSnapshot().roster!; await review.load(r.value.rosterId, r.etag) }
-  const confirm = () => { const r = store.getSnapshot().roster!; return review.confirm(r.value.rosterId, r.value.month, r.etag) }
+  const load = async () => { const r = store.getSnapshot().roster!; await review.load(r.value.rosterId, r.etag, r.value.revision) }
+  const confirm = () => { const r = store.getSnapshot().roster!; return review.confirm(r.value.rosterId, r.value.month, r.etag, r.value.revision) }
   const confirms = () => server.requests.filter(r => r.path.endsWith('/confirm'))
   return { server, store, review, load, confirm, confirms }
 }
@@ -166,4 +166,39 @@ it('blocks confirm when the check failed to load and reports which section faile
   expect(review.getSnapshot().precheck).not.toBeNull()
   ackAll(review)
   expect(review.ready).toBe(false)
+})
+
+it('never confirms with earlier acknowledgements while the new revision check is still loading', async () => {
+  const { server, store, review, load, confirm, confirms } = await setup()
+  await load()
+  ackAll(review)
+  // Another edit moves the roster to revision 2 but leaves the listed items the same (n-2 hours, both slots unfilled).
+  server.bump()
+  await store.reload()
+  let release!: () => void
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    if (input.endsWith('/confirmation-check')) { await new Promise<void>(r => { release = r }); server.handle = handle }
+    return handle(input, init)
+  }
+  const loading = load()
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+  expect(review.ready).toBe(false)
+  expect(await confirm()).toBe(false)
+  expect(confirms()).toHaveLength(0)
+  release(); await loading
+  expect(review.getSnapshot().check?.revision).toBe(2)
+  expect(review.ready).toBe(true)
+})
+
+it('refuses a check computed for another revision than the loaded roster', async () => {
+  const { server, store, review, confirm, confirms } = await setup()
+  const r = store.getSnapshot().roster!
+  server.bump() // the check now reports revision 2 while the page still holds revision 1
+  await review.load(r.value.rosterId, r.etag, r.value.revision)
+  ackAll(review)
+  expect(review.getSnapshot().check?.revision).toBe(2)
+  expect(review.ready).toBe(false)
+  expect(await confirm()).toBe(false)
+  expect(confirms()).toHaveLength(0)
 })

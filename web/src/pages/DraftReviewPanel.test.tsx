@@ -79,11 +79,36 @@ it('locks editing after an unknown confirm and recovers with the same request', 
   }
   await user.click(within(card).getByRole('button', { name: '확정하고 공개' }))
   await user.click(within(screen.getByRole('group', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
-  const recover = await within(card).findByRole('button', { name: '같은 확정 요청으로 확인' })
+  const recover = await screen.findByRole('button', { name: '같은 확정 요청으로 확인' })
   expect(screen.getByRole('button', { name: '다음 달' })).toBeDisabled()
   await user.click(recover)
   expect(await screen.findByRole('region', { name: '확정 결과' })).toHaveTextContent('공개 revision 2')
   const [first, second] = app.draft.requests.filter(r => r.path.endsWith('/confirm'))
   expect(second!.headers['idempotency-key']).toBe(first!.headers['idempotency-key'])
+  await waitFor(() => expect(screen.getByRole('button', { name: '다음 달' })).toBeEnabled())
+})
+
+it('keeps the confirm recovery after a reload shows the draft already published', async () => {
+  const app = setup(); const user = userEvent.setup()
+  const card = await screen.findByRole('region', { name: '확정 전 확인' })
+  for (const name of [/일반 미충원 모두 확인/, /선임 미충원 모두 확인/, /목표시간 미달 모두 확인/]) await user.click(within(card).getByRole('checkbox', { name }))
+  const handle = app.draft.handle
+  app.draft.handle = async (input, init) => {
+    const res = await handle(input, init)
+    if (input.endsWith('/confirm')) { app.draft.handle = handle; return json(503, { code: 'INTERNAL_ERROR' }) }
+    return res
+  }
+  await user.click(within(card).getByRole('button', { name: '확정하고 공개' }))
+  await user.click(within(screen.getByRole('group', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
+  await screen.findByRole('region', { name: '확정 결과 확인 필요' })
+  await user.click(screen.getByRole('button', { name: '새로고침' }))
+  // The server already published, so the draft is gone; the recovery must stay.
+  expect(await screen.findByRole('region', { name: '초안 만들기' })).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '확정 전 확인' })).toBeNull()
+  const pending = screen.getByRole('region', { name: '확정 결과 확인 필요' })
+  expect(screen.getByRole('button', { name: '초안 만들기' })).toBeDisabled()
+  await user.click(within(pending).getByRole('button', { name: '같은 확정 요청으로 확인' }))
+  expect(await screen.findByRole('region', { name: '확정 결과' })).toHaveTextContent('공개 revision 2')
+  expect(screen.queryByRole('region', { name: '확정 결과 확인 필요' })).toBeNull()
   await waitFor(() => expect(screen.getByRole('button', { name: '다음 달' })).toBeEnabled())
 })

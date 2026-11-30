@@ -6,6 +6,8 @@ export interface PendingConfirm { rosterId: string; month: string; etag: string;
 export interface ReviewState {
   /** `${rosterId}:${etag}` the sections below were read for. */
   loadedFor: string | null
+  /** Roster revision the check must match before confirming. */
+  loadedRevision: number | null
   loading: boolean
   readiness: WardSetupReadiness | null
   precheck: GenerationPrecheck | null
@@ -53,7 +55,7 @@ const ackHours = (check: ConfirmationCheck) => check.hourShortfalls.items.map(i 
  */
 export class DraftReviewStore {
   private state: ReviewState = {
-    loadedFor: null, loading: false, readiness: null, precheck: null, check: null, night: null, failed: [],
+    loadedFor: null, loadedRevision: null, loading: false, readiness: null, precheck: null, check: null, night: null, failed: [],
     ackedSlots: [], ackedHours: [], confirming: false, pendingConfirm: null, published: null, notice: null, error: false, violations: [],
   }
   private ticket = 0
@@ -78,7 +80,8 @@ export class DraftReviewStore {
   /** Every listed item is acknowledged and the server reported no blocking rule violation. */
   get ready() {
     const check = this.state.check
-    if (!check || !check.confirmable || check.blockingViolations.length > 0 || check.status !== 'DRAFT') return false
+    // A check still loading, or one computed for another revision, never authorizes a confirm.
+    if (this.state.loading || !check || check.revision !== this.state.loadedRevision || !check.confirmable || check.blockingViolations.length > 0 || check.status !== 'DRAFT') return false
     return ackSlots(check).every(id => this.state.ackedSlots.includes(id)) && ackHours(check).every(id => this.state.ackedHours.includes(id))
   }
 
@@ -96,11 +99,12 @@ export class DraftReviewStore {
   }
 
   /** Reads the three review sections for this revision. Acknowledgements survive only for items that are still listed unchanged. */
-  async load(rosterId: string, etag: string, force = false): Promise<void> {
+  async load(rosterId: string, etag: string, revision: number, force = false): Promise<void> {
     const loadedFor = `${rosterId}:${etag}`
     if (this.disposed || (!force && loadedFor === this.state.loadedFor)) return
     const ticket = ++this.ticket
-    this.patch({ loading: true, loadedFor, readiness: null })
+    // The previous check is dropped at once so its acknowledgements cannot confirm the new revision while it loads.
+    this.patch({ loading: true, loadedFor, loadedRevision: revision, readiness: null, check: null })
     const [precheck, check, night] = await Promise.allSettled([this.api.precheck(rosterId), this.api.confirmationCheck(rosterId), this.api.nightDiagnostics(rosterId)])
     if (this.disposed || ticket !== this.ticket) return
     const value = <T,>(r: PromiseSettledResult<T>) => r.status === 'fulfilled' ? r.value : null
@@ -137,9 +141,9 @@ export class DraftReviewStore {
   }
 
   /** Sends exactly the items the server listed, each acknowledged by the admin, with the loaded If-Match revision. */
-  confirm(rosterId: string, month: string, etag: string): Promise<boolean> {
+  confirm(rosterId: string, month: string, etag: string, revision: number): Promise<boolean> {
     const check = this.state.check
-    if (this.holding || !this.ready || !check || check.rosterId !== rosterId || this.state.loadedFor !== `${rosterId}:${etag}`) return Promise.resolve(false)
+    if (this.holding || !this.ready || !check || check.rosterId !== rosterId || this.state.loadedFor !== `${rosterId}:${etag}` || this.state.loadedRevision !== revision) return Promise.resolve(false)
     return this.send({
       rosterId, month, etag, key: this.key(),
       acknowledgements: {
@@ -166,7 +170,7 @@ export class DraftReviewStore {
       const { value } = await this.api.confirm(request.rosterId, request.acknowledgements, request.etag, request.key)
       if (this.disposed) return false
       const notice = `${value.month} 근무표를 확정해 간호사에게 공개했어요 (공개 revision ${value.revision}).`
-      this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, precheck: null, night: null, loadedFor: null, ackedSlots: [], ackedHours: [] })
+      this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, precheck: null, night: null, loadedFor: null, loadedRevision: null, ackedSlots: [], ackedHours: [] })
       this.host.hold(false)
       await this.host.published(notice)
       return true
@@ -187,7 +191,7 @@ export class DraftReviewStore {
         return false
       }
       const violations = e instanceof DraftApiError ? e.violations : []
-      if (recheckCodes.includes(e.code)) await this.load(request.rosterId, request.etag, true)
+      if (recheckCodes.includes(e.code)) await this.load(request.rosterId, request.etag, this.state.loadedRevision ?? -1, true)
       if (e.code === 'CONFIRM_ACK_MISMATCH') this.patch({ ackedSlots: [], ackedHours: [] })
       this.patch({ error: true, violations, notice: confirmMessages[e.code] ?? '확정하지 못했어요. 최신 상태를 확인해 주세요.' })
       return false

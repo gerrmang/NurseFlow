@@ -21,12 +21,12 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   useEffect(() => { review.activate(); return () => review.dispose() }, [review])
   // Review sections follow the loaded revision: any edit, generation result or conflict reload re-reads them.
-  const rosterId = state.roster?.value.rosterId, etag = state.roster?.etag
+  const rosterId = state.roster?.value.rosterId, etag = state.roster?.etag, revision = state.roster?.value.revision
   const showReadiness = !!state.ward && !state.loading && state.noDraft
   useEffect(() => {
-    if (rosterId && etag) void review.load(rosterId, etag)
+    if (rosterId && etag && revision !== undefined) void review.load(rosterId, etag, revision)
     else if (showReadiness) void review.loadWard()
-  }, [review, rosterId, etag, showReadiness, state.month])
+  }, [review, rosterId, etag, revision, showReadiness, state.month])
   const running = store.running
   const locked = store.locked
   const monthLocked = state.busy || state.uncertain || state.held || running
@@ -58,6 +58,12 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <h2>{state.month} 초안이 없어요</h2>
         <p>{state.publishedExists ? '이 달은 공개된 근무표가 있어요. 새 수정 초안을 만들면 공개본은 재확정 전까지 그대로 유지돼요.' : '초안을 만든 뒤 근무 설정에서 필요 인원을 정하면 자동배치를 시작할 수 있어요.'}</p>
         <button type="button" disabled={locked || state.conflict} onClick={() => void store.createDraft()}>초안 만들기</button>
+      </section>}
+      {/* Shown whatever the draft reload returns: after an unanswered confirm the draft may already be gone (published). */}
+      {reviewState.pendingConfirm && <section className="card draft-conflict" aria-label="확정 결과 확인 필요">
+        {reviewState.notice && <p role="alert">{reviewState.notice}</p>}
+        <p>{reviewState.pendingConfirm.month} 확정 요청의 결과를 받지 못했어요. 이미 공개됐을 수 있어 편집과 월 이동을 잠가 두었어요. 같은 요청을 다시 보내면 처음 결과를 돌려받아요(두 번 공개되지 않아요).</p>
+        <button type="button" disabled={reviewState.confirming} onClick={() => void review.recoverConfirm()}>같은 확정 요청으로 확인</button>
       </section>}
       {reviewState.published && <section className="card draft-published" aria-label="확정 결과">
         <h2>{reviewState.published.month} 근무표를 공개했어요</h2>

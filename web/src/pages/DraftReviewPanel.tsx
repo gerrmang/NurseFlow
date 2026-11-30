@@ -117,16 +117,14 @@ function ConfirmCard({ roster, review, state, teams, editLocked }: { roster: Tag
       </label></li>)}</ul>
     </fieldset>}
     {check.generalUnfilled.count + check.seniorUnfilled.count + check.hourShortfalls.count === 0 && check.blockingViolations.length === 0 && <p>확인할 미충원이나 목표시간 미달이 없어요.</p>}
-    {state.notice && <p role={state.error ? 'alert' : 'status'} className={state.error ? 'error' : 'notice'}>{state.notice}</p>}
+    {state.notice && !state.pendingConfirm && <p role={state.error ? 'alert' : 'status'} className={state.error ? 'error' : 'notice'}>{state.notice}</p>}
     {state.violations.length > 0 && <ul aria-label="확정 거부 사유">{state.violations.map((d, i) => <li key={`${d.code}-${i}`} className="draft-reason">{d.affectedDate && `${d.affectedDate} `}{d.message}</li>)}</ul>}
-    {state.pendingConfirm ? <div className="draft-conflict-inline">
-      <p>확정 요청의 결과를 받지 못했어요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. 같은 요청을 다시 보내면 처음 결과를 돌려받아요(두 번 공개되지 않아요).</p>
-      <button type="button" disabled={state.confirming} onClick={() => void review.recoverConfirm()}>같은 확정 요청으로 확인</button>
-    </div> : !asking ? <button type="button" disabled={disabled || !review.ready} onClick={() => setAsking(true)}>확정하고 공개</button> : <div className="draft-confirm" role="group" aria-label="확정 확인">
+    {state.pendingConfirm ? null : !asking ? <button type="button" disabled={disabled || !review.ready} onClick={() => setAsking(true)}>확정하고 공개</button> : <div className="draft-confirm" role="group" aria-label="확정 확인">
       <p>{roster.value.month} 근무표를 확정하면 간호사 달력에 바로 공개돼요. 서버가 필수 규칙과 확인 항목을 다시 계산해 다르면 거부해요.</p>
-      <div className="actions"><button type="button" disabled={disabled || !review.ready} onClick={() => { setAsking(false); void review.confirm(roster.value.rosterId, roster.value.month, roster.etag) }}>확정</button><button type="button" className="secondary" onClick={() => setAsking(false)}>취소</button></div>
+      <div className="actions"><button type="button" disabled={disabled || !review.ready} onClick={() => { setAsking(false); void review.confirm(roster.value.rosterId, roster.value.month, roster.etag, roster.value.revision) }}>확정</button><button type="button" className="secondary" onClick={() => setAsking(false)}>취소</button></div>
     </div>}
-    {!review.ready && !state.pendingConfirm && check.confirmable && <p className="notice">모든 항목을 확인하면 확정할 수 있어요.</p>}
+    {check.revision !== roster.value.revision && <p role="alert" className="error">확인 항목이 지금 근무표(revision {roster.value.revision})와 다른 revision {check.revision} 기준이라 확정할 수 없어요. 새로고침해 주세요.</p>}
+    {!review.ready && !state.pendingConfirm && check.confirmable && check.revision === roster.value.revision && <p className="notice">모든 항목을 확인하면 확정할 수 있어요.</p>}
   </section>
 }
 
