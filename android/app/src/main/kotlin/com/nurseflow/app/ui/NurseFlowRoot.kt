@@ -33,6 +33,8 @@ import com.nurseflow.app.feature.staff.StaffAdminScreen
 import com.nurseflow.app.feature.staff.StaffAdminViewModel
 import com.nurseflow.app.feature.offrequest.OffRequestScreen
 import com.nurseflow.app.feature.offrequest.OffRequestViewModel
+import com.nurseflow.app.feature.draft.DraftReviewScreen
+import com.nurseflow.app.feature.draft.DraftReviewViewModel
 import com.nurseflow.app.feature.holiday.HolidaySettingsScreen
 import com.nurseflow.app.feature.holiday.HolidaySettingsViewModel
 import com.nurseflow.app.feature.schedule.ScheduleSettingsScreen
@@ -54,6 +56,7 @@ fun NurseFlowRoot(container: AppContainer) {
     var offWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var scheduleWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var holidayWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var draftWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var wardEntry by rememberSaveable(sessionKey) { mutableStateOf(0) }
     var pasting by remember(sessionKey) { mutableStateOf(false) }
     var creatingWard by rememberSaveable(sessionKey) { mutableStateOf(false) }
@@ -109,6 +112,7 @@ fun NurseFlowRoot(container: AppContainer) {
                             val offWard = loaded?.firstOrNull { it.wardId == offWardId }
                             val scheduleWard = loaded?.firstOrNull { it.wardId == scheduleWardId && it.isAdmin }
                             val holidayWard = loaded?.firstOrNull { it.wardId == holidayWardId && it.isAdmin }
+                            val draftWard = loaded?.firstOrNull { it.wardId == draftWardId && it.isAdmin }
                             // Created for the whole session so a newer link replaces, not duplicates, the flow.
                             // One fixed-key model; reset() on entry and exit means flows never pile up in the store.
                             val createModel = viewModel(key = "ward-create") {
@@ -144,6 +148,7 @@ fun NurseFlowRoot(container: AppContainer) {
                                         offWardId = null
                                         scheduleWardId = null
                                         holidayWardId = null
+                                        draftWardId = null
                                         wardEntry += 1
                                     }
                                 }
@@ -166,6 +171,17 @@ fun NurseFlowRoot(container: AppContainer) {
                                             onSessionInvalid = { container.logout() })
                                     }
                                     OffRequestScreen(offWard.wardName, off) { offWardId = null; wardsModel.reload(silent = true) }
+                                }
+                                draftWard != null -> {
+                                    val draft = viewModel(key = "draft-${draftWard.wardId}") {
+                                        DraftReviewViewModel(container.draftRosterApi(), draftWard.wardId,
+                                            memberships = { container.api.wards().items },
+                                            sessionValid = { val now = container.session.state.value; now is SessionState.SignedIn && now.userId == current.userId && now.generation == current.generation },
+                                            onSessionInvalid = { container.logout() })
+                                    }
+                                    DraftReviewScreen(draftWard.wardName, draft,
+                                        onBack = { draftWardId = null; wardsModel.reload(silent = true) },
+                                        onForbidden = { draftWardId = null; selectedWardId = null; wardsModel.reload() })
                                 }
                                 holidayWard != null -> {
                                     val holidays = viewModel(key = "holiday-${holidayWard.wardId}") {
@@ -227,6 +243,7 @@ fun NurseFlowRoot(container: AppContainer) {
                                     onOffRequests = { offWardId = it.wardId },
                                     onScheduleSettings = { scheduleWardId = it.wardId },
                                     onHolidaySettings = { holidayWardId = it.wardId },
+                                    onDraftRoster = { draftWardId = it.wardId },
                                 )
                                 else -> {
                                     BackHandler { selectedWardId = null }

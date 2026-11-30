@@ -1,0 +1,471 @@
+package com.nurseflow.app.feature.draft
+
+import androidx.lifecycle.ViewModel
+import com.nurseflow.app.core.network.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.time.YearMonth
+import java.util.UUID
+
+data class Candidate(val nurseId: String, val displayName: String, val allowed: Boolean, val hard: List<RuleDiagnosticDto>, val soft: List<RuleDiagnosticDto>)
+data class CandidateList(val slotId: String, val etag: String, val items: List<Candidate>)
+/** A write whose result is unknown, resent unchanged (same key, If-Match and body) so the server replays the first result. */
+data class PendingStart(val rosterId: String, val etag: String, val preserve: Boolean, val key: String)
+data class PendingConfirm(val rosterId: String, val etag: String, val key: String, val body: ConfirmInput)
+data class Published(val month: String, val revision: Int)
+
+data class DraftReviewState(
+    val month: String = YearMonth.now().plusMonths(1).toString(),
+    val roster: DraftRoster? = null, val etag: String = "", val noDraft: Boolean = false,
+    val nurses: List<DraftNurse> = emptyList(), val teams: Map<String, String> = emptyMap(), val demoMode: Boolean = false,
+    val job: GenerationJobDto? = null, val pendingStart: PendingStart? = null,
+    val selectedSlotId: String? = null, val candidates: CandidateList? = null, val candidatesLoading: Boolean = false,
+    val precheck: GenerationPrecheckDto? = null, val check: ConfirmationCheckDto? = null, val checkFor: String? = null, val checkFailed: Boolean = false,
+    val ackedSlots: Set<String> = emptySet(), val ackedHours: Set<String> = emptySet(),
+    val pendingConfirm: PendingConfirm? = null, val published: Published? = null,
+    val loading: Boolean = false, val busy: Boolean = false, val uncertain: Boolean = false, val conflict: Boolean = false,
+    val forbidden: Boolean = false, val notice: String? = null, val error: Boolean = false, val violations: List<RuleDiagnosticDto> = emptyList(),
+) {
+    val running: Boolean get() = job != null && !job.terminal
+    /** Editing waits for any unknown result, conflict acknowledgement or running generation. */
+    val locked: Boolean get() = loading || busy || uncertain || conflict || forbidden || pendingStart != null || pendingConfirm != null || running
+    val selectedSlot: DraftSlot? get() = roster?.slots?.firstOrNull { it.slotId == selectedSlotId }
+    /** Every listed item is acknowledged and the server reported no blocking violation for this revision. */
+    val confirmReady: Boolean get() {
+        val c = check ?: return false
+        if (checkFor != etag || !c.confirmable || c.status != "DRAFT" || c.blockingViolations.isNotEmpty()) return false
+        return slotAckIds(c).all { it in ackedSlots } && hourAckIds(c).all { it in ackedHours }
+    }
+}
+
+fun hourKey(nurseId: String, minutes: Int) = "$nurseId:$minutes"
+fun slotAckIds(c: ConfirmationCheckDto) = (c.generalUnfilled.items + c.seniorUnfilled.items).map { it.slotId }
+fun hourAckIds(c: ConfirmationCheckDto) = c.hourShortfalls.items.map { hourKey(it.nurseId, it.shortfallMinutes) }
+fun draftHours(minutes: Int) = "${minutes / 60}시간" + if (minutes % 60 != 0) " ${minutes % 60}분" else ""
+val jobLabels = mapOf("QUEUED" to "대기 중", "RUNNING" to "배치 중", "COMPLETED" to "완료", "PARTIAL" to "일부 미충원", "TIMED_OUT" to "제한 시간 도달", "CANCELLED" to "취소됨", "FAILED" to "실패")
+
+private val messages = mapOf(
+    "STALE_ROSTER_REVISION" to "다른 관리자나 자동배치가 근무표를 먼저 바꿨어요. 최신 근무표를 불러왔으니 확인한 뒤 다시 시도해 주세요.",
+    "NOT_DRAFT" to "이 근무표는 이미 확정돼 수정할 수 없어요. 최신 상태를 불러왔어요.",
+    "GENERATION_ALREADY_RUNNING" to "이 초안의 자동배치가 이미 진행 중이에요. 끝난 뒤 새로고침해 주세요.",
+    "GENERATION_NOT_CANCELLABLE" to "자동배치가 이미 끝나 취소할 수 없어요. 결과를 불러왔어요.",
+    "GENERATION_TOO_LARGE" to "자동배치 한도를 넘었어요.",
+    "GENERATION_JOB_NOT_FOUND" to "자동배치 작업을 찾을 수 없어요. 새로고침해 결과를 확인해 주세요.",
+    "SETUP_INCOMPLETE" to "필수 설정이 빠져 자동배치를 시작할 수 없어요. 아래 항목을 먼저 설정해 주세요.",
+    "RULE_VIOLATION" to "필수 근무 규칙 때문에 처리할 수 없어요. 아래 사유를 확인해 주세요.",
+    "SLOT_NOT_FOUND" to "근무 칸이 바뀌어 찾을 수 없어요. 최신 근무표를 확인해 주세요.",
+    "NURSE_NOT_FOUND" to "선택한 간호사는 현재 편성 대상이 아니에요.",
+    "ROSTER_NOT_FOUND" to "근무표를 찾을 수 없어요. 새로고침해 주세요.",
+    "CONFIRM_ACK_MISMATCH" to "확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 서버 계산과 달라요. 최신 확인 항목을 다시 확인해 주세요.",
+    "UNFILLED_ACK_REQUIRED" to "미충원 칸을 모두 확인해야 확정할 수 있어요.",
+    "HOUR_SHORTFALL_ACK_REQUIRED" to "목표시간이 부족한 간호사를 모두 확인해야 확정할 수 있어요.",
+    "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 확정할 수 없어요. 근무 설정에서 필요 인원을 먼저 정해 주세요.",
+    "IDEMPOTENCY_KEY_REUSED" to "같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.",
+)
+private val conflictCodes = setOf("STALE_ROSTER_REVISION", "NOT_DRAFT")
+private const val ACCESS = "관리 권한 또는 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요."
+
+private fun jobNotice(job: GenerationJobDto): String {
+    val s = job.staffing
+    val result = if (s == null) "" else " 필요 ${s.required} · 배정 ${s.assigned} · 미충원 ${s.unfilled}${s.seniorUnfilled?.takeIf { it > 0 }?.let { "(선임 $it)" } ?: ""}."
+    return when (job.status) {
+        "COMPLETED" -> "자동배치가 끝났어요.$result 초안은 아직 공개되지 않았어요."
+        "PARTIAL" -> "자동배치가 끝났지만 채우지 못한 칸이 있어요.$result"
+        "TIMED_OUT" -> "제한 시간에 도달해 배치를 멈췄어요.$result"
+        "CANCELLED" -> "자동배치를 취소했어요. 기존 배정은 바뀌지 않았어요."
+        "FAILED" -> "자동배치가 실패했어요. 기존 배정은 바뀌지 않았어요."
+        else -> ""
+    }
+}
+
+/**
+ * Admin draft review on Android (B10a): slot-level edits, candidate reasons, generation progress/cancel,
+ * pre-confirm checks and per-item acknowledgement before confirming. Bulk editing stays on the web.
+ * Every write carries the loaded If-Match revision; 412/409 reloads and never resends automatically.
+ */
+class DraftReviewViewModel(
+    private val api: DraftRosterApi, private val wardId: String,
+    private val memberships: suspend () -> List<MembershipDto>,
+    private val sessionValid: () -> Boolean = { true }, private val onSessionInvalid: () -> Unit = {},
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val newKey: () -> String = { UUID.randomUUID().toString() },
+    private val pollWait: suspend () -> Unit = { delay(1500) },
+) : ViewModel(scope) {
+    private val mutable = MutableStateFlow(DraftReviewState())
+    val state = mutable.asStateFlow()
+    private var active = false
+    private var epoch = 0
+    private var pollTicket = 0
+    private var candidateTicket = 0
+    private var pollJob: Job? = null
+    private var candidateJob: Job? = null
+    /** Keys survive an unknown result so a manual retry of the same edit is deduplicated by the server. */
+    private val pendingKeys = mutableMapOf<String, String>()
+
+    private fun patch(f: (DraftReviewState) -> DraftReviewState) { mutable.value = f(mutable.value) }
+    private fun usable() = active && sessionValid()
+
+    fun activate() { if (!active) { active = true; reload() } }
+    fun deactivate() {
+        active = false; epoch++; pollTicket++; candidateTicket++
+        pollJob?.cancel(); candidateJob?.cancel()
+        patch { it.copy(loading = false, busy = false, candidates = null, candidatesLoading = false) }
+    }
+
+    private fun denied(e: DraftException) {
+        pollJob?.cancel()
+        patch { DraftReviewState(month = it.month, forbidden = true, error = true, notice = ACCESS) }
+        if (e.status == 401 || e.code == "USER_NOT_FOUND") onSessionInvalid()
+    }
+
+    fun selectMonth(month: String) {
+        val valid = runCatching { Regex("\\d{4}-(0[1-9]|1[0-2])").matches(month) && YearMonth.parse(month).year in 1..9999 }.getOrDefault(false)
+        if (!valid || state.value.locked) return
+        pendingKeys.clear()
+        patch { it.copy(month = month, job = null, selectedSlotId = null, candidates = null, violations = emptyList(), published = null) }
+        reload()
+    }
+
+    fun reload() { if (usable()) scope.launch { load(keep = false) } }
+
+    /** Loads role, the month's draft, eligibility, teams and the review checks for the loaded revision. */
+    private suspend fun load(keep: Boolean): Boolean {
+        val e = ++epoch
+        val month = state.value.month
+        patch { it.copy(loading = true).let { s -> if (keep) s else s.copy(notice = null, error = false, violations = emptyList(), conflict = false) } }
+        return try {
+            val wards = draftCall { memberships() }
+            if (e != epoch) return false
+            if (wards.none { it.wardId == wardId && it.isAdmin }) throw DraftException(403, "WARD_ADMIN_REQUIRED")
+            val summaries = draftCall { api.rosters(wardId, month) }.items
+            val eligibility = draftCall { api.eligibility(wardId) }
+            val teams = draftCall { api.teams(wardId) }.items
+            val draft = summaries.firstOrNull { it.status == "DRAFT" && it.month == month }
+            val tagged = draft?.let { d -> draftCall { api.roster(d.rosterId).taggedBody() } }
+            if (e != epoch || !usable()) return false
+            tagged?.first?.let { r -> if (r.status != "DRAFT" || r.month != month || r.slots.map { it.slotId }.toSet().size != r.slots.size) throw DraftException(0, "INVALID_RESPONSE") }
+            val (precheck, check) = tagged?.let { (r, _) -> reviewChecks(r.rosterId) } ?: (null to null)
+            if (e != epoch || !usable()) return false
+            val roster = tagged?.first
+            val selected = state.value.selectedSlotId?.takeIf { id -> roster?.slots?.any { it.slotId == id } == true }
+            patch { s ->
+                s.copy(
+                    roster = roster, etag = tagged?.second ?: "", noDraft = roster == null, nurses = eligibility.items, demoMode = eligibility.demoMode,
+                    teams = teams.associate { it.teamId to it.name }, loading = false, forbidden = false, selectedSlotId = selected, candidates = null,
+                    precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null,
+                    // Acknowledgements survive only for items that are still listed unchanged.
+                    ackedSlots = check?.let { c -> s.ackedSlots.intersect(slotAckIds(c).toSet()) } ?: emptySet(),
+                    ackedHours = check?.let { c -> s.ackedHours.intersect(hourAckIds(c).toSet()) } ?: emptySet(),
+                )
+            }
+            if (selected != null) loadCandidates(selected)
+            true
+        } catch (ex: CancellationException) { throw ex }
+        catch (ex: DraftException) {
+            if (e != epoch) return false
+            if (ex.denied || ex.code == "WARD_ADMIN_REQUIRED") { denied(ex); return false }
+            patch { it.copy(loading = false, roster = null, etag = "", candidates = null, selectedSlotId = null, error = true, notice = messages[ex.code] ?: "초안을 불러오지 못했어요. 다시 불러와 주세요.") }
+            false
+        }
+    }
+
+    /** Pre-generation check and confirmation check. Failures leave the check empty, which keeps confirm disabled. */
+    private suspend fun reviewChecks(rosterId: String): Pair<GenerationPrecheckDto?, ConfirmationCheckDto?> {
+        val precheck = try { draftCall { api.precheck(rosterId) } } catch (ex: CancellationException) { throw ex } catch (_: DraftException) { null }
+        val check = try { draftCall { api.confirmationCheck(rosterId) }.takeIf { it.rosterId == rosterId } } catch (ex: CancellationException) { throw ex } catch (_: DraftException) { null }
+        return precheck to check
+    }
+
+    fun acknowledge() {
+        val s = state.value
+        if (s.loading || s.busy || s.pendingConfirm != null) return
+        pendingKeys.clear()
+        patch { it.copy(uncertain = false, conflict = false, error = false, notice = "최신 근무표를 확인했어요. 필요한 작업을 계속해 주세요.") }
+    }
+
+    private suspend fun onConflict(ex: DraftException) {
+        pendingKeys.clear()
+        val loaded = load(keep = true)
+        patch { it.copy(conflict = true, error = true, notice = messages[ex.code] + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+    }
+
+    // ── Generation ──
+
+    fun startGeneration(preserveLocked: Boolean) {
+        val s = state.value
+        val roster = s.roster ?: return
+        if (!usable() || s.locked) return
+        send(PendingStart(roster.rosterId, s.etag, preserveLocked, newKey()))
+    }
+
+    /** Resends the unknown-result start exactly as before so the server replays the job it may have registered. */
+    fun recoverGeneration() {
+        val pending = state.value.pendingStart ?: return
+        if (!usable() || state.value.busy || state.value.loading) return
+        send(pending)
+    }
+
+    private fun send(start: PendingStart) {
+        candidateTicket++
+        // Recorded before sending: until a definite answer, editing stays locked so a manual save cannot overtake the job.
+        patch { it.copy(busy = true, pendingStart = start, notice = null, error = false, violations = emptyList(), candidates = null, candidatesLoading = false) }
+        scope.launch {
+            try {
+                val job = draftCall { api.startGeneration(start.rosterId, start.etag, start.key, StartGeneration(start.preserve)) }
+                if (!usable()) return@launch
+                patch { it.copy(busy = false, pendingStart = null, job = job, notice = "자동배치를 시작했어요. 진행 중에는 초안을 편집할 수 없어요.") }
+                if (job.terminal) finishJob(job) else schedulePoll()
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: DraftException) {
+                patch { it.copy(busy = false) }
+                when {
+                    ex.denied -> denied(ex)
+                    ex.uncertain -> {
+                        val loaded = load(keep = true)
+                        patch { it.copy(error = true, notice = "자동배치 시작 결과가 불명확해요. 서버에 작업이 등록됐을 수 있어 편집을 잠가 두었어요. \"같은 시작 요청으로 확인\"을 눌러 주세요." + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+                    }
+                    else -> {
+                        // A definite refusal: the server did not keep this start.
+                        patch { it.copy(pendingStart = null) }
+                        if (ex.code in conflictCodes) { onConflict(ex); return@launch }
+                        val loaded = load(keep = true)
+                        patch { it.copy(error = true, violations = ex.violations, notice = (messages[ex.code] ?: "자동배치를 시작하지 못했어요.") + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelGeneration() {
+        val job = state.value.job ?: return
+        if (job.terminal || state.value.busy || !usable()) return
+        val keyName = "cancel:${job.jobId}"
+        val key = pendingKeys.getOrPut(keyName) { newKey() }
+        patch { it.copy(busy = true, notice = null, error = false) }
+        scope.launch {
+            try {
+                val next = draftCall { api.cancel(job.jobId, key) }
+                pendingKeys.remove(keyName)
+                pollTicket++
+                if (settled(job.jobId)) { patch { it.copy(busy = false) }; return@launch }
+                patch { it.copy(busy = false, job = next, notice = if (next.terminal) null else "취소를 요청했어요. 진행 중인 배치가 멈추면 결과를 알려 드릴게요.") }
+                // The cancel answer superseded any in-flight poll, so a still-running job needs a fresh poll.
+                if (next.terminal) finishJob(next) else schedulePoll()
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: DraftException) {
+                patch { it.copy(busy = false) }
+                if (ex.denied) { denied(ex); return@launch }
+                patch { it.copy(error = true, notice = messages[ex.code] ?: "취소 요청 결과가 불명확해요. 진행 상태를 계속 확인할게요.") }
+                if (ex.code == "GENERATION_NOT_CANCELLABLE") pollOnce()
+            }
+        }
+    }
+
+    private fun schedulePoll() {
+        pollJob?.cancel()
+        pollJob = scope.launch { pollWait(); pollOnce() }
+    }
+
+    private fun settled(jobId: String) = state.value.job?.let { it.jobId == jobId && it.terminal } == true
+
+    /** Reads job progress. Transport errors keep polling; access errors stop it. A finished job never reopens. */
+    suspend fun pollOnce() {
+        val job = state.value.job ?: return
+        if (job.terminal || !usable()) return
+        val ticket = ++pollTicket
+        fun stale() = !usable() || ticket != pollTicket || state.value.job?.jobId != job.jobId || settled(job.jobId)
+        try {
+            val next = draftCall { api.job(job.jobId) }
+            if (stale()) return
+            patch { it.copy(job = next) }
+            if (next.terminal) finishJob(next) else schedulePoll()
+        } catch (ex: CancellationException) { throw ex }
+        catch (ex: DraftException) {
+            if (stale()) return
+            when {
+                ex.denied -> denied(ex)
+                ex.code == "GENERATION_JOB_NOT_FOUND" -> patch { it.copy(job = null, error = true, notice = messages[ex.code]) }
+                else -> { patch { it.copy(error = true, notice = "진행 상태를 확인하지 못했어요. 잠시 후 다시 확인할게요.") }; schedulePoll() }
+            }
+        }
+    }
+
+    private suspend fun finishJob(job: GenerationJobDto) {
+        val notice = jobNotice(job)
+        val loaded = load(keep = true)
+        patch { it.copy(notice = if (loaded) notice else "$notice 최신 근무표는 불러오지 못했어요.", error = job.status == "FAILED" || !loaded, violations = if (job.status == "FAILED") job.diagnostics else emptyList()) }
+    }
+
+    // ── Slot edits ──
+
+    fun selectSlot(slotId: String?) {
+        if (slotId == state.value.selectedSlotId) return
+        candidateTicket++
+        candidateJob?.cancel()
+        patch { it.copy(selectedSlotId = slotId, candidates = null, candidatesLoading = false, violations = emptyList()) }
+        if (slotId != null && state.value.roster != null && !state.value.running) loadCandidates(slotId)
+    }
+
+    /** Asks the server, per eligible nurse, whether the slot can take them and why not. Read only. */
+    private fun loadCandidates(slotId: String) {
+        val s = state.value
+        val roster = s.roster ?: return
+        val ticket = ++candidateTicket
+        val etag = s.etag
+        patch { it.copy(candidatesLoading = true) }
+        candidateJob = scope.launch {
+            try {
+                val results = s.nurses.filter { it.eligible }.map { n ->
+                    val v = draftCall { api.validate(roster.rosterId, etag, ValidateAssignment(slotId, n.nurseId)) }
+                    if (ticket != candidateTicket) return@launch
+                    Candidate(n.nurseId, n.displayName, v.allowed, v.hardViolations, v.softWarnings)
+                }.sortedWith(compareByDescending<Candidate> { it.allowed }.thenBy { it.soft.size }.thenBy { it.displayName })
+                if (ticket != candidateTicket || !usable()) return@launch
+                patch { it.copy(candidates = CandidateList(slotId, etag, results), candidatesLoading = false) }
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: DraftException) {
+                if (ticket != candidateTicket) return@launch
+                patch { it.copy(candidatesLoading = false) }
+                if (ex.code in conflictCodes) onConflict(ex) else patch { it.copy(error = true, notice = if (ex.denied) ACCESS else "후보 사유를 불러오지 못했어요. 칸을 다시 선택해 주세요.") }
+            }
+        }
+    }
+
+    fun assign(nurseId: String, locked: Boolean = false) {
+        val s = state.value
+        val roster = s.roster ?: return
+        val slotId = s.selectedSlotId ?: return
+        val name = s.nurses.firstOrNull { it.nurseId == nurseId }?.displayName ?: "간호사"
+        write("assign:$slotId:$nurseId:$locked:${s.etag}", "배치") { key ->
+            val (next, tag) = api.assign(roster.rosterId, slotId, s.etag, key, AssignInput(nurseId, locked)).taggedBody()
+            patch { it.copy(roster = next, etag = tag) }
+            if (locked) "${name}의 배치를 고정했어요." else "${name}을(를) 배치했어요. 서버가 필수 규칙을 다시 확인해 저장했어요."
+        }
+    }
+
+    fun toggleLock() {
+        val a = state.value.selectedSlot?.assignment ?: return
+        if (a.locked) {
+            val s = state.value
+            val roster = s.roster ?: return
+            val slotId = s.selectedSlotId ?: return
+            write("assign:$slotId:${a.nurseId}:false:${s.etag}", "고정 해제") { key ->
+                val (next, tag) = api.assign(roster.rosterId, slotId, s.etag, key, AssignInput(a.nurseId, false)).taggedBody()
+                patch { it.copy(roster = next, etag = tag) }
+                "고정을 해제했어요."
+            }
+        } else assign(a.nurseId, locked = true)
+    }
+
+    fun unassign() {
+        val s = state.value
+        val roster = s.roster ?: return
+        val slotId = s.selectedSlotId ?: return
+        if (s.selectedSlot?.assignment == null) return
+        write("unassign:$slotId:${s.etag}", "배정 해제") {
+            api.unassign(roster.rosterId, slotId, s.etag).etagOrThrow()
+            "배정을 해제했어요."
+        }
+    }
+
+    private fun write(keyName: String, label: String, operation: suspend (String) -> String) {
+        if (!usable() || state.value.locked) return
+        val key = pendingKeys.getOrPut(keyName) { newKey() }
+        candidateTicket++
+        patch { it.copy(busy = true, notice = null, error = false, violations = emptyList(), candidates = null, candidatesLoading = false) }
+        scope.launch {
+            try {
+                val notice = draftCall { operation(key) }
+                pendingKeys.remove(keyName)
+                patch { it.copy(busy = false) }
+                val loaded = load(keep = true)
+                patch { it.copy(notice = if (loaded) notice else "$notice 최신 근무표는 불러오지 못했어요.", error = !loaded) }
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: DraftException) {
+                patch { it.copy(busy = false) }
+                if (ex.denied) { denied(ex); return@launch }
+                if (ex.code in conflictCodes) { onConflict(ex); return@launch }
+                if (!ex.uncertain) pendingKeys.remove(keyName)
+                val loaded = load(keep = true)
+                patch {
+                    it.copy(uncertain = ex.uncertain, error = true, violations = ex.violations,
+                        notice = (if (ex.uncertain) "$label 결과가 불명확해요. 이미 처리됐을 수 있으니 최신 근무표에서 결과를 확인해 주세요." else messages[ex.code] ?: "${label}을(를) 처리하지 못했어요.") +
+                            if (loaded) "" else " 최신 근무표도 불러오지 못했어요.")
+                }
+            }
+        }
+    }
+
+    // ── Acknowledgement and confirm ──
+
+    fun toggleSlotAck(slotId: String) { if (state.value.pendingConfirm == null) patch { it.copy(ackedSlots = if (slotId in it.ackedSlots) it.ackedSlots - slotId else it.ackedSlots + slotId) } }
+    fun toggleHourAck(nurseId: String, minutes: Int) {
+        val id = hourKey(nurseId, minutes)
+        if (state.value.pendingConfirm == null) patch { it.copy(ackedHours = if (id in it.ackedHours) it.ackedHours - id else it.ackedHours + id) }
+    }
+    fun setGroup(group: String, on: Boolean) {
+        val c = state.value.check ?: return
+        if (state.value.pendingConfirm != null) return
+        when (group) {
+            "hours" -> { val ids = hourAckIds(c).toSet(); patch { it.copy(ackedHours = if (on) it.ackedHours + ids else it.ackedHours - ids) } }
+            "general", "senior" -> {
+                val ids = (if (group == "general") c.generalUnfilled else c.seniorUnfilled).items.map { it.slotId }.toSet()
+                patch { it.copy(ackedSlots = if (on) it.ackedSlots + ids else it.ackedSlots - ids) }
+            }
+        }
+    }
+
+    /** Sends exactly the items the server listed, each acknowledged by the admin, with the loaded If-Match revision. */
+    fun confirm() {
+        val s = state.value
+        val roster = s.roster ?: return
+        val c = s.check ?: return
+        if (!usable() || s.locked || !s.confirmReady) return
+        val body = ConfirmInput(ConfirmAcks(
+            c.generalUnfilled.items.map { it.slotId }, c.seniorUnfilled.items.map { it.slotId },
+            c.hourShortfalls.items.map { HourAck(it.nurseId, it.shortfallMinutes) },
+        ))
+        sendConfirm(PendingConfirm(roster.rosterId, s.etag, newKey(), body))
+    }
+
+    /** Resends the unknown-result confirm unchanged; a confirm that already happened is replayed, never repeated. */
+    fun recoverConfirm() {
+        val pending = state.value.pendingConfirm ?: return
+        if (!usable() || state.value.busy) return
+        sendConfirm(pending)
+    }
+
+    private fun sendConfirm(request: PendingConfirm) {
+        patch { it.copy(busy = true, pendingConfirm = request, notice = null, error = false, violations = emptyList()) }
+        scope.launch {
+            try {
+                val response = draftCall { api.confirm(request.rosterId, request.etag, request.key, request.body).taggedBody() }.first
+                patch { it.copy(busy = false, pendingConfirm = null, published = Published(response.month, response.revision), check = null, checkFor = null, ackedSlots = emptySet(), ackedHours = emptySet()) }
+                pendingKeys.clear()
+                val notice = "${response.month} 근무표를 확정해 간호사에게 공개했어요 (공개 revision ${response.revision})."
+                val loaded = load(keep = true)
+                patch { it.copy(notice = if (loaded) notice else "$notice 최신 상태는 불러오지 못했어요.", error = !loaded) }
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: DraftException) {
+                patch { it.copy(busy = false) }
+                if (ex.uncertain) {
+                    patch { it.copy(error = true, notice = "확정 결과가 불명확해요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. \"같은 확정 요청으로 확인\"을 눌러 주세요.") }
+                    return@launch
+                }
+                // A definite answer: the server did not publish with this request.
+                patch { it.copy(pendingConfirm = null) }
+                when {
+                    ex.denied -> denied(ex)
+                    ex.code in conflictCodes || ex.code == "ROSTER_NOT_FOUND" -> onConflict(DraftException(ex.status, if (ex.code == "ROSTER_NOT_FOUND") "STALE_ROSTER_REVISION" else ex.code))
+                    else -> {
+                        load(keep = true)
+                        if (ex.code == "CONFIRM_ACK_MISMATCH") patch { it.copy(ackedSlots = emptySet(), ackedHours = emptySet()) }
+                        patch { it.copy(error = true, violations = ex.violations, notice = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요.") }
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearPublished() { patch { it.copy(published = null) } }
+}

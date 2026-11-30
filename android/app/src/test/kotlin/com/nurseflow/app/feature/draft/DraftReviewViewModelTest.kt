@@ -1,0 +1,335 @@
+package com.nurseflow.app.feature.draft
+
+import com.nurseflow.app.core.network.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
+import java.io.IOException
+
+/** In-memory draft backend with fictional nurses only. */
+private class FakeDraftApi(val month: String) : DraftRosterApi {
+    var revision = 1
+    var status = "DRAFT"
+    var published = false
+    val slots = mutableListOf(
+        DraftSlot("s-1", "$month-01", "t-d", "D", "DAY", "$month-01T00:00:00Z", "$month-01T08:00:00Z", null, true, "UNFILLED", null),
+        DraftSlot("s-2", "$month-02", "t-d", "D", "DAY", "$month-02T00:00:00Z", "$month-02T08:00:00Z", null, false, "UNFILLED", null),
+    )
+    val nurses = listOf(DraftNurse("n-1", "가상 간호사 하나", true, "ELIGIBLE"), DraftNurse("n-2", "가상 간호사 둘", true, "ELIGIBLE"), DraftNurse("n-3", "가상 비활성", false, "STAFF_INACTIVE"))
+    val blocked = mapOf("n-2" to listOf(RuleDiagnosticDto("REST_AFTER_NIGHT", "HARD", "Night 다음 날에는 휴식이 필요합니다.")))
+    var hours = listOf(HourShortfallDto("n-2", "가상 간호사 둘", 9600, 9120, 480, "BELOW_MONTHLY_TARGET", "목표보다 8시간 적어요."))
+    var blocking = emptyList<RuleDiagnosticDto>()
+    var job: GenerationJobDto? = null
+    val jobReplays = mutableMapOf<String, GenerationJobDto>()
+    val confirmReplays = mutableMapOf<String, RosterSummaryDto>()
+    val writes = mutableListOf<Triple<String, String?, String?>>() // name, If-Match, Idempotency-Key
+    val validated = mutableListOf<String>()
+    var confirmBodies = mutableListOf<ConfirmInput>()
+    /** One-shot failure injected before (or, with `afterApply`, after) the named call runs. */
+    var fail: Pair<String, Exception>? = null
+    var failAfterApply = false
+
+    fun etag() = "\"roster-r-1-r$revision\""
+    private fun staffing() = StaffingDto(slots.size, slots.count { it.assignment != null }, slots.count { it.assignment == null }, slots.count { it.seniorRequired && it.assignment == null })
+    fun snapshot() = DraftRoster("r-1", "w1", month, status, revision, "Asia/Seoul", staffing(), slots.toList())
+    private fun error(status: Int, code: String, violations: List<RuleDiagnosticDto> = emptyList()): HttpException {
+        val body = ApiJson.json.encodeToString(DraftProblemDto.serializer(), DraftProblemDto(code, violations))
+        return HttpException(Response.error<Any>(status, body.toResponseBody("application/problem+json".toMediaType())))
+    }
+    private fun before(name: String) { if (!failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; throw it.second } }
+    private fun after(name: String) { if (failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; failAfterApply = false; throw it.second } }
+    private fun stale(etag: String) { if (etag != etag()) throw error(412, "STALE_ROSTER_REVISION") }
+    fun completeJob() {
+        for (i in slots.indices) if (slots[i].assignment == null) slots[i] = slots[i].copy(status = "FILLED", assignment = SlotAssignmentDto("n-1", "가상 간호사 하나", false))
+        revision++
+        job = job!!.copy(status = "COMPLETED", progressPercent = 100, resultRosterRevision = revision, staffing = staffing(), finishedAt = "2026-11-30T00:00:10Z")
+    }
+    fun checkDto() = ConfirmationCheckDto("r-1", status, revision, status == "DRAFT" && blocking.isEmpty(), blocking,
+        group(false), group(true), HourShortfallGroupDto(hours.size, hours.sumOf { it.shortfallMinutes }, hours))
+    private fun group(senior: Boolean) = slots.filter { it.assignment == null && it.seniorRequired == senior }
+        .map { UnfilledItemDto(it.slotId, it.date, it.shiftTypeId, it.shiftCode, it.teamId, if (senior) "SENIOR_UNFILLED" else "UNFILLED_SLOT", if (senior) "선임 필수 칸이 비어 있어요." else "배정되지 않은 칸이에요.") }
+        .let { UnfilledGroupDto(it.size, it) }
+
+    override suspend fun rosters(ward: String, month: String): RosterSummaries {
+        before("rosters")
+        val items = mutableListOf<RosterSummaryDto>()
+        if (status == "DRAFT") items += RosterSummaryDto("r-1", "w1", month, "DRAFT", revision, "Asia/Seoul", staffing())
+        if (published) items += RosterSummaryDto("p-1", "w1", month, "PUBLISHED", revision, "Asia/Seoul", staffing())
+        return RosterSummaries(items)
+    }
+    override suspend fun roster(roster: String) = Response.success(snapshot(), Headers.headersOf("ETag", etag()))
+    override suspend fun eligibility(ward: String) = DraftEligibility(false, nurses)
+    override suspend fun teams(ward: String) = DraftTeams(emptyList())
+    override suspend fun startGeneration(roster: String, etag: String, key: String, body: StartGeneration): GenerationJobDto {
+        writes += Triple("start", etag, key); before("start")
+        jobReplays[key]?.let { return it }
+        stale(etag)
+        val j = GenerationJobDto("j-1", "r-1", "QUEUED", 0, revision, createdAt = "2026-11-30T00:00:00Z")
+        job = j; jobReplays[key] = j
+        after("start")
+        return j
+    }
+    override suspend fun job(job: String) = this.job ?: throw error(404, "GENERATION_JOB_NOT_FOUND")
+    override suspend fun cancel(job: String, key: String): GenerationJobDto {
+        writes += Triple("cancel", null, key)
+        val j = this.job!!
+        if (j.terminal) throw error(409, "GENERATION_NOT_CANCELLABLE")
+        this.job = j.copy(status = "CANCELLED", finishedAt = "2026-11-30T00:00:05Z")
+        return this.job!!
+    }
+    override suspend fun validate(roster: String, etag: String, body: ValidateAssignment): AssignmentValidationDto {
+        validated += body.nurseId; stale(etag)
+        val hard = blocked[body.nurseId].orEmpty()
+        return AssignmentValidationDto(hard.isEmpty(), hard, emptyList(), revision)
+    }
+    override suspend fun assign(roster: String, slot: String, etag: String, key: String, body: AssignInput): Response<DraftRoster> {
+        writes += Triple("assign", etag, key); before("assign"); stale(etag)
+        blocked[body.nurseId]?.let { throw error(422, "RULE_VIOLATION", it) }
+        val i = slots.indexOfFirst { it.slotId == slot }
+        slots[i] = slots[i].copy(status = "FILLED", assignment = SlotAssignmentDto(body.nurseId, nurses.first { it.nurseId == body.nurseId }.displayName, body.locked))
+        revision++
+        after("assign")
+        return Response.success(snapshot(), Headers.headersOf("ETag", etag()))
+    }
+    override suspend fun unassign(roster: String, slot: String, etag: String): Response<Unit> {
+        writes += Triple("unassign", etag, null); stale(etag)
+        val i = slots.indexOfFirst { it.slotId == slot }
+        slots[i] = slots[i].copy(status = "UNFILLED", assignment = null)
+        revision++
+        return Response.success(Unit, Headers.headersOf("ETag", etag()))
+    }
+    override suspend fun precheck(roster: String) = GenerationPrecheckDto("r-1", month, revision, true,
+        listOf(ReadinessItemDto("NIGHT_POLICY", "DEFAULT", false, "Night 정책 기본값을 써요.")), 22,
+        listOf(SeniorCoverageDto("t-a", "가상 A팀", "NIGHT", 31, 1, 22, 31, true, listOf("MONTHLY_CAPACITY"))))
+    override suspend fun confirmationCheck(roster: String): ConfirmationCheckDto { before("check"); return checkDto() }
+    override suspend fun confirm(roster: String, etag: String, key: String, body: ConfirmInput): Response<RosterSummaryDto> {
+        writes += Triple("confirm", etag, key); confirmBodies += body; before("confirm")
+        confirmReplays[key]?.let { return Response.success(it, Headers.headersOf("ETag", "\"roster-r-1-r${it.revision}\"")) }
+        stale(etag)
+        if (blocking.isNotEmpty()) throw error(422, "RULE_VIOLATION", blocking)
+        val c = checkDto()
+        val acks = body.acknowledgements
+        if (acks.generalUnfilledSlotIds.toSet() != c.generalUnfilled.items.map { it.slotId }.toSet() || acks.seniorUnfilledSlotIds.toSet() != c.seniorUnfilled.items.map { it.slotId }.toSet() ||
+            acks.hourShortfalls.map { hourKey(it.nurseId, it.shortfallMinutes) }.toSet() != hourAckIds(c).toSet()) throw error(409, "CONFIRM_ACK_MISMATCH")
+        revision++; status = "PUBLISHED"; published = true
+        val summary = RosterSummaryDto("r-1", "w1", month, "PUBLISHED", revision, "Asia/Seoul", staffing())
+        confirmReplays[key] = summary
+        after("confirm")
+        return Response.success(summary, Headers.headersOf("ETag", etag()))
+    }
+}
+
+class DraftReviewViewModelTest {
+    private var admin = true
+    private var n = 0
+    private val gate = Channel<Unit>(Channel.UNLIMITED)
+    private fun setup(): Pair<FakeDraftApi, DraftReviewViewModel> {
+        val probe = DraftReviewState()
+        val api = FakeDraftApi(probe.month)
+        val model = DraftReviewViewModel(api, "w1",
+            memberships = { if (admin) listOf(MembershipDto("w1", "가상 병동", listOf("WARD_ADMIN"), true)) else listOf(MembershipDto("w1", "가상 병동", listOf("WARD_MEMBER"), true)) },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), newKey = { "key-${++n}" }, pollWait = { gate.receive() })
+        model.activate()
+        return api to model
+    }
+    private val DraftReviewViewModel.s get() = state.value
+    private fun DraftReviewViewModel.ackAll() { setGroup("general", true); setGroup("senior", true); setGroup("hours", true) }
+
+    @Test fun loadsDraftWithPrecheckAndConfirmationCheck() {
+        val (_, model) = setup()
+        assertEquals(2, model.s.roster?.slots?.size)
+        assertEquals("\"roster-r-1-r1\"", model.s.etag)
+        assertEquals(listOf("s-2"), model.s.check?.generalUnfilled?.items?.map { it.slotId })
+        assertEquals(listOf("s-1"), model.s.check?.seniorUnfilled?.items?.map { it.slotId })
+        assertTrue(model.s.precheck!!.seniorCoverage.single().shortage)
+        assertFalse(model.s.confirmReady)
+    }
+
+    @Test fun refusesNonAdminsWithoutLoadingDrafts() {
+        admin = false
+        val (_, model) = setup()
+        assertTrue(model.s.forbidden)
+        assertNull(model.s.roster)
+    }
+
+    @Test fun listsCandidatesWithServerReasonsAllowedFirst() {
+        val (api, model) = setup()
+        model.selectSlot("s-1")
+        assertEquals(listOf("n-1" to true, "n-2" to false), model.s.candidates!!.items.map { it.nurseId to it.allowed })
+        assertTrue(model.s.candidates!!.items[1].hard.single().message.contains("Night 다음 날"))
+        assertEquals(listOf("n-1", "n-2"), api.validated.sorted()) // ineligible nurses are not asked about
+    }
+
+    @Test fun assignsLocksAndUnassignsWithLatestEtagEachTime() {
+        val (api, model) = setup()
+        model.selectSlot("s-1")
+        model.assign("n-1")
+        assertEquals("n-1", api.slots[0].assignment?.nurseId)
+        model.toggleLock()
+        assertTrue(api.slots[0].assignment!!.locked)
+        model.unassign()
+        assertNull(api.slots[0].assignment)
+        assertEquals(listOf("\"roster-r-1-r1\"", "\"roster-r-1-r2\"", "\"roster-r-1-r3\""), api.writes.map { it.second })
+        assertNotNull(api.writes[0].third)
+    }
+
+    @Test fun conflictReloadsSendsNothingAgainAndWaitsForAcknowledgement() {
+        val (api, model) = setup()
+        model.selectSlot("s-2")
+        api.revision++ // another admin saved first
+        model.assign("n-1")
+        assertEquals(1, api.writes.size)
+        assertTrue(model.s.conflict)
+        assertEquals(2, model.s.roster?.revision)
+        assertTrue(model.s.notice!!.contains("먼저 바꿨어요"))
+        model.selectSlot(null); model.selectSlot("s-2")
+        model.assign("n-1")
+        assertEquals(1, api.writes.size)
+        model.acknowledge()
+        model.assign("n-1")
+        assertEquals("\"roster-r-1-r2\"", api.writes.last().second)
+    }
+
+    @Test fun showsRuleViolationsOnAssign() {
+        val (api, model) = setup()
+        model.selectSlot("s-1")
+        model.assign("n-2")
+        assertTrue(model.s.violations.single().message.contains("Night 다음 날"))
+        assertNull(api.slots[0].assignment)
+    }
+
+    @Test fun unknownEditResultLocksUntilAcknowledged() {
+        val (api, model) = setup()
+        model.selectSlot("s-1")
+        api.fail = "assign" to IOException("network")
+        model.assign("n-1")
+        assertTrue(model.s.uncertain && model.s.locked)
+        model.acknowledge()
+        assertFalse(model.s.locked)
+    }
+
+    @Test fun generationLocksEditingPollsAndReloadsResult() {
+        val (api, model) = setup()
+        model.startGeneration(true)
+        assertEquals("\"roster-r-1-r1\"", api.writes.single().second)
+        assertTrue(model.s.running && model.s.locked)
+        api.job = api.job!!.copy(status = "RUNNING", progressPercent = 40)
+        assertTrue(gate.trySend(Unit).isSuccess)
+        assertEquals(40, model.s.job?.progressPercent)
+        api.completeJob()
+        assertTrue(gate.trySend(Unit).isSuccess)
+        assertFalse(model.s.running)
+        assertEquals(2, model.s.roster?.revision)
+        assertTrue(model.s.notice!!.contains("자동배치가 끝났어요"))
+    }
+
+    @Test fun lostStartStaysLockedAndRecoversWithSameRequest() {
+        val (api, model) = setup()
+        api.fail = "start" to IOException("lost"); api.failAfterApply = true
+        model.startGeneration(true)
+        assertNotNull(model.s.pendingStart)
+        model.acknowledge()
+        assertTrue(model.s.locked)
+        model.recoverGeneration()
+        val (first, second) = api.writes
+        assertEquals(first.second, second.second)
+        assertEquals(first.third, second.third)
+        assertNull(model.s.pendingStart)
+        assertEquals("j-1", model.s.job?.jobId)
+        assertTrue(model.s.running)
+    }
+
+    @Test fun cancelsRunningJob() {
+        val (api, model) = setup()
+        model.startGeneration(false)
+        model.cancelGeneration()
+        assertEquals("CANCELLED", api.job?.status)
+        assertFalse(model.s.running)
+        assertTrue(model.s.notice!!.contains("취소했어요"))
+    }
+
+    @Test fun confirmRequiresEveryAcknowledgementAndSendsServerItems() {
+        val (api, model) = setup()
+        model.toggleSlotAck("s-1"); model.toggleSlotAck("s-2")
+        assertFalse(model.s.confirmReady)
+        model.confirm()
+        assertTrue(api.confirmBodies.isEmpty())
+        model.toggleHourAck("n-2", 480)
+        assertTrue(model.s.confirmReady)
+        model.confirm()
+        val body = api.confirmBodies.single().acknowledgements
+        assertEquals(listOf("s-2"), body.generalUnfilledSlotIds)
+        assertEquals(listOf("s-1"), body.seniorUnfilledSlotIds)
+        assertEquals(listOf(HourAck("n-2", 480)), body.hourShortfalls)
+        assertEquals("\"roster-r-1-r1\"", api.writes.last().second)
+        assertEquals(Published(api.month, 2), model.s.published)
+        assertTrue(model.s.noDraft)
+    }
+
+    @Test fun blockingViolationKeepsConfirmDisabled() {
+        val (api, model) = setup()
+        api.blocking = listOf(RuleDiagnosticDto("REST_AFTER_NIGHT", "HARD", "Night 다음 날에는 휴식이 필요합니다."))
+        model.reload()
+        model.ackAll()
+        assertFalse(model.s.confirmReady)
+        model.confirm()
+        assertTrue(api.confirmBodies.isEmpty())
+    }
+
+    @Test fun ackMismatchReloadsCheckAndClearsTicks() {
+        val (api, model) = setup()
+        model.ackAll()
+        api.hours = listOf(api.hours.single().copy(shortfallMinutes = 960))
+        model.confirm()
+        assertTrue(model.s.notice!!.contains("서버 계산과 달라요"))
+        assertEquals(960, model.s.check?.hourShortfalls?.items?.single()?.shortfallMinutes)
+        assertTrue(model.s.ackedSlots.isEmpty() && model.s.ackedHours.isEmpty())
+        assertFalse(api.published)
+    }
+
+    @Test fun unknownConfirmLocksAndRecoversWithSameRequest() {
+        val (api, model) = setup()
+        model.ackAll()
+        api.fail = "confirm" to IOException("lost"); api.failAfterApply = true
+        model.confirm()
+        assertNotNull(model.s.pendingConfirm)
+        assertTrue(model.s.locked)
+        model.acknowledge()
+        assertTrue(model.s.locked)
+        model.recoverConfirm()
+        val confirms = api.writes.filter { it.first == "confirm" }
+        assertEquals(confirms[0].third, confirms[1].third)
+        assertEquals(confirms[0].second, confirms[1].second)
+        assertEquals(api.confirmBodies[0], api.confirmBodies[1])
+        assertNull(model.s.pendingConfirm)
+        assertEquals(2, model.s.published?.revision)
+        assertFalse(model.s.locked)
+    }
+
+    @Test fun staleConfirmIsHandledAsConflict() {
+        val (api, model) = setup()
+        model.ackAll()
+        api.revision++
+        model.confirm()
+        assertTrue(model.s.conflict)
+        assertFalse(api.published)
+        assertEquals(1, api.writes.count { it.first == "confirm" })
+    }
+
+    @Test fun keepsAcknowledgementsForItemsStillListedAfterAnEdit() {
+        val (_, model) = setup()
+        model.ackAll()
+        model.selectSlot("s-2")
+        model.assign("n-1")
+        assertEquals(setOf("s-1"), model.s.ackedSlots)
+        assertTrue(model.s.confirmReady)
+    }
+}
