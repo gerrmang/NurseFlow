@@ -105,7 +105,13 @@ class DraftReviewViewModel(
     private fun patch(f: (DraftReviewState) -> DraftReviewState) { mutable.value = f(mutable.value) }
     private fun usable() = active && sessionValid()
 
-    fun activate() { if (!active) { active = true; reload() } }
+    /** Re-entering the screen reloads and resumes progress checks for a generation started before leaving. */
+    fun activate() {
+        if (active) return
+        active = true
+        reload()
+        if (state.value.running) scope.launch { pollOnce() }
+    }
     fun deactivate() {
         active = false; epoch++; pollTicket++; candidateTicket++
         pollJob?.cancel(); candidateJob?.cancel()

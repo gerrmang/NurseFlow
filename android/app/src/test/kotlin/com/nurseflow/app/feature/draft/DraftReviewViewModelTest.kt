@@ -231,6 +231,31 @@ class DraftReviewViewModelTest {
         assertTrue(model.s.notice!!.contains("자동배치가 끝났어요"))
     }
 
+    @Test fun reenteringScreenResumesPollingOfJobStartedBeforeLeaving() {
+        val (api, model) = setup()
+        model.startGeneration(true)
+        model.deactivate()
+        api.job = api.job!!.copy(status = "RUNNING", progressPercent = 60)
+        model.activate()
+        assertEquals(60, model.s.job?.progressPercent)
+        assertTrue(model.s.running)
+        api.completeJob()
+        assertTrue(gate.trySend(Unit).isSuccess)
+        assertFalse(model.s.running || model.s.locked)
+        assertEquals(2, model.s.roster?.revision)
+    }
+
+    @Test fun reenteringScreenAfterJobFinishedUnlocksWithoutWaiting() {
+        val (api, model) = setup()
+        model.startGeneration(true)
+        model.deactivate()
+        api.completeJob()
+        model.activate()
+        assertFalse(model.s.running || model.s.locked)
+        assertEquals(2, model.s.roster?.revision)
+        assertTrue(model.s.notice!!.contains("자동배치가 끝났어요"))
+    }
+
     @Test fun lostStartStaysLockedAndRecoversWithSameRequest() {
         val (api, model) = setup()
         api.fail = "start" to IOException("lost"); api.failAfterApply = true
