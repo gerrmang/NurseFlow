@@ -1,5 +1,14 @@
 # 공유 작업 현황
 
+## Android 희망 오프 화면 늦은 상태 쓰기 수정 (2026-11-30, Claude)
+
+- 브랜치 `fix/android-offrequest-late-write`(최신 `dev` `6d5ac24`에서 분기). #72와 같은 경합이 `OffRequestViewModel.load`의 실패 처리에 있었다. 401/403/`WARD_NOT_FOUND`이면 `failure()`가 `deny()`로 최종 거부 상태를 넣은 뒤 같은 블록이 상태를 한 번 더 `copy`로 덮어써, 그 사이 화면을 나갔다 다시 들어오면 새 로딩의 `loading=true`를 지웠다.
+- 수정: #72와 같이 이미 거부 상태(`forbidden`)이거나 화면이 비활성·다른 로딩 차례(`mine != ticket`)이면 두 번째 쓰기를 하지 않는다. `NURSE_IDENTITY_REQUIRED`는 거부가 아니므로 기존 안내 문구가 그대로 남는다.
+- 새 테스트 `crossThreadReentryDuringDeniedReadKeepsNewLoad`는 스레드 간 경합을 가정한 방어 테스트다. 실제 앱은 이 ViewModel을 `Dispatchers.Main.immediate`에서 실행해 실패 처리 블록과 `deactivate()`/`activate()`가 끼어들 수 없고, 세션 만료 콜백은 로그아웃만 한다. 테스트는 401 실패 처리의 `failure()` 직후(세션 만료 콜백 안)에서 다른 스레드로 화면 재진입을 강제하고, 새 진입의 소속 확인 응답을 게이트로 붙잡아 둔 상태에서 늦은 쓰기를 일으킨다. 수정 전 실패(`loading` 확인, 267행), 수정 후 통과, 클래스 반복 5회 모두 통과. 403/`WARD_NOT_FOUND` 경로는 같은 줄의 같은 가드로 덮인다. (PR #76 리뷰 지적 반영: 실제 앱 경합 재현이 아니라 방어 테스트임을 명시)
+- 검증: 로컬 Android SDK(platform 35, build-tools 35.0.0)로 `./gradlew :app:testDebugUnitTest` 성공, 단위 테스트 277개 중 274 통과·3 건너뜀(실서버 opt-in)·실패 0. Maven Central이 이 컨테이너에서 간헐적으로 404를 내서 Google의 Maven Central 미러를 명령줄 `-I` init 스크립트로만 추가해 실행했다(저장소 파일 변경 없음). `assembleDebug`·기기 검사(`connectedAndroidTest`)는 실행하지 않았다. API·DB 변경 없음.
+- 남은 일: `ScheduleSettingsViewModel`의 같은 구조 여부는 별도 확인.
+- 리뷰 P3 수정: 이전 조회에서 거부(`forbidden=true`)된 뒤 새로고침이 네트워크 오류 등 일반 오류로 실패하면 가드가 로딩 정리를 건너뛰어 진행 표시가 남았다. 이번 실패 처리에서 `deny()`가 상태를 새로 바꾼 경우에만 두 번째 쓰기를 건너뛰도록 고쳤다(이전 거부 상태는 유지하고 로딩만 끝냄). 순차 재시도 테스트 `failedReloadAfterDenialEndsLoading` 추가: 수정 전 실패(276행), 수정 후 통과. Android 단위 테스트 297개 중 293 통과·4 건너뜀·실패 0. `StaffAdminViewModel`(#72)에도 같은 가드가 있어 같은 지적이 해당될 수 있으며 별도 확인이 필요하다.
+
 ## A18b Night 정책·전담 준비 알림 구현 (2026-11-30, Claude)
 
 - 최신 `origin/dev` `6d5ac24`에서 `feat/readiness-night-sof`로 분기했다(결정 사항 16 확정, PR #74의 §3.5 A18b 행). 소유 범위 `backend/roster/**`(readiness), `docs/openapi.yaml`과 생성 파일 `web/src/api/schema.gen.ts`만 바꿨다.
