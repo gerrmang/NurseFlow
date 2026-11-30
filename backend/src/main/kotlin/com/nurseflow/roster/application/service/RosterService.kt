@@ -483,9 +483,10 @@ class RosterService(
         val removedIds = allSlots.filter { it.nurseId != null && it !in preserved }.map { it.id }.toSet()
         val nurses = repo.activeNurses(roster.wardId)
         val nurseMap = nurses.associateBy { it.id }
+        val absenceConflicts = draftAbsenceConflicts(roster)
         fun preservedViolations(context: ValidationContext): List<RuleDiagnostic> {
             val kept = context.assignments.filterNot { it.assignmentId in removedIds }
-            return draftAbsenceConflicts(roster) + draftRestConflicts(roster, context) + preserved.flatMap { slot ->
+            return absenceConflicts + draftRestConflicts(roster, context) + preserved.flatMap { slot ->
                 val nurse = nurseMap[slot.nurseId]
                 val candidate = slot.assignment()!!
                 if (nurse == null || !nurse.qualifications.containsAll(slot.requiredQualifications)) {
@@ -497,17 +498,34 @@ class RosterService(
                 }
             }
         }
-        // The SOF days the last run suggested are replaced by this one, so they do not block placement. A suggested
-        // SOF that what stays relies on (a locked shift, or a run of work across neighbouring published months)
-        // is kept: each one is dropped only when every hard rule over what stays still holds without it.
-        val suggestedRests = repo.restDays(roster.id).filter { it.suggested }
-            .sortedWith(compareBy({ it.date }, { it.nurseId.toString() }))
-        val dropped = mutableSetOf<RosterRestDay>()
-        for (rest in suggestedRests) {
-            val trial = dropped + rest
-            if (preservedViolations(loadValidationContext(roster, allSlots, droppedRest = trial)).isEmpty()) dropped += rest
+        // The time limit and cancellation cover everything done under the ward lock from here on.
+        val deadline = System.nanoTime() + repo.timeLimitNanos(jobId)
+        val stopSignal = {
+            when {
+                repo.generationCancelled(jobId) -> EngineStop.CANCELLED
+                System.nanoTime() >= deadline -> EngineStop.TIME_LIMIT
+                else -> null
+            }
         }
-        val context = loadValidationContext(roster, allSlots, droppedRest = dropped)
+        // The SOF days the last run suggested are replaced by this one, so they do not block placement. One that
+        // overlaps approved leave (e.g. leave published since) can never stay, so all of those go first, together.
+        // Of the rest, one that what stays relies on (a locked shift, or a run of work across neighbouring
+        // published months) is kept: each is dropped only when every hard rule over what stays holds without it.
+        // The database is read once; each trial only rebuilds the rest-day rules.
+        val source = loadValidationSource(roster, allSlots)
+        val suggestedRests = source.rests.filter { it.suggested }.sortedWith(compareBy({ it.date }, { it.nurseId.toString() }))
+        val dropped = suggestedRests.filter { source.leaveConflict(it, roster) }.toMutableSet()
+        if (preservedViolations(source.context(roster, dropped + suggestedRests)).isEmpty()) {
+            // Common case: nothing that stays needs any suggested SOF.
+            dropped += suggestedRests
+        } else {
+            for (rest in suggestedRests.filter { it !in dropped }) {
+                // Out of time or cancelled: the remaining suggestions stay as they are.
+                if (stopSignal() != null) break
+                if (preservedViolations(source.context(roster, dropped + rest)).isEmpty()) dropped += rest
+            }
+        }
+        val context = source.context(roster, dropped)
         val assignments = context.assignments.filterNot { it.assignmentId in removedIds }.toMutableList()
         val preexistingViolations = preservedViolations(context)
         if (preexistingViolations.isNotEmpty()) {
@@ -531,7 +549,6 @@ class RosterService(
             }
         }
         val soft = softGoals(roster, nurses, dropped.map { it.nurseId to it.date }.toSet())
-        val deadline = System.nanoTime() + repo.timeLimitNanos(jobId)
         val result = GenerationEngine(check).run(
             EngineInput(
                 slots = toFill.map(soft::slot),
@@ -541,13 +558,8 @@ class RosterService(
                 requestedOffs = context.requestedOffs,
                 kept = preserved.map { soft.slot(it) to it.nurseId!! },
             ),
-        ) {
-            when {
-                repo.generationCancelled(jobId) -> EngineStop.CANCELLED
-                System.nanoTime() >= deadline -> EngineStop.TIME_LIMIT
-                else -> null
-            }
-        }
+            stopSignal,
+        )
         val selected = result.selected
         val cancelled = result.stopped == EngineStop.CANCELLED
         val timedOut = result.stopped == EngineStop.TIME_LIMIT
@@ -705,17 +717,28 @@ class RosterService(
     private fun loadValidationContext(
         roster: DbRoster,
         ownSlots: List<DbSlot> = repo.slots(roster.id),
-        /** Suggested SOF days this generation replaces: left out as if already removed. */
-        droppedRest: Set<RosterRestDay> = emptySet(),
-    ): ValidationContext {
+    ): ValidationContext = loadValidationSource(roster, ownSlots).context(roster)
+
+    /** Everything a [ValidationContext] reads from the database, so the rest-day dependent parts can be rebuilt cheaply. */
+    private class ValidationSource(
+        val existing: List<ShiftAssignment>,
+        val absences: List<DbAbsence>,
+        val ownAbsences: List<DbAbsence>,
+        val covered: ClosedRange<LocalDate>,
+        val rests: List<RosterRestDay>,
+        val adjacentRests: List<RosterRestDay>,
+        val maxConsecutiveWorkDays: Int,
+        val confirmedOffs: ConfirmedOffRequestRule,
+        val requestedOffs: Set<Pair<UUID, LocalDate>>,
+        val crossTeam: CrossTeamSupportRule,
+    )
+
+    private fun loadValidationSource(roster: DbRoster, ownSlots: List<DbSlot>): ValidationSource {
         val publishedMonths = repo.adjacentPublishedMonths(roster.wardId, roster.month)
         val adjacentPublished = publishedMonths.flatMap { (_, id) -> repo.slots(id) }
         val existing = (ownSlots + adjacentPublished).mapNotNull { it.assignment() }
         val ownAbsences = repo.absences(roster.id)
         val adjacentAbsences = repo.adjacentPublishedAbsences(roster.wardId, roster.month)
-        val approved = (ownAbsences + adjacentAbsences).map {
-            ApprovedAbsence(it.nurseId, ApprovedAbsenceKind.valueOf(it.kind), it.startsAt, it.endsAt)
-        }
         val month = YearMonth.parse(roster.month)
         val available = publishedMonths.map { it.first }.toSet()
         var first = month
@@ -723,22 +746,32 @@ class RosterService(
         while (first.minusMonths(1) in available) first = first.minusMonths(1)
         while (last.plusMonths(1) in available) last = last.plusMonths(1)
         val covered = first.atDay(1)..last.atEndOfMonth()
-        val rests = repo.restDays(roster.id).filter { it !in droppedRest }
-        val adjacentRests = repo.adjacentPublishedRestDays(roster.wardId, roster.month)
-        val annualLeave = (ownAbsences + adjacentAbsences).filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }
-            .groupBy { it.nurseId }
+        val policy = repo.maxConsecutiveWorkDays(roster.wardId) ?: throw BusinessException(ErrorCode.WARD_NOT_FOUND)
+        return ValidationSource(
+            existing, ownAbsences + adjacentAbsences, ownAbsences, covered,
+            repo.restDays(roster.id), repo.adjacentPublishedRestDays(roster.wardId, roster.month), policy,
+            ConfirmedOffRequestRule(repo.offRequestDays(roster.wardId, month, "CONFIRMED")),
+            repo.offRequestDays(roster.wardId, month, "SUBMITTED", onTimeOnly = true).toSet(),
+            CrossTeamSupportRule(supportAllowances.activeOverlapping(roster.wardId, month.atDay(1), month.atEndOfMonth())),
+        )
+    }
+
+    /** Builds the context without database reads; [droppedRest] are suggested SOF days this generation replaces. */
+    private fun ValidationSource.context(roster: DbRoster, droppedRest: Set<RosterRestDay> = emptySet()): ValidationContext {
+        val approved = absences.map { ApprovedAbsence(it.nurseId, ApprovedAbsenceKind.valueOf(it.kind), it.startsAt, it.endsAt) }
+        val rests = rests.filter { it !in droppedRest }
+        val annualLeave = absences.filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
         val effectiveRests = (rests + adjacentRests).filter { rest ->
             rest.date in covered && annualLeave[rest.nurseId]?.none { rest.conflictsWith(it, roster.zone) } != false
         }
-        val policy = repo.maxConsecutiveWorkDays(roster.wardId) ?: throw BusinessException(ErrorCode.WARD_NOT_FOUND)
-        val consecutiveWork = ConsecutiveWorkRule(policy, covered, effectiveRests)
-        val restConflicts = restLeaveConflicts(rests, ownAbsences + adjacentAbsences, roster.zone) +
-            restLeaveConflicts(adjacentRests, ownAbsences, roster.zone)
-        val confirmedOffs = ConfirmedOffRequestRule(repo.offRequestDays(roster.wardId, month, "CONFIRMED"))
-        val requestedOffs = repo.offRequestDays(roster.wardId, month, "SUBMITTED", onTimeOnly = true).toSet()
-        val crossTeam = CrossTeamSupportRule(supportAllowances.activeOverlapping(roster.wardId, month.atDay(1), month.atEndOfMonth()))
+        val consecutiveWork = ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests)
+        val restConflicts = restLeaveConflicts(rests, absences, roster.zone) + restLeaveConflicts(adjacentRests, ownAbsences, roster.zone)
         return ValidationContext(existing, approved, consecutiveWork, restConflicts, confirmedOffs, requestedOffs, crossTeam)
     }
+
+    /** True when the suggested [rest] overlaps approved annual leave: it can never stay, whatever else is kept. */
+    private fun ValidationSource.leaveConflict(rest: RosterRestDay, roster: DbRoster): Boolean =
+        absences.any { it.nurseId == rest.nurseId && it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name && rest.conflictsWith(it, roster.zone) }
 
     private fun validateAbsence(roster: DbRoster, input: ApprovedAbsenceInput) {
         if (input.kind !in setOf("APPROVED_LEAVE", "APPROVED_HALF_DAY") || !input.startsAt.isBefore(input.endsAt)) {
@@ -800,10 +833,6 @@ class RosterService(
         return context.restConflicts + listOfNotNull(bridge?.let(RuleDiagnostic::from))
     }
 
-    /**
-     * One SOFT diagnostic per date where generation itself assigned nurses against their submitted off requests
-     * (preference, A12), with how many. Preserved locked assignments were the admin's choice, not generation's.
-     */
     /**
      * Soft-goal facts for automatic placement (A19b): monthly target and starting credit, Night-dedicated nurses,
      * whether an SOF will be suggested, the career tier from the team's manual order, and each slot's credit and
@@ -960,6 +989,10 @@ class RosterService(
         )
     }
 
+    /**
+     * One SOFT diagnostic per date where generation itself assigned nurses against their submitted off requests
+     * (preference, A12), with how many. Preserved locked assignments were the admin's choice, not generation's.
+     */
     private fun unmetOffRequests(selected: Map<UUID, UUID>, slots: List<DbSlot>, context: ValidationContext): List<RuleDiagnostic> {
         val dates = slots.associate { it.id to it.date }
         return selected.mapNotNull { (slotId, nurseId) -> dates[slotId]?.let { nurseId to it } }

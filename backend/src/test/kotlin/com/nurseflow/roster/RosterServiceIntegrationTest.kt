@@ -917,6 +917,41 @@ class RosterServiceIntegrationTest @Autowired constructor(
             service.listRestDays(draft.rosterId, admin).items)
     }
 
+    @Test
+    fun `suggested SOF days that overlap newly published leave are dropped together`() {
+        val october = newRoster("2026-10", LocalDate.of(2026, 10, 10), dayTypeId)
+        jdbc.update("UPDATE roster_slots SET nurse_id=? WHERE roster_id=?", nurseId, october.rosterId)
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId)
+        // The last run suggested the 1st and 2nd; then October is published with leave running into both.
+        listOf("2026-11-01", "2026-11-02").forEach {
+            jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+                draft.rosterId, nurseId, java.sql.Date.valueOf(it))
+        }
+        jdbc.update("INSERT INTO approved_absences(absence_id,roster_id,nurse_id,kind,starts_at,ends_at) VALUES(?,?,?,'APPROVED_LEAVE',?,?)",
+            UUID.randomUUID(), october.rosterId, nurseId, "2026-10-31T00:00:00Z", "2026-11-02T15:00:00Z")
+        val current = service.getRoster(october.rosterId, admin)
+        service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(emptyList<RosterRestDay>(), service.listRestDays(draft.rosterId, admin).items)
+        assertEquals(nurseId, service.getRoster(draft.rosterId, admin).slots.single().assignment?.nurseId)
+    }
+
+    @Test
+    fun `a generation cancelled before it runs keeps the suggested SOF days`() {
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId)
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-05"))
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        service.markGenerationRunning(job.jobId)
+        jdbc.update("UPDATE generation_jobs SET cancel_requested=TRUE WHERE job_id=?", job.jobId)
+        service.processGeneration(job.jobId)
+        assertEquals("CANCELLED", service.getGenerationJob(job.jobId, admin).status)
+        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.size)
+        assertEquals(draft.revision, service.getRoster(draft.rosterId, admin).revision)
+    }
+
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =
         newRoster(month, listOf(date), shiftTypeId)
 
