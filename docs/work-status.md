@@ -1,5 +1,20 @@
 # 공유 작업 현황
 
+## 휴일 설정 PR #69 리뷰 지적 수정·최신 dev 통합 (2026-11-30, Claude)
+
+- 미해결 리뷰 지적(P3): 공휴일 갱신이 `503`으로 실패한 뒤 재시도 시간 안에 다시 요청하면 서버가 외부 API를 호출하지 않고 기존 저장값을 `200`으로 반환하는데, 웹·Android가 `fetchedAt: null`이어도 ‘갱신했어요’로 안내했다.
+- 수정: 웹 `HolidaySettingsStore`와 Android `HolidaySettingsViewModel`에서 응답의 `holidaySource.fetchedAt`이 없거나 직전 값과 같으면 ‘새로 가져오지 않고 서버에 저장된 달력을 표시했어요’로 안내한다. 새 `fetchedAt`일 때만 ‘갱신했어요’를 유지한다. 웹·Android 각각 `503 → 저장값 200` 회귀 검사와 새 `fetchedAt` 검사 2개를 추가했다.
+- 최신 dev(#72 Android 구성원 관리 간헐 실패 수정 포함)를 통합했다. 충돌은 이 현황 문서뿐이며 양쪽 기록을 보존했다.
+- 검증: 클라우드 환경에서 웹 전체 Vitest 562개 통과·opt-in 6개 건너뜀·실패 0, typecheck·lint 성공. Android는 이 환경에서 Gradle 의존성 다운로드가 막혀 로컬 실행을 하지 못했고 원격 Verify로 확인한다. API/DB/배포 설정 변경 없음.
+
+## Android 구성원 관리 간헐 테스트 실패 수정 (2026-11-28, Claude)
+
+- 릴리스 PR #71의 Android CI에서 `StaffAdminViewModelTest.modeHttpErrorsRetainAccessChecksWithResponseWrapper`가 두 번 연속 실패했다(전날 `feat/holiday-target-settings`에서도 2회). 같은 트리의 dev push에서는 통과해 간헐 실패로 판단했다.
+- 원인(로그로 확인): `StaffAdminViewModel.load`의 실패 처리는 응답 스레드에서 실행된다. 401/403/`WARD_NOT_FOUND`이면 `failure()`가 `deny()`로 상태를 최종 거부 상태(loading=false)로 바꾼 뒤, 같은 블록이 상태를 한 번 더 `copy`로 덮어쓴다. 그 사이 화면이 `deactivate()`→`activate()`로 재진입해 새 로딩을 시작하면, 늦은 `copy`가 새 로딩의 `loading=true`를 지우고 `forbidden=false`·일반 오류 문구로 바꿔 다음 화면이 편집 불가로 남는다.
+- 수정: 거부 상태가 이미 들어갔거나(`forbidden`) 화면이 비활성·다른 로딩 차례(`mine != ticket`)이면 두 번째 쓰기를 하지 않는다. 거부 시 문구는 기존 일반 오류 대신 거부 안내가 유지된다.
+- 검증: 로컬 Android SDK(platform 35, build-tools 35.0.0)로 재현. 수정 전 클래스 전체 반복 실행 6회 중 1회 실패. 실패 지점 뒤 100ms 지연과 활성화 응답 300ms 지연을 임시로 넣은 결정적 재현에서 수정 전 2/2 실패(126행), 수정 후 2/2 통과(임시 변경은 되돌림). `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest` 성공, 단위 테스트 276개 중 273 통과·3 건너뜀·실패 0. 기기 검사(`connectedAndroidTest`)는 기기가 없어 실행하지 않았다. API·DB 변경 없음.
+- 후속: `OffRequestViewModel`·`ScheduleSettingsViewModel`도 거부 뒤 상태를 다시 쓰는 비슷한 구조인지 별도 확인이 필요하다.
+
 ## 휴일 설정 PR #69 원격 Android 검사 실패 수정 (2026-11-27, Codex)
 
 - 최초 최종 head `b1e3d0d8`의 Verify 46006176834에서 Demo·Backend·Web은 성공했고 Android는 기존 `StaffAdminViewModelTest.modeHttpErrorsRetainAccessChecksWithResponseWrapper`의 126행 편집 가능 단언에서 실패했다(293개 중 실패 1·opt-in 건너뜀 4). 로컬 성공과 원격 실패를 구분한다.
