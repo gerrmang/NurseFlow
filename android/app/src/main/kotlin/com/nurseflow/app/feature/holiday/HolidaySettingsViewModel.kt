@@ -141,7 +141,11 @@ class HolidaySettingsViewModel(
                     val (c, tag) = apiCall { tagged(api.refresh(wardId, s.month)) }
                     validate(c, s.month)
                     if (tag != s.etag) throw ApiException(412, "STALE_POLICY_REVISION", "설정이 변경됐어요.")
-                    if (current(e)) mutable.value = state.value.copy(calendar = c, notice = "국가 공휴일을 갱신했어요. 미저장 입력은 유지했어요.")
+                    // The server may return its stored calendar without fetching (e.g. within the retry window after a source failure).
+                    val fetched = c.holidaySource.fetchedAt
+                    val updated = fetched != null && fetched != s.calendar?.holidaySource?.fetchedAt
+                    val notice = if (updated) "국가 공휴일을 갱신했어요. 미저장 입력은 유지했어요." else "새로 가져오지 않고 서버에 저장된 달력을 표시했어요. 미저장 입력은 유지했어요."
+                    if (current(e)) mutable.value = state.value.copy(calendar = c, notice = notice)
                 } else {
                     val savedTag = apiCall {
                         if (kind == "calendar") { val (c, tag) = tagged(api.saveCalendar(wardId, s.month, s.etag, HolidayCalendarInput(s.days))); validate(c, s.month); tag }

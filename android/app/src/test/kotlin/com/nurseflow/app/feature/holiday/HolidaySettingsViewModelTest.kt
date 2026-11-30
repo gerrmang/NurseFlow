@@ -24,8 +24,9 @@ class HolidaySettingsViewModelTest {
     private var gate: Continuation<Any?>? = null
     private var capturedTag: String? = null
     private var days = emptyList<HolidayDay>()
+    private var fetchedAt: String? = null
     private var policy = HolidayPolicyInput(480, 480, 240, 480)
-    private fun calendar(month: String) = HolidayCalendar(month, days, listOf(HolidayDay("$month-03", "PUBLIC_HOLIDAY", "가상 공휴일")), HolidaySource(true, null), HolidayTarget(month, 30, 9, 1, 0, 0, 10, 20, policy.dailyStandardMinutes, 20 * policy.dailyStandardMinutes), revision)
+    private fun calendar(month: String) = HolidayCalendar(month, days, listOf(HolidayDay("$month-03", "PUBLIC_HOLIDAY", "가상 공휴일")), HolidaySource(true, fetchedAt), HolidayTarget(month, 30, 9, 1, 0, 0, 10, 20, policy.dailyStandardMinutes, 20 * policy.dailyStandardMinutes), revision)
     private fun policy() = HolidayPolicy(policy.dailyStandardMinutes, policy.leaveCreditMinutes, policy.halfDayCreditMinutes, policy.sofCreditMinutes, policy.nightDedicatedTargetMinutes, policy.nightDedicatedNightCreditMinutes, revision)
     private fun <T> tagged(v: T, tag: Int = revision) = Response.success(v, Headers.headersOf("ETag", "\"p$tag\""))
     private val api = Proxy.newProxyInstance(HolidaySettingsApi::class.java.classLoader, arrayOf(HolidaySettingsApi::class.java)) { _, method, args ->
@@ -76,6 +77,20 @@ class HolidaySettingsViewModelTest {
         open(); model.editDay(day()); val before = model.state.value.calendar
         failure = ApiException(503, "HOLIDAY_SOURCE_UNAVAILABLE", "오류"); model.save("refresh")
         assertTrue(model.state.value.editable); assertEquals(before, model.state.value.calendar); assertEquals(listOf(day()), model.state.value.days)
+    }
+    @Test fun storedCalendarAfterSourceFailureIsNotReportedAsUpdate() {
+        open(); model.editDay(day())
+        failure = ApiException(503, "HOLIDAY_SOURCE_UNAVAILABLE", "오류"); model.save("refresh")
+        failure = null; model.save("refresh")
+        assertEquals(2, writes)
+        assertEquals("새로 가져오지 않고 서버에 저장된 달력을 표시했어요. 미저장 입력은 유지했어요.", model.state.value.notice)
+        assertTrue(model.state.value.editable); assertEquals(listOf(day()), model.state.value.days)
+    }
+    @Test fun refreshReportsUpdateOnlyForNewFetchedAt() {
+        open(); fetchedAt = "2026-11-28T00:00:00Z"; model.save("refresh")
+        assertEquals("국가 공휴일을 갱신했어요. 미저장 입력은 유지했어요.", model.state.value.notice)
+        model.save("refresh")
+        assertEquals("새로 가져오지 않고 서버에 저장된 달력을 표시했어요. 미저장 입력은 유지했어요.", model.state.value.notice)
     }
     @Test fun conflictLocksAndKeepsInputWithoutRetry() {
         open(); model.editDay(day()); failure = ApiException(412, "STALE_POLICY_REVISION", "충돌"); model.save("calendar"); model.save("calendar")

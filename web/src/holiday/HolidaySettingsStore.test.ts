@@ -56,6 +56,20 @@ it('keeps refresh failures editable and all local edits intact', async () => {
   const { store, api } = setup(); await store.reload(); store.editDay(day); api.refresh.mockRejectedValue(new ApiError(503, 'HOLIDAY_SOURCE_UNAVAILABLE'))
   await store.save('refresh'); expect(store.editable()).toBe(true); expect(store.getSnapshot().days).toEqual([day]); expect(store.getSnapshot().calendar).toEqual(calendar)
 })
+it('does not report an update when refresh returns the stored calendar after a 503', async () => {
+  const { store, api } = setup(); await store.reload(); store.editDay(day)
+  api.refresh.mockRejectedValueOnce(new ApiError(503, 'HOLIDAY_SOURCE_UNAVAILABLE'))
+  await store.save('refresh'); expect(store.getSnapshot().notice).toBe('가져오기에 실패했어요. 기존 달력과 입력을 유지했어요.')
+  await store.save('refresh'); expect(api.refresh).toHaveBeenCalledTimes(2)
+  expect(store.getSnapshot().notice).toBe('새로 가져오지 않고 서버에 저장된 달력을 표시했어요. 미저장 입력은 유지했어요.')
+  expect(store.getSnapshot().notice).not.toContain('갱신했어요'); expect(store.getSnapshot().days).toEqual([day]); expect(store.editable()).toBe(true)
+})
+it('reports an update only when the server returns a new fetchedAt', async () => {
+  const { store, api } = setup(); await store.reload()
+  api.refresh.mockResolvedValue({ value: { ...structuredClone(calendar), holidaySource: { configured: true, fetchedAt: '2026-11-28T00:00:00Z' } }, etag: '"p1"' })
+  await store.save('refresh'); expect(store.getSnapshot().notice).toBe('국가 공휴일을 갱신했어요. 미저장 입력은 유지했어요.')
+  await store.save('refresh'); expect(store.getSnapshot().notice).toBe('새로 가져오지 않고 서버에 저장된 달력을 표시했어요. 미저장 입력은 유지했어요.')
+})
 it('clears all protected data after revoked membership', async () => {
   const { store, api } = setup(); await store.reload(); store.editDay(day); api.saveCalendar.mockRejectedValue(new ApiError(403, 'FORBIDDEN'))
   await store.save('calendar'); expect(store.getSnapshot()).toMatchObject({ calendar: null, policy: null, days: [], forbidden: true })

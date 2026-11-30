@@ -63,7 +63,10 @@ export class HolidaySettingsStore {
         if (this.disposed || mine !== this.ticket) return false
         // Refresh never saves local ward edits. A changed revision needs a full explicit reload.
         if (calendar.etag !== s.etag) throw new ApiError(412, 'STALE_POLICY_REVISION')
-        this.patch({ calendar: calendar.value, notice: '국가 공휴일을 갱신했어요. 미저장 입력은 유지했어요.' })
+        // The server may return its stored calendar (e.g. within the retry window after a source failure) without fetching.
+        const fetched = calendar.value.holidaySource.fetchedAt
+        const updated = fetched !== null && fetched !== s.calendar?.holidaySource.fetchedAt
+        this.patch({ calendar: calendar.value, notice: updated ? '국가 공휴일을 갱신했어요. 미저장 입력은 유지했어요.' : '새로 가져오지 않고 서버에 저장된 달력을 표시했어요. 미저장 입력은 유지했어요.' })
       } else {
         const saved = kind === 'calendar' ? await this.api.saveCalendar(s.month, s.days, s.etag) : await this.api.savePolicy(s.policy!, s.etag)
         if (this.disposed || mine !== this.ticket) return false
