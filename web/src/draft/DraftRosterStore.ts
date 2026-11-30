@@ -33,6 +33,8 @@ export interface DraftState {
   notice: string | null
   error: boolean
   violations: Diagnostic[]
+  /** Things to look over from the last finished generation (suggested SOF days, career mix…), kept until the next start or month. */
+  review: Diagnostic[]
   /** Set while a confirm is in flight or its outcome is unknown: no edit may overtake it. */
   held: boolean
 }
@@ -64,7 +66,10 @@ function jobNotice(job: GenerationJob): string {
   switch (job.status) {
     case 'COMPLETED': return `자동배치가 끝났어요.${result} 초안은 아직 공개되지 않았어요.`
     case 'PARTIAL': return `자동배치가 끝났지만 채우지 못한 칸이 있어요.${result} 달력에서 직접 배치하거나 검토해 주세요.`
-    case 'TIMED_OUT': return `제한 시간에 도달해 배치를 멈췄어요.${result} 남은 칸을 검토해 주세요.`
+    case 'TIMED_OUT': return job.resultRosterRevision == null
+      // Stopped before it placed anyone: the server left the draft as it was.
+      ? '제한 시간 안에 배치를 시작하지 못했어요. 기존 배정은 바뀌지 않았어요. 제한 시간을 늘려 다시 시도해 주세요.'
+      : `제한 시간에 도달해 배치를 멈췄어요.${result} 남은 칸을 검토해 주세요.`
     case 'CANCELLED': return '자동배치를 취소했어요. 기존 배정은 바뀌지 않았어요.'
     case 'FAILED': return '자동배치가 실패했어요. 기존 배정은 바뀌지 않았어요. 아래 사유를 확인해 주세요.'
     default: return ''
@@ -109,7 +114,7 @@ export class DraftRosterStore {
     this.state = {
       month: moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
       nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
-      loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], held: false,
+      loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
     }
   }
 
@@ -146,7 +151,7 @@ export class DraftRosterStore {
   selectMonth(month: string) {
     if (!validMonth(month) || this.locked) return
     this.pendingKeys.clear()
-    this.patch({ month, job: null, selectedSlotId: null, candidates: null, conflict: false, violations: [] })
+    this.patch({ month, job: null, selectedSlotId: null, candidates: null, conflict: false, violations: [], review: [] })
     void this.reload()
   }
   acknowledge() {
@@ -218,7 +223,7 @@ export class DraftRosterStore {
     if (this.disposed || this.state.busy || this.running) return false
     ++this.candidateTicket
     // Recorded before sending: until a definite answer, editing stays locked so a manual save cannot overtake the job.
-    this.patch({ busy: true, pendingStart: start, notice: null, error: false, violations: [], candidates: null, candidatesLoading: false })
+    this.patch({ busy: true, pendingStart: start, notice: null, error: false, violations: [], review: [], candidates: null, candidatesLoading: false })
     try {
       const job = await this.api.startGeneration(start.rosterId, start.preserve, start.etag, start.key)
       if (this.disposed) return false
@@ -315,6 +320,8 @@ export class DraftRosterStore {
       notice: loaded ? notice : `${notice} 최신 근무표는 불러오지 못했어요. 새로고침해 주세요.`,
       error: job.status === 'FAILED' || !loaded,
       violations: job.status === 'FAILED' ? job.diagnostics ?? [] : [],
+      // A finished run can still leave things to check before confirming, e.g. the SOF days it suggested.
+      review: job.status === 'FAILED' || job.status === 'CANCELLED' || job.resultRosterRevision == null ? [] : (job.diagnostics ?? []).filter(d => d.severity === 'SOFT'),
     })
   }
 

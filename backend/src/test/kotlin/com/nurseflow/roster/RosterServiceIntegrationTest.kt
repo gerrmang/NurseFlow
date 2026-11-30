@@ -8,6 +8,7 @@ import com.nurseflow.roster.application.service.RosterEligibilityService
 import com.nurseflow.offrequest.application.service.OffRequestService
 import com.nurseflow.policy.application.model.ShiftTypeCommand
 import com.nurseflow.policy.application.service.ShiftTypeService
+import com.nurseflow.policy.application.service.TargetHourPolicyService
 import com.nurseflow.roster.domain.model.ShiftKind
 import com.nurseflow.roster.domain.model.RestDayKind
 import com.nurseflow.roster.domain.model.RosterRestDay
@@ -21,6 +22,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import org.mockito.ArgumentMatchers
+import org.mockito.Mockito
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -45,6 +49,10 @@ class RosterServiceIntegrationTest @Autowired constructor(
     private lateinit var dayTypeId: UUID
     private lateinit var nightTypeId: UUID
     private val admin = "test-admin"
+
+    /** Real calendar reads; one test adds a public holiday right after the run's first read. */
+    @MockitoSpyBean
+    private lateinit var targetPolicies: TargetHourPolicyService
 
     @Test
     fun `unlinked staff cannot be validated assigned or confirmed until demo mode is enabled`() {
@@ -224,7 +232,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
     @BeforeEach
     fun setup() {
         listOf("mutation_replays", "generation_jobs", "approved_absences", "roster_slots", "roster_confirmation_items", "roster_confirmations", "rosters",
-            "shift_types", "staff_adjustments", "off_requests", "cross_team_support_allowances", "nurses", "ward_memberships", "audit_events", "ward_policy_revisions", "ward_teams", "wards")
+            "ward_night_policies", "shift_types", "staff_adjustments", "off_requests", "cross_team_support_allowances", "nurses", "ward_memberships", "audit_events", "ward_policy_revisions", "ward_teams", "wards")
             .forEach { jdbc.update("DELETE FROM $it") }
         wardId = UUID.randomUUID()
         nurseId = UUID.randomUUID()
@@ -630,7 +638,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val draft = newRoster("2026-11", LocalDate.parse("2026-11-12"), nightTypeId)
         val job = runGeneration(draft)
         assertEquals("PARTIAL", job.status)
-        assertEquals("HEURISTIC_V2", job.engine)
+        assertEquals("HEURISTIC_V3", job.engine)
         assertEquals(0, job.sourcePolicyRevision)
         val cause = job.unfilledSlots.single()
         assertEquals(draft.slots.single().slotId, cause.slotId)
@@ -757,6 +765,246 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val slots = service.getRoster(draft.rosterId, admin).slots
         assertEquals(second, slots.single { it.shiftTypeId == dayTypeId }.assignment?.nurseId)
         assertEquals(nurseId, slots.single { it.shiftTypeId == midTypeId }.assignment?.nurseId)
+    }
+
+    private fun addNurse(id: UUID, subject: String, pattern: String = "GENERAL") {
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,?,'WARD_MEMBER',TRUE)", wardId, subject)
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active,work_pattern) VALUES(?,?,?,?,'[]',TRUE,?)",
+            id, wardId, subject, "가상 $subject", pattern)
+    }
+
+    @Test
+    fun `career mix follows the team's manual order, not the hospital start month`() {
+        val team = staff.createTeam(wardId, "가상 A팀", null, admin).teamId
+        val ids = (1..4).map { UUID.fromString("00000000-0000-0000-0000-00000000000$it") }
+        jdbc.update("UPDATE nurses SET nurse_id=? WHERE nurse_id=?", ids[0], nurseId)
+        nurseId = ids[0]
+        (2..4).forEach { addNurse(ids[it - 1], "test-nurse-$it") }
+        // Manual order 1..4 follows the ids; by start month nurses 1 and 3 would be the upper half instead.
+        listOf("2010-01", "2020-01", "2011-01", "2021-01").forEachIndexed { i, start ->
+            jdbc.update("UPDATE nurses SET team_id=?,team_order=?,career_started_on=?,senior_eligible=TRUE WHERE nurse_id=?", team, i + 1, start, ids[i])
+        }
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.replaceRequirements(draft.rosterId, tag(draft), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(LocalDate.parse("2026-11-12"), dayTypeId, 2, emptyList(), team),
+        )), admin)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(setOf(ids[0], ids[2]), service.getRoster(draft.rosterId, admin).slots.mapNotNull { it.assignment?.nurseId }.toSet())
+        assertTrue(job.diagnostics.none { it.code == "CAREER_MIX_UNMET" })
+
+        // When the upper half cannot work Days, the two lower-half nurses alone on the shift are reported, softly.
+        jdbc.update("UPDATE nurses SET work_pattern='NIGHT_ONLY' WHERE nurse_id IN (?,?)", ids[0], ids[1])
+        val again = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", again.status, again.diagnostics.toString())
+        assertEquals(setOf(ids[2], ids[3]), service.getRoster(draft.rosterId, admin).slots.mapNotNull { it.assignment?.nurseId }.toSet())
+        val mix = again.diagnostics.single { it.code == "CAREER_MIX_UNMET" }
+        assertEquals("SOFT", mix.severity)
+        assertEquals(LocalDate.parse("2026-11-12"), mix.affectedDate)
+    }
+
+    @Test
+    fun `a general nurse with six Nights gets a suggested SOF unless the admin entered one`() {
+        // Only explicit rest days end a run of work days, so the limit is lifted to isolate the SOF behaviour.
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
+        val nights = listOf(2, 4, 6, 9, 11, 13).map { LocalDate.of(2026, 11, it) }
+        val draft = newRoster("2026-11", nights, nightTypeId)
+        val job = runGeneration(draft)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        var rests = service.listRestDays(draft.rosterId, admin)
+        // A target day right after a Night: Tuesday 3 November.
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 3), RestDayKind.SOF, suggested = true)), rests.items)
+        assertEquals(listOf(LocalDate.of(2026, 11, 3)), job.diagnostics.filter { it.code == "SOF_SUGGESTED" }.map { it.affectedDate })
+
+        // Generating again replaces the suggestion instead of adding a second one.
+        runGeneration(service.getRoster(draft.rosterId, admin))
+        rests = service.listRestDays(draft.rosterId, admin)
+        assertEquals(1, rests.items.size)
+        assertTrue(rests.items.single().suggested)
+
+        // Saving the list unchanged keeps the mark; an SOF the admin puts in instead stops further suggestions.
+        val current = service.getRoster(draft.rosterId, admin)
+        service.replaceRestDays(draft.rosterId, tag(current), rests.items.map { it.copy(suggested = false) }, admin)
+        assertTrue(service.listRestDays(draft.rosterId, admin).items.single().suggested)
+        val saved = service.getRoster(draft.rosterId, admin)
+        service.replaceRestDays(draft.rosterId, tag(saved), listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF)), admin)
+        val adminOwned = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertTrue(adminOwned.diagnostics.none { it.code == "SOF_SUGGESTED" })
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF)), service.listRestDays(draft.rosterId, admin).items)
+    }
+
+    @Test
+    fun `a Night-dedicated nurse takes the month's 15 Nights before a general nurse`() {
+        // Sorting first by id, the general nurse would otherwise get every other Night.
+        val dedicated = UUID.fromString("ffffffff-0000-0000-0000-000000000009")
+        addNurse(dedicated, "test-nurse-night", "NIGHT_ONLY")
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
+        val nights = (0 until 15).map { LocalDate.of(2026, 11, 1 + 2 * it) }
+        val draft = newRoster("2026-11", nights, nightTypeId)
+        val job = runGeneration(draft)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(setOf(dedicated), service.getRoster(draft.rosterId, admin).slots.map { it.assignment?.nurseId }.toSet())
+        assertTrue(job.diagnostics.none { it.code == "DEDICATED_NIGHT_SHORTFALL" })
+        assertTrue(job.diagnostics.none { it.code == "SOF_SUGGESTED" }, "a dedicated nurse needs no SOF")
+    }
+
+    @Test
+    fun `regenerating with locked shifts keeps a suggested SOF those shifts need`() {
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=3 WHERE ward_id=?", wardId)
+        val dates = listOf(1, 2, 3, 5, 6, 7).map { LocalDate.of(2026, 11, it) }
+        val draft = newRoster("2026-11", dates, dayTypeId)
+        // An SOF the last run suggested on the 4th splits the six locked Days into two runs of three.
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-04"))
+        jdbc.update("UPDATE roster_slots SET nurse_id=?,locked=TRUE WHERE roster_id=?", nurseId, draft.rosterId)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin), preserveLocked = true)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 4), RestDayKind.SOF, suggested = true)),
+            service.listRestDays(draft.rosterId, admin).items)
+    }
+
+    @Test
+    fun `two Nights on one day both count toward the SOF threshold`() {
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
+        val early = UUID.randomUUID()
+        val late = UUID.randomUUID()
+        jdbc.update("""INSERT INTO shift_types(shift_type_id,ward_id,code,display_name,kind,start_time,end_time,spans_midnight)
+            VALUES(?,?,'N1','새벽 나이트','NIGHT','00:00:00','06:00:00',FALSE)""", early, wardId)
+        jdbc.update("""INSERT INTO shift_types(shift_type_id,ward_id,code,display_name,kind,start_time,end_time,spans_midnight)
+            VALUES(?,?,'N2','저녁 나이트','NIGHT','18:00:00','23:00:00',FALSE)""", late, wardId)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        // Six Nights on five dates: the 11th has both.
+        service.replaceRequirements(draft.rosterId, tag(draft), ReplaceRequirementsRequest(
+            listOf(2, 4, 6, 9, 11).map { StaffingRequirement(LocalDate.of(2026, 11, it), late, 1, emptyList()) } +
+                StaffingRequirement(LocalDate.of(2026, 11, 11), early, 1, emptyList()),
+        ), admin)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(1, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
+        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.count { it.suggested })
+    }
+
+    @Test
+    fun `a kept suggested SOF does not stop the rest of the policy's SOF days being suggested`() {
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=3 WHERE ward_id=?", wardId)
+        jdbc.update("""INSERT INTO ward_night_policies(ward_id,sof_night_threshold,sof_days,dedicated_headcount,dedicated_rotation_months,
+            dedicated_min_nights,updated_by,updated_at) VALUES(?,6,2,2,3,15,?,?)""", wardId, admin, Instant.now().toString())
+        val draft = newRoster("2026-11", listOf(1, 2, 3, 5, 6, 7).map { LocalDate.of(2026, 11, it) }, nightTypeId)
+        // The last run suggested the 4th (which the locked Nights need) and the 9th (which they do not).
+        listOf("2026-11-04", "2026-11-09").forEach {
+            jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+                draft.rosterId, nurseId, java.sql.Date.valueOf(it))
+        }
+        jdbc.update("UPDATE roster_slots SET nurse_id=?,locked=TRUE WHERE roster_id=?", nurseId, draft.rosterId)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin), preserveLocked = true)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        val sof = service.listRestDays(draft.rosterId, admin).items.filter { it.kind == RestDayKind.SOF }
+        assertEquals(2, sof.size, sof.toString())
+        assertTrue(sof.all { it.suggested })
+        assertTrue(sof.any { it.date == LocalDate.of(2026, 11, 4) })
+        assertEquals(1, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
+    }
+
+    @Test
+    fun `a suggested SOF that splits work across published neighbouring months is kept`() {
+        fun publish(month: String, days: List<Int>) {
+            val roster = newRoster(month, days.map { LocalDate.parse("$month-%02d".format(it)) }, dayTypeId)
+            jdbc.update("UPDATE roster_slots SET nurse_id=? WHERE roster_id=?", nurseId, roster.rosterId)
+            val current = service.getRoster(roster.rosterId, admin)
+            service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+        }
+        publish("2026-10", listOf(29, 30, 31))
+        publish("2026-12", listOf(1, 2, 3))
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 25), dayTypeId)
+        // Without a rest day in November, the three October and three December Days would form one run of six.
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-20"))
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF, suggested = true)),
+            service.listRestDays(draft.rosterId, admin).items)
+    }
+
+    @Test
+    fun `suggested SOF days that overlap newly published leave are dropped together`() {
+        val october = newRoster("2026-10", LocalDate.of(2026, 10, 10), dayTypeId)
+        jdbc.update("UPDATE roster_slots SET nurse_id=? WHERE roster_id=?", nurseId, october.rosterId)
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId)
+        // The last run suggested the 1st and 2nd; then October is published with leave running into both.
+        listOf("2026-11-01", "2026-11-02").forEach {
+            jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+                draft.rosterId, nurseId, java.sql.Date.valueOf(it))
+        }
+        jdbc.update("INSERT INTO approved_absences(absence_id,roster_id,nurse_id,kind,starts_at,ends_at) VALUES(?,?,?,'APPROVED_LEAVE',?,?)",
+            UUID.randomUUID(), october.rosterId, nurseId, "2026-10-31T00:00:00Z", "2026-11-02T15:00:00Z")
+        val current = service.getRoster(october.rosterId, admin)
+        service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(emptyList<RosterRestDay>(), service.listRestDays(draft.rosterId, admin).items)
+        assertEquals(nurseId, service.getRoster(draft.rosterId, admin).slots.single().assignment?.nurseId)
+    }
+
+    @Test
+    fun `a generation cancelled before it runs keeps the suggested SOF days`() {
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId)
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-05"))
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        service.markGenerationRunning(job.jobId)
+        jdbc.update("UPDATE generation_jobs SET cancel_requested=TRUE WHERE job_id=?", job.jobId)
+        service.processGeneration(job.jobId)
+        assertEquals("CANCELLED", service.getGenerationJob(job.jobId, admin).status)
+        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.size)
+        assertEquals(draft.revision, service.getRoster(draft.rosterId, admin).revision)
+    }
+
+    @Test
+    fun `a generation out of time before placement keeps the draft and its suggested SOF days`() {
+        val draft = assign(newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId), nurseId)
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-05"))
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        service.markGenerationRunning(job.jobId)
+        // The limit is already spent when the run reaches placement (as if the work before it had taken that long).
+        jdbc.update("UPDATE generation_jobs SET time_limit_seconds=0 WHERE job_id=?", job.jobId)
+        service.processGeneration(job.jobId)
+        val finished = service.getGenerationJob(job.jobId, admin)
+        assertEquals("TIMED_OUT", finished.status)
+        assertEquals(null, finished.resultRosterRevision)
+        val after = service.getRoster(draft.rosterId, admin)
+        assertEquals(draft.revision, after.revision)
+        assertEquals(nurseId, after.slots.single().assignment?.nurseId)
+        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.size)
+    }
+
+    @Test
+    fun `a generation checks and places with the one calendar it read`() {
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 20), dayTypeId)
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        service.markGenerationRunning(job.jobId)
+        var reads = 0
+        Mockito.doAnswer { call ->
+            val target = call.callRealMethod()
+            // A public holiday imported right after the input check (holidays are not ward-locked).
+            if (++reads == 1) jdbc.update("INSERT INTO public_holidays(holiday_date,kind,name) VALUES(DATE '2026-11-20','PUBLIC_HOLIDAY','테스트')")
+            target
+        }.`when`(targetPolicies).monthTarget(anyValue(), anyValue(), anyValue())
+        try {
+            service.processGeneration(job.jobId)
+        } finally {
+            Mockito.reset(targetPolicies)
+            jdbc.update("DELETE FROM public_holidays")
+        }
+        assertEquals("COMPLETED", service.getGenerationJob(job.jobId, admin).status)
+        assertEquals(1, reads, "the input check and placement read the calendar once")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> anyValue(): T {
+        ArgumentMatchers.any<T>()
+        return null as T
     }
 
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =

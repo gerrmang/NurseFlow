@@ -26,4 +26,9 @@ data class RestDayInput(
     val nurseId: UUID,
     val date: LocalDate,
     @field:Pattern(regexp = "OF|SOF") val kind: String,
+    /**
+     * A19b: rest days read back carry it, so a client may send the list back as it is. The value is ignored: the
+     * server keeps the suggested mark only for an unchanged suggested SOF.
+     */
+    @Suppress("unused") val suggested: Boolean? = null,
 )

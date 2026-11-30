@@ -39,5 +39,5 @@ class RosterRestDayController(private val service: RosterService) {
     private fun RosterRestDays.toEntity(rosterId: UUID) = ResponseEntity.ok()
         .eTag(service.etag(rosterId, revision))
         .header("Cache-Control", "private, no-store")
-        .body(Items(items.map { RestDayResponse(it.nurseId, it.date, it.kind.name) }))
+        .body(Items(items.map { RestDayResponse(it.nurseId, it.date, it.kind.name, it.suggested) }))
 }

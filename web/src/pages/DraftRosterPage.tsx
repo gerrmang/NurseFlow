@@ -53,6 +53,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
       {state.busy && <p role="status">처리 중이에요. 잠시 기다려 주세요.</p>}
       {state.notice && <p role={state.error ? 'alert' : 'status'} className={state.error ? 'error' : 'notice'}>{state.notice}</p>}
       {state.violations.length > 0 && <Diagnostics title="서버가 알려 준 사유" items={state.violations} />}
+      {state.review.length > 0 && <Diagnostics title="자동배치 결과에서 확인할 내용" intro="배치는 끝났어요. 확정하기 전에 아래 날짜를 달력에서 한 번 살펴봐 주세요." items={state.review} />}
       {state.pendingStart && <section className="card draft-conflict" aria-label="자동배치 시작 확인 필요">
         <p>자동배치 시작 요청의 결과를 받지 못했어요. 서버에 작업이 이미 등록됐을 수 있어 편집을 잠가 두었어요. 같은 요청을 다시 보내면 등록된 작업을 찾아 이어서 보여 줘요(중복으로 시작되지 않아요).</p>
         <button type="button" disabled={state.loading || state.busy} onClick={() => void store.recoverGeneration()}>같은 시작 요청으로 확인</button>
@@ -84,8 +85,8 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   </main>
 }
 
-function Diagnostics({ title, items }: { title: string; items: Diagnostic[] }) {
-  return <section className="card draft-diagnostics" aria-label={title}><h2>{title}</h2><ul>{items.map((d, i) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`} className={d.severity === 'HARD' ? 'draft-hard' : 'draft-soft'}>
+function Diagnostics({ title, intro, items }: { title: string; intro?: string; items: Diagnostic[] }) {
+  return <section className="card draft-diagnostics" aria-label={title}><h2>{title}</h2>{intro && <p>{intro}</p>}<ul>{items.map((d, i) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`} className={d.severity === 'HARD' ? 'draft-hard' : 'draft-soft'}>
     <span className="draft-badge">{d.severity === 'HARD' ? '필수 규칙' : '참고'}</span>{d.affectedDate && <time dateTime={d.affectedDate}>{d.affectedDate}</time>}<span>{d.message}</span>
   </li>)}</ul></section>
 }

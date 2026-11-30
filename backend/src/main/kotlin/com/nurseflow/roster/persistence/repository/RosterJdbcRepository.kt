@@ -79,12 +79,12 @@ class RosterJdbcRepository(
     }
 
     fun restDays(rosterId: UUID): List<RosterRestDay> = jdbc.query(
-        "SELECT nurse_id, rest_date, kind FROM roster_rest_days WHERE roster_id=? ORDER BY rest_date,nurse_id",
+        "SELECT nurse_id, rest_date, kind, suggested FROM roster_rest_days WHERE roster_id=? ORDER BY rest_date,nurse_id",
         { rs, _ -> mapRestDay(rs) }, rosterId,
     )
 
     fun adjacentPublishedRestDays(wardId: UUID, month: String): List<RosterRestDay> = jdbc.query(
-        """SELECT d.nurse_id,d.rest_date,d.kind FROM roster_rest_days d
+        """SELECT d.nurse_id,d.rest_date,d.kind,d.suggested FROM roster_rest_days d
             JOIN rosters r ON r.roster_id=d.roster_id
             WHERE r.ward_id=? AND r.active=TRUE AND r.status='PUBLISHED' AND r.roster_month<>?""",
         { rs, _ -> mapRestDay(rs) }, wardId, month,
@@ -92,8 +92,8 @@ class RosterJdbcRepository(
 
     fun copyRestDays(source: UUID, target: UUID) {
         jdbc.update(
-            """INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind)
-                SELECT ?,nurse_id,rest_date,kind FROM roster_rest_days WHERE roster_id=?""",
+            """INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested)
+                SELECT ?,nurse_id,rest_date,kind,suggested FROM roster_rest_days WHERE roster_id=?""",
             target, source,
         )
     }
@@ -101,9 +101,22 @@ class RosterJdbcRepository(
     fun replaceRestDays(rosterId: UUID, items: List<RosterRestDay>) {
         jdbc.update("DELETE FROM roster_rest_days WHERE roster_id=?", rosterId)
         if (items.isEmpty()) return
+        insertRestDays(rosterId, items)
+    }
+
+    fun insertRestDays(rosterId: UUID, items: List<RosterRestDay>) {
+        if (items.isEmpty()) return
         jdbc.batchUpdate(
-            "INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind) VALUES(?,?,?,?)",
-            items.map { arrayOf<Any>(rosterId, it.nurseId, java.sql.Date.valueOf(it.date), it.kind.name) },
+            "INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,?,?)",
+            items.map { arrayOf<Any>(rosterId, it.nurseId, java.sql.Date.valueOf(it.date), it.kind.name, it.suggested) },
+        )
+    }
+
+    fun deleteRestDays(rosterId: UUID, items: List<RosterRestDay>) {
+        if (items.isEmpty()) return
+        jdbc.batchUpdate(
+            "DELETE FROM roster_rest_days WHERE roster_id=? AND nurse_id=? AND rest_date=?",
+            items.map { arrayOf<Any>(rosterId, it.nurseId, java.sql.Date.valueOf(it.date)) },
         )
     }
 
@@ -127,6 +140,7 @@ class RosterJdbcRepository(
 
     private fun mapRestDay(rs: ResultSet) = RosterRestDay(
         uuid(rs, "nurse_id"), rs.getDate("rest_date").toLocalDate(), RestDayKind.valueOf(rs.getString("kind")),
+        rs.getBoolean("suggested"),
     )
 
     fun lockRoster(id: UUID) {
@@ -294,6 +308,18 @@ class RosterJdbcRepository(
             )
         }, id, wardId,
     ).firstOrNull()
+
+    /**
+     * Rosterable nurses of the ward with their team, manual team order and career start month (the confirmed one
+     * first), for the career tiers of automatic placement (A19b).
+     */
+    fun careerOrder(wardId: UUID): List<NurseCareer> = jdbc.query(
+        """SELECT nurse_id,team_id,team_order,COALESCE(confirmed_career_started_on,career_started_on) AS career
+            FROM nurses WHERE ward_id=? AND $rosterable""",
+        { rs, _ ->
+            NurseCareer(uuid(rs, "nurse_id"), rs.getObject("team_id", UUID::class.java), rs.getObject("team_order") as Int?, rs.getString("career"))
+        }, wardId,
+    )
 
     fun activeNurses(wardId: UUID): List<DbNurse> = jdbc.query(
         "SELECT nurse_id,qualifications,team_id,senior_eligible,work_pattern,active FROM nurses WHERE ward_id=? AND $rosterable",
@@ -480,3 +506,5 @@ class RosterJdbcRepository(
     private fun uuid(rs: ResultSet, column: String): UUID = UUID.fromString(rs.getString(column))
 
 }
+
+data class NurseCareer(val nurseId: UUID, val teamId: UUID?, val teamOrder: Int?, val careerStartedOn: String?)
