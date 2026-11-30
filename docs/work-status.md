@@ -1,5 +1,13 @@
 # 공유 작업 현황
 
+## A18b Night 정책·전담 준비 알림 구현 (2026-11-30, Claude)
+
+- 최신 `origin/dev` `6d5ac24`에서 `feat/readiness-night-sof`로 분기했다(결정 사항 16 확정, PR #74의 §3.5 A18b 행). 소유 범위 `backend/roster/**`(readiness), `docs/openapi.yaml`과 생성 파일 `web/src/api/schema.gen.ts`만 바꿨다.
+- 준비 상태 항목 2개 추가(모두 알림, 생성을 막지 않음. 필수 MISSING 항목은 그대로 3개): `NIGHT_POLICY`(병동 준비 상태·생성 전 점검 모두, 저장된 Night 정책이 없으면 DEFAULT와 기본값 문구), `NIGHT_DEDICATED`(생성 전 점검, 이 달을 덮는 취소되지 않은 전담 기간이 있는 편성 가능 간호사 수를 정책 전담 인원과 비교. 기록 0명·부족·초과는 WARNING, NIGHT_ONLY인데 이 달 기간이 없는 간호사는 WARNING과 `missing`에 id). A15 Night 진단과 같은 기준(편성 가능 간호사의 기록만 인원으로 셈)이다.
+- 스키마 변경 없음. `SetupReadinessService` 생성자에 `NightPolicyJdbcRepository`·`NightDedicatedTermJdbcRepository` 추가.
+- 검증: 백엔드 전체 `LC_ALL=C.UTF-8 ./gradlew test` 344개 중 339 통과·5 건너뜀(기존 opt-in)·실패 0. 새 테스트 `SetupReadinessEvaluatorTest` 3개(정책 기본값/저장, 전담 0명·부족·충족·초과·비편성 기록, 차단 없음)와 `SetupReadinessHttpTest` 1개(정책 DEFAULT→COMPLETE, 다음 달 시작 기간은 미포함, 1/2 부족→정책 1명으로 충족). 웹 `npm run api:gen` 뒤 `api:check`·`typecheck`·`npm test`(534 통과·5 건너뜀) 통과. 이 컨테이너는 Maven 저장소 응답이 간헐적으로 404여서 저장소 밖 임시 init 스크립트(재시도 로컬 중계)로 의존성을 받았다. Android·실서버는 실행하지 않았다.
+- 인계: 클라이언트(B10b-2·B7c)는 새 key 두 개를 표시하면 된다. 다음은 A18b 병합 뒤 A19a `feat/generation-engine-core`.
+
 ## Android 구성원 관리 간헐 테스트 실패 수정 (2026-11-28, Claude)
 
 - 릴리스 PR #71의 Android CI에서 `StaffAdminViewModelTest.modeHttpErrorsRetainAccessChecksWithResponseWrapper`가 두 번 연속 실패했다(전날 `feat/holiday-target-settings`에서도 2회). 같은 트리의 dev push에서는 통과해 간헐 실패로 판단했다.

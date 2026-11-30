@@ -2,6 +2,7 @@ package com.nurseflow.roster.application.service
 
 import com.nurseflow.common.error.BusinessException
 import com.nurseflow.common.error.ErrorCode
+import com.nurseflow.policy.persistence.repository.NightPolicyJdbcRepository
 import com.nurseflow.policy.persistence.repository.TargetHourJdbcRepository
 import com.nurseflow.roster.application.model.RuleDiagnostic
 import com.nurseflow.roster.domain.readiness.ReadinessItem
@@ -12,6 +13,8 @@ import com.nurseflow.roster.domain.readiness.SeniorCoverage
 import com.nurseflow.roster.domain.readiness.SetupReadinessEvaluator
 import com.nurseflow.roster.domain.readiness.WardSetupInput
 import com.nurseflow.roster.persistence.entity.DbRoster
+import com.nurseflow.roster.domain.model.NightDedicatedTermStatus
+import com.nurseflow.roster.persistence.repository.NightDedicatedTermJdbcRepository
 import com.nurseflow.roster.persistence.repository.RosterJdbcRepository
 import com.nurseflow.roster.persistence.repository.SetupReadinessJdbcRepository
 import com.nurseflow.ward.application.service.WardService
@@ -42,6 +45,8 @@ class SetupReadinessService(
     private val rosters: RosterJdbcRepository,
     private val readiness: SetupReadinessJdbcRepository,
     private val hours: TargetHourJdbcRepository,
+    private val nightPolicies: NightPolicyJdbcRepository,
+    private val nightTerms: NightDedicatedTermJdbcRepository,
     private val wards: WardService,
 ) {
     @Transactional(readOnly = true)
@@ -84,6 +89,9 @@ class SetupReadinessService(
             roster.needsRevalidation,
             hours.publicHolidayFetchedAt(month) != null || hours.calendar(roster.wardId, month).isNotEmpty(),
             readiness.pendingOffRequests(roster.wardId, month),
+            nightTerms.list(roster.wardId)
+                .filter { it.status != NightDedicatedTermStatus.CANCELLED && it.covers(month) }
+                .map { it.nurseId }.toSet(),
         )
         val items = SetupReadinessEvaluator.roster(ward, rosterInput)
         return GenerationPrecheck(
@@ -103,6 +111,7 @@ class SetupReadinessService(
             rules.maxOffRequestsPerMonth,
             rules.offRequestDeadlineDay,
             hours.policy(wardId) != null,
+            nightPolicies.policy(wardId),
         )
     }
 }
