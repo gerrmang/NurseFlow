@@ -20,4 +20,5 @@ data class DbGenerationJob(
     val sourcePolicyRevision: Int? = null,
     val engine: String? = null,
     val unfilledJson: String? = null,
+    val sourceInputHash: String? = null,
 )

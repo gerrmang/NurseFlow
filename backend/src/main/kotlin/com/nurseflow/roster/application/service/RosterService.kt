@@ -384,6 +384,7 @@ class RosterService(
         repo.insertGenerationJob(
             job.jobId, rosterId, subject, roster.revision,
             request.preserveLockedAssignments, request.timeLimitSeconds, job.createdAt, policyRevision,
+            generationInputHash(roster),
         )
         recordReplay(idempotencyKey, action, payload, job)
         return job
@@ -452,6 +453,16 @@ class RosterService(
         val setupMissing = setupReadiness.blockingDiagnostics(roster)
         if (setupMissing.isNotEmpty()) {
             finishFailedUnlessCancelled(jobId, setupMissing)
+            return
+        }
+        // A19a, after the setup check (its diagnostics are more specific): nurse settings, off requests and
+        // neighbouring published months can change without moving the draft revision; any change since the job was
+        // accepted leaves the draft as it is.
+        val sourceInputHash = repo.readGenerationJob(jobId)?.sourceInputHash
+        if (sourceInputHash != null && generationInputHash(roster) != sourceInputHash) {
+            finishFailedUnlessCancelled(
+                jobId, listOf(RuleDiagnostic("STALE_GENERATION_INPUT", "HARD", "간호사 설정이나 희망 오프가 바뀌어 자동배치를 적용하지 않았습니다.")),
+            )
             return
         }
         val allSlots = repo.slots(roster.id)
@@ -830,6 +841,26 @@ class RosterService(
     private fun absenceView(absence: DbAbsence) = ApprovedAbsenceView(
         absence.id, absence.nurseId, absence.kind, absence.startsAt, absence.endsAt,
     )
+
+    /**
+     * SHA-256 of what generation reads besides the draft and the ward policy: each rosterable nurse's active state,
+     * team, senior flag, qualifications and work pattern, the month's off requests and the neighbouring published
+     * rosters. Every part is sorted, so the same input gives the same hash.
+     */
+    private fun generationInputHash(roster: DbRoster): String {
+        val month = YearMonth.parse(roster.month)
+        val parts = buildList {
+            repo.activeNurses(roster.wardId).sortedBy { it.id.toString() }.forEach {
+                add("N|${it.id}|${it.active}|${it.teamId}|${it.seniorEligible}|${it.qualifications.sorted()}|${it.workPattern}")
+            }
+            for (status in listOf("CONFIRMED", "SUBMITTED")) {
+                repo.offRequestDays(roster.wardId, month, status).map { "O|$status|${it.first}|${it.second}" }.sorted().forEach(::add)
+            }
+            repo.adjacentPublishedMonths(roster.wardId, roster.month).map { "P|${it.first}|${it.second}" }.sorted().forEach(::add)
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\n").toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
+    }
 
     private fun readGenerationJob(jobId: UUID): GenerationJob? = repo.readGenerationJob(jobId)?.let(::generationJobView)
 

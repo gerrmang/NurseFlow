@@ -123,6 +123,18 @@ class GenerationEngineTest {
     }
 
     @Test
+    fun `a time limit passed while the last slot is filled is still reported`() {
+        val s = slot(1, 3, ShiftKind.DAY, "07:00", "15:00")
+        var calls = 0
+        // The slot's own check passes; the limit is over by the time the engine finishes.
+        val result = GenerationEngine(realCheck()).run(EngineInput(listOf(s), listOf(EngineNurse(id(1), null)), emptyList())) {
+            if (++calls > 1) EngineStop.TIME_LIMIT else null
+        }
+        assertEquals(mapOf(s.id to id(1)), result.selected)
+        assertEquals(EngineStop.TIME_LIMIT, result.stopped)
+    }
+
+    @Test
     fun `a stop is seen between rule checks inside one slot`() {
         val s = slot(1, 3, ShiftKind.DAY, "07:00", "15:00")
         val nurses = (1..200).map { EngineNurse(id(it), null) }

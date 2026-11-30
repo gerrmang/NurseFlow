@@ -379,6 +379,7 @@ class RosterJdbcRepository(
                 sourcePolicyRevision = rs.getObject("source_policy_revision")?.let { rs.getInt("source_policy_revision") },
                 engine = rs.getString("engine"),
                 unfilledJson = rs.getString("unfilled_json"),
+                sourceInputHash = rs.getString("source_input_hash"),
             )
         }, jobId,
     ).firstOrNull()
@@ -386,12 +387,14 @@ class RosterJdbcRepository(
     fun insertGenerationJob(
         jobId: UUID, rosterId: UUID, requestedBy: String, sourceRevision: Int,
         preserveLocked: Boolean, timeLimitSeconds: Int, createdAt: Instant, sourcePolicyRevision: Int,
+        sourceInputHash: String,
     ) {
         jdbc.update(
             """INSERT INTO generation_jobs(job_id,roster_id,requested_by,status,source_revision,
-                preserve_locked,time_limit_seconds,created_at,source_policy_revision) VALUES(?,?,?,'QUEUED',?,?,?,?,?)""",
+                preserve_locked,time_limit_seconds,created_at,source_policy_revision,source_input_hash)
+                VALUES(?,?,?,'QUEUED',?,?,?,?,?,?)""",
             jobId, rosterId, requestedBy, sourceRevision, preserveLocked, timeLimitSeconds, createdAt.toString(),
-            sourcePolicyRevision,
+            sourcePolicyRevision, sourceInputHash,
         )
     }
 

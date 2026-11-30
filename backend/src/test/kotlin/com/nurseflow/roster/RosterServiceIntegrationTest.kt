@@ -660,6 +660,27 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `a nurse qualification changed while the job waits fails it and keeps the draft`() {
+        jdbc.update("UPDATE nurses SET qualifications='[\"X\"]' WHERE nurse_id=?", nurseId)
+        val created = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.replaceRequirements(created.rosterId, tag(created), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(LocalDate.parse("2026-11-12"), dayTypeId, 1, listOf("X")),
+        )), admin)
+        val draft = assign(service.getRoster(created.rosterId, admin), nurseId)
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        // Changed directly, as an edit that does not touch the draft revision would.
+        jdbc.update("UPDATE nurses SET qualifications='[]' WHERE nurse_id=?", nurseId)
+        service.markGenerationRunning(job.jobId)
+        service.processGeneration(job.jobId)
+        val finished = service.getGenerationJob(job.jobId, admin)
+        assertEquals("FAILED", finished.status)
+        assertEquals(listOf("STALE_GENERATION_INPUT"), finished.diagnostics.map { it.code })
+        val after = service.getRoster(draft.rosterId, admin)
+        assertEquals(draft.revision, after.revision)
+        assertEquals(nurseId, after.slots.single().assignment?.nurseId)
+    }
+
+    @Test
     fun `local improvement moves a nurse to fill a slot the greedy pass left empty`() {
         // Nurse 1 sorts first and holds the only qualification for the overlapping mid shift; nurse 2 can only take the day.
         jdbc.update("UPDATE nurses SET nurse_id=? WHERE nurse_id=?", UUID.fromString("00000000-0000-0000-0000-000000000001"), nurseId)

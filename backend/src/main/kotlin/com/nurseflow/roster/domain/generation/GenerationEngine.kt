@@ -112,6 +112,8 @@ class GenerationEngine(
             if (slot.id !in attempted || poll.now() != null) UnfilledCause(slot.id, input.nurses.size, NOT_ATTEMPTED, emptyList())
             else cause(slot, state, input.nurses, poll) ?: UnfilledCause(slot.id, input.nurses.size, NOT_ATTEMPTED, emptyList())
         }
+        // Once more right before handing the result over: the last placement may have run past the limit.
+        poll.now()
         return EngineResult(LinkedHashMap(state.selected), poll.stopped, unfilled, improvements)
     }
 

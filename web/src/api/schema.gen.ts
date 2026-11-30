@@ -1577,7 +1577,9 @@ export interface paths {
          *     1단계는 날짜·시작 시각·선임 칸 우선 순서의 탐욕 배치(팀 소속 우선, 미확정 희망 오프는 뒤로, 배정 수·Night 수 적은 순)이고,
          *     2단계 국소 개선은 빈 칸마다 "이미 배치된 간호사 한 명을 빈 칸으로 옮기고 그가 비운 칸을 다른 간호사로 채우는" 교환을 찾아
          *     채운 칸 수가 늘 때만 적용한다. 그래서 1단계보다 적게 채우는 일은 없다. 모든 배치는 수동 배정과 같은 필수 규칙 판정을 거친다.
-         *     접수 때 근무표 revision과 병동 정책 revision을 기록하고, 실행 단계에서 어느 하나라도 바뀌었으면 배정을 바꾸지 않고 FAILED로 끝난다.
+         *     접수 때 근무표 revision과 병동 정책 revision, 편성 입력(편성 대상 간호사의 활성·팀·선임·자격·근무 형태, 그 달 희망 오프)의 지문을 기록한다.
+         *     실행 단계에서 어느 하나라도 바뀌었으면 배정을 바꾸지 않고 FAILED로 끝난다(diagnostics에 STALE_ROSTER_REVISION, STALE_POLICY_REVISION 또는 STALE_GENERATION_INPUT).
+         *     제한 시간은 배치를 마친 직후에도 다시 확인해, 그때 넘었으면 모든 칸을 채웠어도 TIMED_OUT으로 기록한다.
          */
         post: operations["startGeneration"];
         delete?: never;
@@ -2724,15 +2726,15 @@ export interface components {
             diagnostics?: components["schemas"]["RuleDiagnostic"][];
             /**
              * @description A19a. 작업을 접수할 때의 병동 정책 revision. 실행 단계에서 정책 revision이 달라졌으면 배정을 바꾸지 않고
-             *     FAILED(diagnostics에 STALE_POLICY_REVISION)로 끝난다. A19a 이전에 만든 작업은 값이 없다.
+             *     FAILED(diagnostics에 STALE_POLICY_REVISION)로 끝난다. A19a 이전에 만든 작업은 null이다.
              */
-            sourcePolicyRevision?: number;
+            sourcePolicyRevision?: number | null;
             /**
              * @description A19a. 배치에 쓴 엔진 이름. HEURISTIC_V2는 결정적 휴리스틱(날짜순 탐욕 배치 뒤 국소 개선)이며 같은 입력이면 같은 결과를 낸다.
-             *     A19a 이전 작업이나 실행 전에 끝난 작업은 값이 없다.
-             * @enum {string}
+             *     A19a 이전 작업이나 배치 전에 끝난 작업(대기·실행 중·FAILED·CANCELLED)은 null이다.
+             * @enum {string|null}
              */
-            engine?: "HEURISTIC_V2";
+            engine?: "HEURISTIC_V2" | null;
             /**
              * @description A19a. 자동배치가 끝난 뒤 비어 있는 칸마다 원인 진단. 끝난 작업(COMPLETED·PARTIAL·TIMED_OUT)만 채우고, 그 밖에는 빈 배열이다.
              *     관리자 전용 응답이며 간호사 이름·부재 사유는 담지 않고 원인별 간호사 수만 준다. 날짜·시작 시각·칸 id 순이다.
