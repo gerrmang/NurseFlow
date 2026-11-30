@@ -1,5 +1,13 @@
 # 공유 작업 현황
 
+## Android 구성원 관리 간헐 테스트 실패 수정 (2026-11-28, Claude)
+
+- 릴리스 PR #71의 Android CI에서 `StaffAdminViewModelTest.modeHttpErrorsRetainAccessChecksWithResponseWrapper`가 두 번 연속 실패했다(전날 `feat/holiday-target-settings`에서도 2회). 같은 트리의 dev push에서는 통과해 간헐 실패로 판단했다.
+- 원인(로그로 확인): `StaffAdminViewModel.load`의 실패 처리는 응답 스레드에서 실행된다. 401/403/`WARD_NOT_FOUND`이면 `failure()`가 `deny()`로 상태를 최종 거부 상태(loading=false)로 바꾼 뒤, 같은 블록이 상태를 한 번 더 `copy`로 덮어쓴다. 그 사이 화면이 `deactivate()`→`activate()`로 재진입해 새 로딩을 시작하면, 늦은 `copy`가 새 로딩의 `loading=true`를 지우고 `forbidden=false`·일반 오류 문구로 바꿔 다음 화면이 편집 불가로 남는다.
+- 수정: 거부 상태가 이미 들어갔거나(`forbidden`) 화면이 비활성·다른 로딩 차례(`mine != ticket`)이면 두 번째 쓰기를 하지 않는다. 거부 시 문구는 기존 일반 오류 대신 거부 안내가 유지된다.
+- 검증: 로컬 Android SDK(platform 35, build-tools 35.0.0)로 재현. 수정 전 클래스 전체 반복 실행 6회 중 1회 실패. 실패 지점 뒤 100ms 지연과 활성화 응답 300ms 지연을 임시로 넣은 결정적 재현에서 수정 전 2/2 실패(126행), 수정 후 2/2 통과(임시 변경은 되돌림). `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest` 성공, 단위 테스트 276개 중 273 통과·3 건너뜀·실패 0. 기기 검사(`connectedAndroidTest`)는 기기가 없어 실행하지 않았다. API·DB 변경 없음.
+- 후속: `OffRequestViewModel`·`ScheduleSettingsViewModel`도 거부 뒤 상태를 다시 쓰는 비슷한 구조인지 별도 확인이 필요하다.
+
 ## A18 PR #66 최신 dev 통합·순차 스쿼시 병합 준비 (2026-11-27, Codex)
 
 - 사용자 승인·스쿼시 병합 요청으로 #67(A15, `5051e1fd`)에 이어 #68(A16, `d0cf38c5e323c035a16c01ca2f1fbe8ae635e773`)을 dev에 병합했다. #68 최종 통합 head `92614466`의 Verify 45999630199에서 Demo/Backend/Android/Web 전체 성공과 승인 유지·CLEAN을 확인한 뒤 병합했다.
