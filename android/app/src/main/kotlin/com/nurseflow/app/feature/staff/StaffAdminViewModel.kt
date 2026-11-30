@@ -108,7 +108,10 @@ class StaffAdminViewModel(
         catch (e: Exception) {
             if (valid() && mine == ticket) {
                 val message = failure(e)
-                mutable.value = mutable.value.copy(loading = false, stale = true, notice = message + " 최신 목록을 다시 불러와 주세요.")
+                // failure() may already have replaced the state with a final denied one. Writing again here could land
+                // after the screen was left and re-entered (this runs on the response thread), wiping the next load.
+                if (!mutable.value.forbidden && valid() && mine == ticket)
+                    mutable.value = mutable.value.copy(loading = false, stale = true, notice = message + " 최신 목록을 다시 불러와 주세요.")
             }
             false
         }
