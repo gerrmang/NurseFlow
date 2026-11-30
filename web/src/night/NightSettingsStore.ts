@@ -69,27 +69,35 @@ export class NightSettingsStore {
 
   editPolicy(form: NightPolicyInput) { if (!this.locked && !this.state.uncertain) this.patch({ form, dirty: true }) }
 
-  /** Loads role, policy, terms and nurse names. `keepForm` leaves an unsaved policy input in place (after a conflict). */
-  async reload(options: { keepForm?: boolean; keepNotice?: boolean } = {}): Promise<boolean> {
+  /**
+   * Loads role, policy, terms and nurse names. While a policy conflict is open, unsaved input is never discarded:
+   * every reload (automatic after a 412 or the manual one) rebases this admin's own edits onto the latest policy.
+   */
+  async reload(options: { keepNotice?: boolean } = {}): Promise<boolean> {
     if (this.disposed) return false
     const mine = ++this.ticket
+    // A full reload reads the list too, so an earlier filtered list read must not land on top of it.
+    ++this.termsTicket
+    const s0 = this.state
+    const pending = s0.conflict && s0.dirty && s0.form && s0.base ? { form: s0.form, base: s0.base, open: s0.conflicts } : null
     this.patch({ loading: true, ...(options.keepNotice ? {} : { notice: null, error: false }) })
     try {
       const ward = (await this.wards()).items.find(w => w.wardId === this.wardId)
       if (!ward || !ward.roles.includes('WARD_ADMIN')) throw new ApiError(403, 'WARD_ADMIN_REQUIRED')
       const [policy, terms, nurses] = await Promise.all([this.api.policy(), this.api.terms(this.state.includeCancelled), this.api.nurses()])
       if (this.disposed || mine !== this.ticket) return false
-      const keep = options.keepForm && this.state.form && this.state.dirty
       this.patch({
         wardName: ward.wardName, policy: policy.value, etag: policy.etag, terms, nurses, loading: false, forbidden: false, uncertain: false,
-        ...(keep ? {} : { form: policyInput(policy.value), base: policyInput(policy.value), dirty: false, conflict: false, conflicts: [] }),
+        ...(pending ? this.rebase(pending, policyInput(policy.value)) : { form: policyInput(policy.value), base: policyInput(policy.value), dirty: false, conflict: false, conflicts: [] }),
       })
       return true
     } catch (error) {
       if (this.disposed || mine !== this.ticket) return false
       const e = asApiError(error)
       if (denied(e)) this.patch({ loading: false, forbidden: true, policy: null, form: null, terms: [], nurses: [], error: true, notice: ACCESS })
-      else this.patch({ loading: false, error: true, notice: '최신 설정을 불러오지 못했어요. 다시 조회해 주세요.' })
+      else this.patch({ loading: false, error: true, notice: pending
+        ? '다른 관리자가 병동 정책을 먼저 바꿨어요. 저장하지 않았어요. 최신 값도 불러오지 못했어요. 입력은 그대로 두었으니 "최신 설정 조회"를 눌러 주세요.'
+        : '최신 설정을 불러오지 못했어요. 다시 조회해 주세요.' })
       return false
     }
   }
@@ -132,26 +140,9 @@ export class NightSettingsStore {
       if (e.status === 412 || e.code === 'STALE_POLICY_REVISION') {
         // Nothing was saved. Rebase only this admin's own edits onto the latest policy so a resave cannot undo
         // another admin's change; a field both changed (to different values) waits for an explicit choice.
-        const form = s.form, base = s.base ?? policyInput(s.policy!)
-        const loaded = await this.reload({ keepForm: true, keepNotice: true })
-        if (!loaded || !this.state.policy) {
-          this.patch({ conflict: true, error: true, notice: '다른 관리자가 병동 정책을 먼저 바꿨어요. 저장하지 않았어요. 최신 값도 불러오지 못했어요. "최신 설정 조회"를 눌러 주세요.' })
-          return false
-        }
-        const latest = policyInput(this.state.policy)
-        const merged = { ...latest }
-        const conflicts: NightPolicyKey[] = []
-        for (const [key] of nightPolicyFields) {
-          const mineChanged = form[key] !== base[key], theirsChanged = latest[key] !== base[key]
-          if (mineChanged) merged[key] = form[key]
-          if (mineChanged && theirsChanged && form[key] !== latest[key]) conflicts.push(key)
-        }
-        const dirty = nightPolicyFields.some(([key]) => merged[key] !== latest[key])
-        this.patch({
-          form: merged, base: latest, dirty, conflicts, conflict: true, error: true,
-          notice: '다른 관리자가 병동 정책을 먼저 바꿨어요. 저장하지 않았어요. 내가 바꾼 항목만 최신 정책에 옮겼어요.' +
-            (conflicts.length ? ' 같은 항목을 둘 다 바꿔 표시한 항목은 어느 값을 쓸지 골라 주세요.' : dirty ? ' 확인한 뒤 다시 저장해 주세요.' : ' 바꿀 내용이 남지 않았어요.'),
-        })
+        // The conflict flag makes this reload (and any manual one after it fails) rebase the input instead of resetting it.
+        this.patch({ conflict: true, base: s.base ?? policyInput(s.policy!) })
+        await this.reload({ keepNotice: true })
         return false
       }
       if (uncertainError(e)) {
@@ -160,6 +151,26 @@ export class NightSettingsStore {
       }
       this.patch({ error: true, notice: nightMessages[e.code] ?? '정책을 저장하지 못했어요. 입력을 유지했어요.' })
       return false
+    }
+  }
+
+  /**
+   * Three-way merge against the policy the input started from: only this admin's own edits move onto the latest
+   * policy, and a field both admins changed to different values waits for a choice. A choice still open stays open.
+   */
+  private rebase(p: { form: NightPolicyInput; base: NightPolicyInput; open: NightPolicyKey[] }, latest: NightPolicyInput): Partial<NightSettingsState> {
+    const form = { ...latest }
+    const conflicts: NightPolicyKey[] = []
+    for (const [key] of nightPolicyFields) {
+      const mineChanged = p.form[key] !== p.base[key], theirsChanged = latest[key] !== p.base[key]
+      if (mineChanged) form[key] = p.form[key]
+      if ((mineChanged && theirsChanged || p.open.includes(key)) && p.form[key] !== latest[key]) conflicts.push(key)
+    }
+    const dirty = nightPolicyFields.some(([key]) => form[key] !== latest[key])
+    return {
+      form, base: latest, dirty, conflicts, conflict: true, error: true,
+      notice: '다른 관리자가 병동 정책을 먼저 바꿨어요. 저장하지 않았어요. 내가 바꾼 항목만 최신 정책에 옮겼어요.' +
+        (conflicts.length ? ' 같은 항목을 둘 다 바꿔 표시한 항목은 어느 값을 쓸지 골라 주세요.' : dirty ? ' 확인한 뒤 다시 저장해 주세요.' : ' 바꿀 내용이 남지 않았어요.'),
     }
   }
 
@@ -203,19 +214,18 @@ export class NightSettingsStore {
     try {
       const notice = await operation()
       if (this.disposed) return false
-      this.patch({ busy: false })
+      // Stays busy until the list is re-read, so a manual reload cannot cut in and turn this into a false failure.
       const loaded = await this.refreshTerms()
-      this.patch({ notice: loaded ? notice : `${notice} 목록은 불러오지 못했어요. 다시 조회해 주세요.`, error: !loaded })
+      this.patch({ busy: false, notice: loaded ? notice : `${notice} 목록은 불러오지 못했어요. 다시 조회해 주세요.`, error: !loaded })
       return true
     } catch (error) {
       if (this.disposed) return false
       const e = asApiError(error)
-      this.patch({ busy: false })
-      if (denied(e)) { this.patch({ forbidden: true, policy: null, form: null, terms: [], error: true, notice: ACCESS }); return false }
+      if (denied(e)) { this.patch({ busy: false, forbidden: true, policy: null, form: null, terms: [], error: true, notice: ACCESS }); return false }
       // The server returns the existing record for a repeated request, so after an unknown result the list is simply re-read.
       const loaded = await this.refreshTerms()
       const message = uncertainError(e) ? '처리 결과가 불명확해요. 목록을 다시 불러왔으니 반영됐는지 확인해 주세요. 같은 요청을 다시 보내도 중복으로 만들어지지 않아요.' : nightMessages[e.code] ?? '전담 기록을 처리하지 못했어요.'
-      this.patch({ error: true, notice: message + (loaded ? '' : ' 목록도 불러오지 못했어요.') })
+      this.patch({ busy: false, error: true, notice: message + (loaded ? '' : ' 목록도 불러오지 못했어요.') })
       return false
     }
   }

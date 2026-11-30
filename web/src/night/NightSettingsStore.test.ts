@@ -179,3 +179,74 @@ it('does not leave the screen loading when the cancelled filter is toggled durin
   expect(store.getSnapshot().loading).toBe(false)
   expect(store.locked).toBe(false)
 })
+
+/** Holds the next matching GET with the response computed now, so it arrives later carrying old data. */
+function holdStale(server: FakeNightServer, match: (input: string) => boolean) {
+  let release!: () => void
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    if ((init?.method ?? 'GET') !== 'GET' || !match(input)) return handle(input, init)
+    server.handle = handle
+    const res = await handle(input, init)
+    await new Promise<void>(r => { release = r })
+    return res
+  }
+  return () => vi.waitFor(() => expect(release).toBeTypeOf('function')).then(() => release)
+}
+
+it('a late filtered list read does not overwrite the list a newer full reload loaded', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  const held = holdStale(server, input => input.includes('includeCancelled=true'))
+  store.setIncludeCancelled(true)
+  const release = await held()
+  server.term('n-1', '2027-01', '2027-03')
+  expect(await store.reload()).toBe(true)
+  expect(store.getSnapshot().terms).toHaveLength(1)
+  release()
+  await new Promise(r => setTimeout(r, 10))
+  expect(store.getSnapshot().terms).toHaveLength(1)
+})
+
+it('when the reload after a 412 fails, the manual reload keeps the input and merges it', async () => {
+  const { server, store, writes } = setup()
+  await store.reload()
+  store.editPolicy({ ...store.getSnapshot().form!, sofDays: 2 })
+  server.bump({ dedicatedMinNights: 12 })
+  server.failures.push({ match: '/night-policy', method: 'GET', status: 500, body: { code: 'INTERNAL_ERROR' } })
+  expect(await store.savePolicy()).toBe(false)
+  expect(store.getSnapshot()).toMatchObject({ conflict: true, dirty: true })
+  expect(store.getSnapshot().form!.sofDays).toBe(2)
+  expect(await store.reload()).toBe(true)
+  expect(store.getSnapshot().form).toMatchObject({ sofDays: 2, dedicatedMinNights: 12 })
+  expect(store.getSnapshot()).toMatchObject({ conflict: true, dirty: true, conflicts: [] })
+  expect(await store.savePolicy()).toBe(true)
+  expect(writes()).toHaveLength(2)
+  expect(server.policy).toMatchObject({ sofDays: 2, dedicatedMinNights: 12 })
+})
+
+it('a manual reload during a conflict keeps an unresolved choice open', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  store.editPolicy({ ...store.getSnapshot().form!, dedicatedHeadcount: 3 })
+  server.bump({ dedicatedHeadcount: 4 })
+  expect(await store.savePolicy()).toBe(false)
+  expect(store.getSnapshot().conflicts).toEqual(['dedicatedHeadcount'])
+  expect(await store.reload()).toBe(true)
+  expect(store.getSnapshot().conflicts).toEqual(['dedicatedHeadcount'])
+  expect(store.getSnapshot().form!.dedicatedHeadcount).toBe(3)
+  expect(store.canSavePolicy).toBe(false)
+})
+
+it('stays locked until the list is re-read after a term write', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  const held = holdStale(server, input => input.includes('night-dedicated-terms'))
+  const creating = store.createTerm('n-1', '2027-01', '2027-03')
+  const release = await held()
+  expect(store.locked).toBe(true)
+  release()
+  expect(await creating).toBe(true)
+  expect(store.locked).toBe(false)
+  expect(store.getSnapshot().error).toBe(false)
+})
