@@ -38,3 +38,20 @@
   .draft-panel { position: sticky; top: 16px; }
 }
 .draft-team { border-radius: 4px; padding: 0 4px; background: #e7eefb; color: #2456b8; font-size: 11px; font-weight: 700; }
+/* B10b-2 pre-confirm review: readiness, senior coverage, Night diagnostics and per-item acknowledgement. */
+.draft-review-stack { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.draft-review h3 { margin: 16px 0 8px; font-size: 14px; }
+.draft-readiness { margin: 8px 0 0; padding: 0; list-style: none; }
+.draft-readiness li { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.draft-readiness-missing .draft-badge { background: #fdecec; color: var(--error); }
+.draft-readiness-warning .draft-badge { background: #fff4db; color: #8f5800; }
+.draft-ack-group { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.draft-ack-group legend { padding: 0 4px; font-weight: 700; font-size: 14px; }
+.draft-ack-group ul { margin: 0; padding: 0; list-style: none; }
+.draft-ack-group li { padding: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
+.draft-page .draft-review .check { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+.draft-page .draft-review .check input { margin-top: 3px; flex: none; }
+.draft-ack-all { padding: 4px 0 8px; font-weight: 700; font-size: 13px; }
+.draft-page .draft-confirm-card > button, .draft-page .draft-conflict-inline button, .draft-page .draft-published .actions > * { margin-top: 12px; }
+.draft-conflict-inline { margin-top: 12px; padding: 8px 12px; border: 1px solid #f0c36d; border-radius: 12px; background: #fff4db; }
+.draft-page .draft-published { border-color: var(--brand); background: var(--brand-soft); }

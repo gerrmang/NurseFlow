@@ -10,6 +10,14 @@ export type GenerationJob = S['GenerationJob']
 export type Diagnostic = S['RuleDiagnostic']
 export type Validation = S['AssignmentValidation']
 export type Eligibility = S['RosterEligibility']
+export type ReadinessItem = S['ReadinessItem']
+export type WardSetupReadiness = S['WardSetupReadiness']
+export type GenerationPrecheck = S['GenerationPrecheck']
+export type SeniorCoverage = S['SeniorCoverage']
+export type ConfirmationCheck = S['ConfirmationCheck']
+export type ConfirmAcknowledgements = S['ConfirmAcknowledgements']
+export type NightDiagnostics = S['RosterNightDiagnostics']
+export type NurseNightDiagnosis = S['NurseNightDiagnosis']
 export interface Tagged<T> { value: T; etag: string }
 
 /** An API error that also keeps the server's safe rule diagnostics (422 RULE_VIOLATION, SETUP_INCOMPLETE). */
@@ -48,6 +56,24 @@ const roster = (v: unknown) => summary(v) && object(v) && Array.isArray(v.slots)
 const job = (v: unknown) => object(v) && text(v.jobId, 64) && text(v.rosterId, 64) && ['QUEUED', 'RUNNING', ...TERMINAL_JOB].includes(String(v.status)) && count(v.sourceRosterRevision) && instant(v.createdAt) && (v.progressPercent == null || (count(v.progressPercent) && Number(v.progressPercent) <= 100)) && (v.staffing == null || staffing(v.staffing)) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
 const validation = (v: unknown) => object(v) && typeof v.allowed === 'boolean' && Array.isArray(v.hardViolations) && v.hardViolations.every(diagnostic) && Array.isArray(v.softWarnings) && v.softWarnings.every(diagnostic) && count(v.rosterRevision)
 const eligibility = (v: unknown) => object(v) && typeof v.demoMode === 'boolean' && Array.isArray(v.items) && v.items.every(i => object(i) && text(i.nurseId, 64) && text(i.displayName, 100) && typeof i.eligible === 'boolean' && typeof i.reason === 'string')
+const uuidList = (v: unknown) => Array.isArray(v) && v.every(i => text(i, 64))
+const readinessItem = (v: unknown) => object(v) && text(v.key, 64) && ['COMPLETE', 'DEFAULT', 'WARNING', 'MISSING'].includes(String(v.status)) && typeof v.blocking === 'boolean' && text(v.message) && uuidList(v.missing)
+const readiness = (v: unknown) => object(v) && typeof v.ready === 'boolean' && count(v.completedCount) && count(v.totalCount) && Array.isArray(v.items) && v.items.every(readinessItem)
+const coverage = (v: unknown) => object(v) && text(v.teamId, 64) && text(v.teamName, 100) && (v.shiftKind == null || ['DAY', 'EVENING', 'NIGHT'].includes(String(v.shiftKind))) &&
+  ['requiredSeniorSlots', 'availableSeniors', 'seniorShiftCapacity', 'requiredSeniorDays'].every(k => count(v[k])) && typeof v.shortage === 'boolean' &&
+  Array.isArray(v.reasons) && v.reasons.every(r => ['NO_SENIOR', 'MONTHLY_CAPACITY', 'SAME_DAY'].includes(String(r))) && (v.firstShortDate == null || date(v.firstShortDate))
+const precheck = (v: unknown) => object(v) && text(v.rosterId, 64) && month(v.month) && count(v.revision) && typeof v.ready === 'boolean' && Array.isArray(v.items) && v.items.every(readinessItem) && count(v.maxShiftsPerNurse) && Array.isArray(v.seniorCoverage) && v.seniorCoverage.every(coverage)
+const unfilledGroup = (v: unknown) => object(v) && count(v.count) && Array.isArray(v.items) && v.items.length === v.count &&
+  v.items.every(i => object(i) && text(i.slotId, 64) && date(i.date) && text(i.shiftCode, 64) && (i.teamId == null || text(i.teamId, 64)) && text(i.message))
+const hourGroup = (v: unknown) => object(v) && count(v.count) && count(v.totalShortfallMinutes) && Array.isArray(v.items) && v.items.length === v.count &&
+  v.items.every(i => object(i) && text(i.nurseId, 64) && text(i.displayName, 100) && count(i.targetMinutes) && count(i.creditMinutes) && count(i.shortfallMinutes) && Number(i.shortfallMinutes) > 0 && text(i.message))
+const confirmation = (v: unknown) => object(v) && text(v.rosterId, 64) && ['DRAFT', 'PUBLISHED'].includes(String(v.status)) && count(v.revision) && typeof v.confirmable === 'boolean' &&
+  Array.isArray(v.blockingViolations) && v.blockingViolations.every(diagnostic) && unfilledGroup(v.generalUnfilled) && unfilledGroup(v.seniorUnfilled) && hourGroup(v.hourShortfalls)
+const nightItem = (v: unknown) => object(v) && text(v.nurseId, 64) && text(v.displayName, 100) && typeof v.rosterable === 'boolean' && count(v.nightCount) && count(v.sofDays) && typeof v.dedicated === 'boolean' &&
+  count(v.sofRequiredDays) && ['NOT_REQUIRED', 'MISSING', 'MET', 'EXCESS', 'DEDICATED_EXEMPT'].includes(String(v.sofStatus)) && (v.dedicatedNightStatus == null || ['BELOW_MINIMUM', 'MET'].includes(String(v.dedicatedNightStatus))) &&
+  count(v.nightShortfall) && Array.isArray(v.issues) && v.issues.every(i => typeof i === 'string')
+const night = (v: unknown) => object(v) && text(v.rosterId, 64) && count(v.revision) && object(v.policy) && object(v.dedicatedHeadcount) && count(v.dedicatedHeadcount.required) && count(v.dedicatedHeadcount.assigned) &&
+  ['SHORTAGE', 'MET', 'EXCESS'].includes(String(v.dedicatedHeadcount.status)) && Array.isArray(v.items) && v.items.every(nightItem)
 
 async function problem(response: Response): Promise<never> {
   let code = `HTTP_${response.status}`, violations: Diagnostic[] = [], current: number | null = null
@@ -103,6 +129,14 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
       checked<Validation>(await fetch(`${roster$(id)}/assignments/validate`, init('POST', { slotId, nurseId }, etag)), validation),
     assign: async (id: string, slotId: string, nurseId: string, locked: boolean, etag: string, key: string) =>
       tagged<Roster>(await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('PUT', { nurseId, locked }, etag, key)), roster),
+    /** A18 ward readiness, used before a draft exists. */
+    readiness: async () => checked<WardSetupReadiness>(await fetch(`${ward}/setup-readiness`), readiness),
+    precheck: async (id: string) => checked<GenerationPrecheck>(await fetch(`${roster$(id)}/generation-precheck`), precheck),
+    confirmationCheck: async (id: string) => checked<ConfirmationCheck>(await fetch(`${roster$(id)}/confirmation-check`), confirmation),
+    nightDiagnostics: async (id: string) => checked<NightDiagnostics>(await fetch(`${roster$(id)}/night-diagnostics`), night),
+    /** A16. Publishes atomically; the server re-validates hard rules and compares every acknowledgement with its own recount. */
+    confirm: async (id: string, acknowledgements: ConfirmAcknowledgements, etag: string, key: string) =>
+      tagged<RosterSummary>(await fetch(`${roster$(id)}/confirm`, init('POST', { acknowledgements }, etag, key)), summary),
     unassign: async (id: string, slotId: string, etag: string) => {
       const response = await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('DELETE', undefined, etag))
       if (!response.ok) return problem(response)

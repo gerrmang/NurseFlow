@@ -33,6 +33,8 @@ export interface DraftState {
   notice: string | null
   error: boolean
   violations: Diagnostic[]
+  /** Set while a confirm is in flight or its outcome is unknown: no edit may overtake it. */
+  held: boolean
 }
 
 export const messages: Record<string, string> = {
@@ -107,7 +109,7 @@ export class DraftRosterStore {
     this.state = {
       month: moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
       nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
-      loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [],
+      loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], held: false,
     }
   }
 
@@ -127,7 +129,19 @@ export class DraftRosterStore {
   }
   private current(ticket: number) { return !this.disposed && ticket === this.ticket }
   get running() { const job = this.state.job; return job !== null && !isTerminal(job) }
-  get locked() { return this.state.loading || this.state.busy || this.state.uncertain || this.state.pendingStart !== null || this.running }
+  get locked() { return this.state.held || this.state.loading || this.state.busy || this.state.uncertain || this.state.pendingStart !== null || this.running }
+
+  /** Locks or unlocks editing for a confirm owned by the review store. */
+  hold(held: boolean) { if (held !== this.state.held) this.patch({ held }) }
+  /** A confirm was refused because the roster changed (412) or is no longer a draft: reload and wait for acknowledgement, as for edits. */
+  conflictFrom(error: ApiError) { return conflictCodes.includes(error.code) ? this.onConflict(error) : this.reload(true).then(() => undefined) }
+  /** After a confirm, the month has no draft any more; reload and keep the published message. */
+  async published(notice: string) {
+    this.pendingKeys.clear()
+    const loaded = await this.reload(true)
+    if (this.disposed) return
+    this.patch({ notice: loaded ? notice : `${notice} 최신 상태는 불러오지 못했어요. 새로고침해 주세요.`, error: !loaded, conflict: false, uncertain: false })
+  }
 
   selectMonth(month: string) {
     if (!validMonth(month) || this.locked) return

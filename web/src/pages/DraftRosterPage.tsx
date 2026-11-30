@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 import { createDraftApi, type Diagnostic, type Slot } from '../draft/draftApi'
+import { DraftReviewStore } from '../draft/DraftReviewStore'
 import { DraftRosterStore, jobLabel, slotOrder, type DraftState } from '../draft/DraftRosterStore'
 import { monthDates, shiftTime } from '../roster/calendar'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { Brand } from '../ui/Brand'
 import { ShiftChip } from '../ui/ShiftChip'
+import { DraftReviewPanel, ReadinessCard } from './DraftReviewPanel'
 import '../offrequest/off-requests.css'
 import '../draft/draft-roster.css'
 
@@ -14,10 +16,27 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
   const [store] = useState(() => new DraftRosterStore(wardId, createDraftApi((path, init) => manager.authorizedFetch(path, init), wardId), manager.api))
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const [review] = useState(() => new DraftReviewStore(createDraftApi((path, init) => manager.authorizedFetch(path, init), wardId), store))
+  const reviewState = useSyncExternalStore(review.subscribe, review.getSnapshot)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
+  useEffect(() => { review.activate(); return () => review.dispose() }, [review])
+  // Review sections follow the loaded revision: any edit, generation result or conflict reload re-reads them.
+  const rosterId = state.roster?.value.rosterId, etag = state.roster?.etag, revision = state.roster?.value.revision
+  const showReadiness = !!state.ward && !state.loading && state.noDraft
+  // Refresh re-reads the review sections too, even for an unchanged revision (e.g. after a failed check).
+  const refresh = async () => {
+    await store.reload()
+    const s = store.getSnapshot(), r = s.roster
+    if (r) void review.load(r.value.rosterId, r.etag, r.value.revision, true)
+    else if (s.ward && s.noDraft) void review.loadWard()
+  }
+  useEffect(() => {
+    if (rosterId && etag && revision !== undefined) void review.load(rosterId, etag, revision)
+    else if (showReadiness) void review.loadWard()
+  }, [review, rosterId, etag, revision, showReadiness, state.month])
   const running = store.running
   const locked = store.locked
-  const monthLocked = state.busy || state.uncertain || running
+  const monthLocked = state.busy || state.uncertain || state.held || running
   return <main className="page off-page off-page-admin draft-page">
     <aside className="off-sidebar" aria-label="병동 메뉴"><Brand /><Link className="off-ward-switch" to="/wards">{state.ward?.hospitalName}<strong>{state.ward?.wardName ?? '내 병동'}</strong><span>병동 선택 ▾</span></Link><span className="off-sidebar-current">초안</span></aside>
     <div className="off-main draft-main">
@@ -28,7 +47,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
         <label className="off-month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
         <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
-        <button type="button" disabled={state.busy || state.loading || running} onClick={() => void store.reload()}>새로고침</button>
+        <button type="button" disabled={state.busy || state.loading || running} onClick={() => void refresh()}>새로고침</button>
       </div>
       {state.loading && <p role="status">초안을 불러오고 있어요…</p>}
       {state.busy && <p role="status">처리 중이에요. 잠시 기다려 주세요.</p>}
@@ -47,7 +66,20 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <p>{state.publishedExists ? '이 달은 공개된 근무표가 있어요. 새 수정 초안을 만들면 공개본은 재확정 전까지 그대로 유지돼요.' : '초안을 만든 뒤 근무 설정에서 필요 인원을 정하면 자동배치를 시작할 수 있어요.'}</p>
         <button type="button" disabled={locked || state.conflict} onClick={() => void store.createDraft()}>초안 만들기</button>
       </section>}
+      {/* Shown whatever the draft reload returns: after an unanswered confirm the draft may already be gone (published). */}
+      {reviewState.pendingConfirm && <section className="card draft-conflict" aria-label="확정 결과 확인 필요">
+        {reviewState.notice && <p role="alert">{reviewState.notice}</p>}
+        <p>{reviewState.pendingConfirm.month} 확정 요청의 결과를 받지 못했어요. 이미 공개됐을 수 있어 편집과 월 이동을 잠가 두었어요. 같은 요청을 다시 보내면 처음 결과를 돌려받아요(두 번 공개되지 않아요).</p>
+        <button type="button" disabled={reviewState.confirming} onClick={() => void review.recoverConfirm()}>같은 확정 요청으로 확인</button>
+      </section>}
+      {reviewState.published && <section className="card draft-published" aria-label="확정 결과">
+        <h2>{reviewState.published.month} 근무표를 공개했어요</h2>
+        <p>공개 revision {reviewState.published.revision}. 간호사 달력에서 공개된 내용을 확인해 주세요. 이후 수정은 새 초안을 만들어 다시 확정해요.</p>
+        <div className="actions"><Link className="button" to={`/wards/${encodeURIComponent(wardId)}/published-roster?${new URLSearchParams({ month: reviewState.published.month })}`}>공개 근무표 보기</Link><button type="button" className="secondary" onClick={() => review.clearPublished()}>닫기</button></div>
+      </section>}
+      {showReadiness && <ReadinessCard state={reviewState} />}
       {state.roster && <DraftContent state={state} store={store} locked={locked || state.conflict} running={running} />}
+      {state.roster && !running && <DraftReviewPanel wardId={wardId} roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} />}
     </div>
   </main>
 }

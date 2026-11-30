@@ -5,11 +5,11 @@ import { json, USER_A, USER_B } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
 
 const path = `/wards/${WARD_1.wardId}/published-roster`
-function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean } = {}) {
+function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean; at?: string } = {}) {
   const requests: string[] = []
   let failure = options.code
   let reverseSlots = false
-  const app = setupApp(path, { configure: ({ server, backend }) => {
+  const app = setupApp(options.at ?? path, { configure: ({ server, backend }) => {
     server.signInAs(USER_A)
     const base = backend.fetch
     vi.spyOn(backend, 'fetch').mockImplementation(async (input, init) => {
@@ -129,4 +129,10 @@ it('drops the old schedule across an account change even when the new account ca
   await act(async () => { gate(); await pending })
   expect(await screen.findByRole('alert')).toHaveTextContent('일시적인 문제')
   expect(screen.queryByText(/공개 revision/)).not.toBeInTheDocument()
+})
+
+it('opens the month given in the link, such as the one just published', async () => {
+  const app = setup({ admin: true, at: `${path}?month=2031-07` })
+  await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue('2031-07'))
+  await waitFor(() => expect(app.requests.some(r => r.includes('month=2031-07'))).toBe(true))
 })

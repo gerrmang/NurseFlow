@@ -1,6 +1,6 @@
 import { json } from './fakeAuthServer'
 import { WARD_1 } from './fakeInvitationBackend'
-import type { Diagnostic, GenerationJob, Roster, Slot } from '../draft/draftApi'
+import type { ConfirmAcknowledgements, Diagnostic, GenerationJob, ReadinessItem, Roster, Slot } from '../draft/draftApi'
 
 /** Fictional nurses and an in-memory draft backend for B10b-1 tests. No real staff or leave data. */
 export const NURSES = [
@@ -20,6 +20,15 @@ export class FakeDraftServer {
   blocked: Record<string, Diagnostic[]> = { 'n-2': [{ code: 'REST_AFTER_NIGHT', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.' }] }
   admin = true
   replays = new Map<string, GenerationJob>()
+  /** B10b-2: hard violations that block confirming, fictional target-hour shortfalls and replayed confirm results. */
+  blocking: Diagnostic[] = []
+  hourShortfalls = [{ nurseId: 'n-2', displayName: '가상 간호사 둘', targetMinutes: 9600, creditMinutes: 9120, shortfallMinutes: 480, reason: 'BELOW_MONTHLY_TARGET' as const, message: '이 달 목표시간보다 8시간 적어요.' }]
+  readinessItems: ReadinessItem[] = [
+    { key: 'SHIFT_TYPES', status: 'COMPLETE', blocking: false, message: 'D/E/N 근무 유형이 있어요.', missing: [] },
+    { key: 'NIGHT_POLICY', status: 'DEFAULT', blocking: false, message: 'Night 정책을 저장하지 않아 기본값을 써요.', missing: [] },
+    { key: 'PENDING_OFF_REQUESTS', status: 'WARNING', blocking: false, message: '확정하지 않은 희망 오프가 1건 있어요.', missing: [] },
+  ]
+  confirmReplays = new Map<string, { status: number; body: unknown; etag: string }>()
 
   constructor(month: string) { this.month = month }
 
@@ -43,7 +52,7 @@ export class FakeDraftServer {
 
   handle = async (input: string, init: RequestInit = {}): Promise<Response | null> => {
     const url = new URL(input, 'http://local'), path = url.pathname.replace('/api/v1', ''), method = init.method ?? 'GET'
-    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$/.test(path)) return null
+    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$|\/setup-readiness$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
     this.requests.push({ method, path, headers, body })
@@ -52,6 +61,7 @@ export class FakeDraftServer {
     if (!this.admin) return json(403, { code: 'WARD_ADMIN_REQUIRED' })
     const stale = () => headers['if-match'] !== this.etag() ? json(412, { code: 'STALE_ROSTER_REVISION', currentRevision: this.roster!.revision }) : null
     if (path.endsWith('/teams')) return json(200, { items: [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }] })
+    if (path.endsWith('/setup-readiness')) return json(200, { wardId: WARD_1.wardId, ready: true, completedCount: 1, totalCount: this.readinessItems.length, items: this.readinessItems })
     if (path.endsWith('/roster-eligibility')) return json(200, { demoMode: false, policyRevision: 1, items: NURSES })
     if (path.endsWith('/rosters') && method === 'GET') {
       const summaries: unknown[] = []
@@ -63,9 +73,45 @@ export class FakeDraftServer {
       if (this.roster) return json(409, { code: 'DRAFT_EXISTS' })
       return this.tagged(201, this.draft(0))
     }
+    // Like the server, a repeated confirm Idempotency-Key replays the first result before any other check.
+    const replay = path.endsWith('/confirm') && method === 'POST' ? this.confirmReplays.get(headers['idempotency-key'] ?? '') : undefined
+    if (replay) { const res = json(replay.status, replay.body); res.headers.set('ETag', replay.etag); return res }
     const r = this.roster
     if (!r) return json(404, { code: 'ROSTER_NOT_FOUND' })
     if (path === `/rosters/${r.rosterId}` && method === 'GET') return this.tagged(200, r)
+    if (path.endsWith('/generation-precheck')) return json(200, {
+      rosterId: r.rosterId, wardId: r.wardId, month: r.month, revision: r.revision, ready: true, items: this.readinessItems, maxShiftsPerNurse: 22,
+      seniorCoverage: [{ teamId: 't-a', teamName: '가상 A팀', shiftKind: 'NIGHT', requiredSeniorSlots: 31, availableSeniors: 1, seniorShiftCapacity: 22, requiredSeniorDays: 31, shortage: true, reasons: ['MONTHLY_CAPACITY'], firstShortDate: null }],
+    })
+    if (path.endsWith('/night-diagnostics')) return json(200, {
+      rosterId: r.rosterId, month: r.month, status: r.status, revision: r.revision, policyRevision: 1, nightAttribution: 'SHIFT_DATE',
+      policy: { sofNightThreshold: 6, sofDays: 1, dedicatedHeadcount: 2, dedicatedRotationMonths: 3, dedicatedMinNights: 15, policyRevision: 1 },
+      dedicatedHeadcount: { required: 2, assigned: 1, status: 'SHORTAGE', nurseIds: ['n-1'] },
+      items: [
+        { nurseId: 'n-1', displayName: NURSES[0]!.displayName, workPattern: 'NIGHT_ONLY', rosterable: true, nightCount: 12, sofDays: 0, dedicated: true, dedicatedTermId: 'd-1', dedicatedRunMonths: 1, sofRequiredDays: 0, sofStatus: 'DEDICATED_EXEMPT', dedicatedNightStatus: 'BELOW_MINIMUM', nightShortfall: 3, issues: [] },
+        { nurseId: 'n-2', displayName: NURSES[1]!.displayName, workPattern: 'GENERAL', rosterable: true, nightCount: 6, sofDays: 0, dedicated: false, dedicatedTermId: null, dedicatedRunMonths: 0, sofRequiredDays: 1, sofStatus: 'MISSING', dedicatedNightStatus: null, nightShortfall: 0, issues: [] },
+      ],
+    })
+    if (path.endsWith('/confirmation-check')) return json(200, this.confirmationCheck())
+    if (path.endsWith('/confirm') && method === 'POST') {
+      const s = stale(); if (s) return s
+      if (r.status !== 'DRAFT') return json(409, { code: 'NOT_DRAFT' })
+      if (this.blocking.length) return json(422, { code: 'RULE_VIOLATION', ruleViolations: this.blocking })
+      const ack = ((body as { acknowledgements?: ConfirmAcknowledgements }).acknowledgements) ?? {}
+      const check = this.confirmationCheck()
+      const same = (a: string[] | undefined, b: string[]) => [...(a ?? [])].sort().join() === [...b].sort().join()
+      const general = check.generalUnfilled.items.map(i => i.slotId), senior = check.seniorUnfilled.items.map(i => i.slotId)
+      const hourIds = check.hourShortfalls.items.map(i => `${i.nurseId}:${i.shortfallMinutes}`)
+      if ((general.length && !ack.generalUnfilledSlotIds?.length) || (senior.length && !ack.seniorUnfilledSlotIds?.length)) return json(422, { code: 'UNFILLED_ACK_REQUIRED' })
+      if (hourIds.length && !ack.hourShortfalls?.length) return json(422, { code: 'HOUR_SHORTFALL_ACK_REQUIRED' })
+      if (!same(ack.generalUnfilledSlotIds, general) || !same(ack.seniorUnfilledSlotIds, senior) || !same(ack.hourShortfalls?.map(h => `${h.nurseId}:${h.shortfallMinutes}`), hourIds)) return json(409, { code: 'CONFIRM_ACK_MISMATCH' })
+      r.status = 'PUBLISHED'; r.revision += 1
+      const { slots: _slots, ...summary } = r; void _slots
+      const etag = this.etag()
+      this.confirmReplays.set(headers['idempotency-key'] ?? '', { status: 200, body: summary, etag })
+      this.published = true; this.roster = null
+      const res = json(200, summary); res.headers.set('ETag', etag); return res
+    }
     if (path.endsWith('/assignments/validate')) {
       const s = stale(); if (s) return s
       const { nurseId } = body as { nurseId: string }
@@ -102,6 +148,22 @@ export class FakeDraftServer {
     }
     if (path.startsWith('/generation-jobs/')) return this.job ? json(200, this.job) : json(404, { code: 'GENERATION_JOB_NOT_FOUND' })
     return json(404, { code: 'NOT_FOUND' })
+  }
+
+  confirmationCheck() {
+    const r = this.roster!
+    const group = (senior: boolean) => {
+      const items = r.slots.filter(s => !s.assignment && s.seniorRequired === senior).map(s => ({
+        slotId: s.slotId, date: s.date, shiftTypeId: s.shiftTypeId, shiftCode: s.shiftCode, teamId: s.teamId, reason: senior ? 'SENIOR_UNFILLED' as const : 'UNFILLED_SLOT' as const,
+        message: senior ? '선임 필수 칸이 비어 있어요.' : '배정되지 않은 칸이에요.',
+      }))
+      return { count: items.length, items }
+    }
+    return {
+      rosterId: r.rosterId, status: r.status, revision: r.revision, confirmable: r.status === 'DRAFT' && r.slots.length > 0 && this.blocking.length === 0,
+      blockingViolations: this.blocking, generalUnfilled: group(false), seniorUnfilled: group(true),
+      hourShortfalls: { count: this.hourShortfalls.length, totalShortfallMinutes: this.hourShortfalls.reduce((n, h) => n + h.shortfallMinutes, 0), items: this.hourShortfalls },
+    }
   }
 
   /** Simulates the server finishing the queued job by filling every slot it can. */
