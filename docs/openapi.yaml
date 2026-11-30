@@ -2285,7 +2285,8 @@ paths:
       summary: 병동 SOF·Night 전담 정책 변경
       description: |
         전체 교체한다. SOF 필요와 전담 Night 횟수는 조회할 때 계산하는 진단이라 초안 revision을 올리거나 재검증 표시를 하지 않는다.
-        sofDays=0이면 SOF 필요 진단을 끈다. SOF 이월은 지원하지 않는다. 현재 값과 같은 요청도 정책 ETag를 확인하며 revision은 올리지 않는다.
+        sofDays=0이면 SOF 필요 진단을 끈다. SOF 이월은 지원하지 않는다. 저장된 정책과 같은 요청도 정책 ETag를 확인하며 revision은 올리지 않는다.
+        아직 저장된 정책이 없는 병동이 기본값과 같은 값을 보내면 정책을 저장하고 revision을 올린다(준비 상태 NIGHT_POLICY가 COMPLETE가 된다).
       x-required-role: WARD_ADMIN
       parameters:
         - $ref: '#/components/parameters/PolicyIfMatch'
