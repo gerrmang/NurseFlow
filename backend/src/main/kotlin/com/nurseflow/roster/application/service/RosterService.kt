@@ -42,6 +42,7 @@ import com.nurseflow.roster.persistence.entity.DbNurse
 import com.nurseflow.roster.persistence.entity.DbRoster
 import com.nurseflow.roster.persistence.entity.DbSlot
 import com.nurseflow.roster.persistence.entity.NewSlot
+import com.nurseflow.roster.persistence.entity.ShiftDefinition
 import com.nurseflow.roster.persistence.repository.ConfirmationJdbcRepository
 import com.nurseflow.roster.persistence.repository.RosterJdbcRepository
 import com.nurseflow.roster.persistence.repository.SupportAllowanceJdbcRepository
@@ -104,12 +105,19 @@ class RosterService(
         }
         // A17 (decision 18): with a published roster the admin's new draft is a revision draft. It starts as a copy of
         // that roster (demand, placement and locks, absences, rest days) and above its revision; the published roster
-        // stays in force until the draft is confirmed.
+        // stays in force until the draft is confirmed. Each slot's code, kind and times come together from the
+        // shift type's current settings, like any draft slot (see [revisionSlot]).
         val published = repo.activePublished(wardId, request.month)
         val publishedAbsences = published?.let { repo.absences(it.id) }.orEmpty()
         val id = UUID.randomUUID()
         repo.insertRoster(id, wardId, request.month, published?.let { it.revision + 1 } ?: 1, published?.id)
-        published?.let { repo.copySlots(it.id, id) }
+        published?.let { source ->
+            val shifts = mutableMapOf<UUID, ShiftDefinition?>()
+            repo.slots(source.id).forEach { slot ->
+                repo.insertSlot(id, revisionSlot(slot, shifts.getOrPut(slot.shiftTypeId) { repo.findShiftDefinition(slot.shiftTypeId, wardId) }, source.zone),
+                    slot.nurseId, slot.locked)
+            }
+        }
         publishedAbsences.forEach { absence ->
             repo.insertAbsence(UUID.randomUUID(), id, absence.nurseId, absence.kind, absence.startsAt, absence.endsAt)
         }
@@ -718,23 +726,43 @@ class RosterService(
             }
         } else emptyList()
         val nurses = (changes.flatMap { change ->
-            val before = change.before.map { it.nurseId }
-            val after = change.after.map { it.nurseId }
-            (change.before + change.after).filter { (before.count { id -> id == it.nurseId }) != (after.count { id -> id == it.nurseId }) }
+            // A nurse whose own entries differ: added, removed, or at other times.
+            fun of(list: List<ShiftAssignee>, id: UUID) = list.filter { it.nurseId == id }.map { "${it.shiftCode}|${it.startsAt}|${it.endsAt}" }.sorted()
+            (change.before + change.after).filter { of(change.before, it.nurseId) != of(change.after, it.nurseId) }
+                .map { ChangeNurse(it.nurseId, it.displayName) }
         } + affected.map { ChangeNurse(it.nurseId, it.displayName) }).distinctBy { it.nurseId }.sortedBy { it.displayName ?: "" }
         val dates = (changes.map { it.date } + affected.map { it.date }).distinct().sorted()
         return DraftChanges(roster.id, roster.revision, base?.revision, dates, nurses, changes, affected)
+    }
+
+    /**
+     * A published slot as a revision draft slot: code, kind and times are computed together from the shift type's
+     * current settings, as [replaceRequirements] does. A type deactivated since keeps the published values, all
+     * three, so a slot never mixes two settings.
+     */
+    private fun revisionSlot(slot: DbSlot, shift: ShiftDefinition?, zone: ZoneId): NewSlot {
+        if (shift == null) {
+            return NewSlot(slot.date, slot.shiftTypeId, slot.shiftCode, slot.kind, slot.startsAt, slot.endsAt,
+                slot.requiredQualifications.toList(), slot.teamId, slot.seniorRequired)
+        }
+        val start = slot.date.atTime(shift.start).atZone(zone).toInstant()
+        val end = (if (shift.spansMidnight) slot.date.plusDays(1) else slot.date).atTime(shift.end).atZone(zone).toInstant()
+        return NewSlot(slot.date, slot.shiftTypeId, shift.code, shift.kind, start, end,
+            slot.requiredQualifications.toList(), slot.teamId, slot.seniorRequired)
     }
 
     /** The active publication and the one published right before it, if any. */
     private fun publishedPair(wardId: UUID, month: String): Pair<DbRoster, DbRoster?> {
         val history = repo.publishedHistory(wardId, month)
         val current = history.firstOrNull { it.active } ?: throw BusinessException(ErrorCode.PUBLISHED_ROSTER_NOT_FOUND)
-        val previous = history.filter { it.id != current.id && it.publishedAt!! < current.publishedAt!! }.maxByOrNull { it.publishedAt!! }
-        return current to previous
+        // The history is newest first by time, then revision: the next entry is the one published right before.
+        return current to history.getOrNull(history.indexOf(current) + 1)
     }
 
-    /** Shifts (date and type) whose assigned nurses differ between [before] and [after], counting repeats. */
+    /**
+     * Shifts (date and type) whose assignments differ between [before] and [after], counting repeats. An assignment
+     * is the nurse with the code and times: the same nurse at other times (an edited shift type) is a change too.
+     */
     private fun shiftChanges(before: List<DbSlot>, after: List<DbSlot>): List<ShiftChange> {
         fun group(slots: List<DbSlot>) = slots.filter { it.nurseId != null }.groupBy { it.date to it.shiftTypeId }
         val old = group(before)
@@ -742,13 +770,15 @@ class RosterService(
         return (old.keys + new.keys).sortedWith(compareBy({ it.first }, { it.second.toString() })).mapNotNull { key ->
             val was = old[key].orEmpty()
             val now = new[key].orEmpty()
-            if (was.map { it.nurseId.toString() }.sorted() == now.map { it.nurseId.toString() }.sorted()) return@mapNotNull null
-            fun nurses(slots: List<DbSlot>) = slots.map { ChangeNurse(it.nurseId!!, it.nurseName) }.sortedBy { it.displayName ?: "" }
+            if (was.map(::assignmentKey).sorted() == now.map(::assignmentKey).sorted()) return@mapNotNull null
+            fun nurses(slots: List<DbSlot>) = slots.map { ShiftAssignee(it.nurseId!!, it.nurseName, it.shiftCode, it.startsAt, it.endsAt) }.sortedBy { it.displayName ?: "" }
             ShiftChange(key.first, key.second, (now.firstOrNull() ?: was.first()).shiftCode, nurses(was), nurses(now))
         }
     }
 
     private fun personal(slot: DbSlot) = PersonalAssignment(slot.date, slot.shiftCode, slot.startsAt, slot.endsAt)
+
+    private fun assignmentKey(slot: DbSlot) = "${slot.nurseId}|${slot.shiftCode}|${slot.startsAt}|${slot.endsAt}"
 
     // ── Internal helpers ──
 

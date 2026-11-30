@@ -58,27 +58,15 @@ class RosterJdbcRepository(
     }
 
     /**
-     * Copies every slot of [source] (demand and placement, locks included) into the draft [target] under new ids.
-     * Draft slots follow their shift type's current code and kind, like any other draft slot.
+     * Every roster of the month ever published, the active one included, newest first. published_at is stored as
+     * Instant text, which drops zero fractions and so does not sort as time: it is ordered here as an instant, and
+     * a tie by the revision.
      */
-    fun copySlots(source: UUID, target: UUID) {
-        jdbc.update(
-            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,
-                    required_qualifications,nurse_id,locked,team_id,senior_required)
-                SELECT RANDOM_UUID(),?,s.shift_date,s.shift_type_id,t.code,t.kind,s.starts_at,s.ends_at,
-                    s.required_qualifications,s.nurse_id,s.locked,s.team_id,s.senior_required
-                FROM roster_slots s JOIN shift_types t ON t.shift_type_id=s.shift_type_id WHERE s.roster_id=?""",
-            target, source,
-        )
-    }
-
-    /** Every roster of the month ever published, the active one included, newest first. */
     fun publishedHistory(wardId: UUID, month: String): List<DbRoster> = jdbc.query(
         """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
-            WHERE r.ward_id=? AND r.roster_month=? AND r.status='PUBLISHED'
-            ORDER BY r.published_at DESC, r.revision DESC""",
+            WHERE r.ward_id=? AND r.roster_month=? AND r.status='PUBLISHED'""",
         { rs, _ -> mapRoster(rs) }, wardId, month,
-    )
+    ).sortedWith(PUBLICATION_ORDER.reversed())
 
     fun activePublished(wardId: UUID, month: String): DbRoster? = jdbc.query(
         """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
@@ -229,13 +217,14 @@ class RosterJdbcRepository(
         jdbc.update("DELETE FROM roster_slots WHERE roster_id=?", rosterId)
     }
 
-    fun insertSlot(rosterId: UUID, slot: NewSlot) {
+    /** Inserts a slot; a revision draft's copied slot (A17) also carries its nurse and lock. */
+    fun insertSlot(rosterId: UUID, slot: NewSlot, nurseId: UUID? = null, locked: Boolean = false) {
         jdbc.update(
-            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,required_qualifications,team_id,senior_required)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,required_qualifications,team_id,senior_required,nurse_id,locked)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             UUID.randomUUID(), rosterId, slot.date, slot.shiftTypeId, slot.shiftCode, slot.shiftKind.name,
             slot.startsAt.toString(), slot.endsAt.toString(),
-            mapper.writeValueAsString(slot.requiredQualifications), slot.teamId, slot.seniorRequired,
+            mapper.writeValueAsString(slot.requiredQualifications), slot.teamId, slot.seniorRequired, nurseId, locked,
         )
     }
 
@@ -537,3 +526,6 @@ class RosterJdbcRepository(
 }
 
 data class NurseCareer(val nurseId: UUID, val teamId: UUID?, val teamOrder: Int?, val careerStartedOn: String?)
+
+/** Oldest publication first: by the instant it was published, then by revision. */
+val PUBLICATION_ORDER: Comparator<DbRoster> = compareBy<DbRoster>({ it.publishedAt }, { it.revision })

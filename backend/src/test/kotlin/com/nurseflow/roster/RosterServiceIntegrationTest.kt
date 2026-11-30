@@ -1128,6 +1128,67 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `a revision draft takes code, kind and times together from the current shift type`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        // The type is edited after publication (as the shift type settings would).
+        jdbc.update("UPDATE shift_types SET code='N2',kind='NIGHT',start_time='23:00:00',end_time='07:00:00',spans_midnight=TRUE WHERE shift_type_id=?", dayTypeId)
+        val slot = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID()).slots.single()
+        assertEquals("N2", slot.shiftCode)
+        assertEquals(ShiftKind.NIGHT.name, slot.shiftKind.toString())
+        assertEquals(Instant.parse("2026-11-02T14:00:00Z"), slot.startAt)
+        assertEquals(Instant.parse("2026-11-02T22:00:00Z"), slot.endAt)
+        // The published roster keeps what it was published with.
+        val kept = service.publishedWard(wardId, "2026-11", admin).slots.single()
+        assertEquals("DAY", kept.shiftCode)
+        assertEquals(Instant.parse("2026-11-01T22:00:00Z"), kept.startAt)
+    }
+
+    @Test
+    fun `a shift whose times change with the same nurse counts as a change`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        jdbc.update("UPDATE shift_types SET start_time='08:00:00',end_time='16:00:00' WHERE shift_type_id=?", dayTypeId)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        val changes = service.draftChanges(draft.rosterId, admin)
+        assertEquals(listOf(date), changes.changedDates)
+        assertEquals(listOf(nurseId), changes.affectedNurses.map { it.nurseId })
+        val change = changes.changes.single()
+        assertEquals(Instant.parse("2026-11-01T22:00:00Z"), change.before.single().startsAt)
+        assertEquals(Instant.parse("2026-11-01T23:00:00Z"), change.after.single().startsAt)
+        assertEquals(Instant.parse("2026-11-02T07:00:00Z"), change.after.single().endsAt)
+
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val ward = service.publishedWardChanges(wardId, "2026-11", admin)
+        assertEquals(listOf(date), ward.changedDates)
+        assertEquals(Instant.parse("2026-11-01T22:00:00Z"), ward.changes.single().before.single().startsAt)
+        assertEquals(Instant.parse("2026-11-01T23:00:00Z"), ward.changes.single().after.single().startsAt)
+        assertEquals(listOf(date), service.publishedMineChanges(wardId, "2026-11", "test-nurse").changes.map { it.date })
+    }
+
+    @Test
+    fun `publication history orders by the actual time and then the revision`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val first = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val draft = clearAssignments(service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID()))
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val firstRevision = service.getRoster(first.rosterId, admin).revision
+        val secondRevision = service.getRoster(draft.rosterId, admin).revision
+        // Instant text drops zero fractions, so "…00Z" sorts after the later "…00.500Z" as text.
+        jdbc.update("UPDATE rosters SET published_at='2026-11-01T00:00:00Z' WHERE roster_id=?", first.rosterId)
+        jdbc.update("UPDATE rosters SET published_at='2026-11-01T00:00:00.500Z' WHERE roster_id=?", draft.rosterId)
+        assertEquals(listOf(secondRevision, firstRevision), service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision })
+        assertEquals(firstRevision, service.publishedWardChanges(wardId, "2026-11", admin).previousRevision)
+        // Published at the same instant: the revision decides.
+        jdbc.update("UPDATE rosters SET published_at='2026-11-01T00:00:00Z' WHERE roster_id=?", draft.rosterId)
+        assertEquals(listOf(secondRevision, firstRevision), service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision })
+        assertEquals(firstRevision, service.publishedWardChanges(wardId, "2026-11", admin).previousRevision)
+    }
+
+    @Test
     fun `published comparisons need a published roster and the ward view, and draft changes need an admin`() {
         val none = assertThrows(BusinessException::class.java) { service.publishedWardChanges(wardId, "2026-11", admin) }
         assertEquals("PUBLISHED_ROSTER_NOT_FOUND", none.errorCode.name)

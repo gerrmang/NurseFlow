@@ -1243,7 +1243,7 @@ export interface paths {
          * @description 같은 ward/month에 유효한 draft가 있으면 기존 draft를 덮지 않고 conflict를 반환한다.
          *     A17(결정 사항 18): 같은 달에 활성 공개본이 있으면 관리자가 만드는 새 초안은 수정 초안이다. 공개본의 근무 칸(수요)과 배치·고정 여부,
          *     승인 휴가·반차, 휴식일을 복사해 시작하고, revision은 공개본 revision보다 큰 값에서 시작한다. 공개본은 수정 초안이 확정될 때까지 그대로 유지된다.
-         *     초안 칸은 근무 유형의 현재 코드·종류를 따른다.
+         *     복사한 칸의 근무 코드·종류·시작/종료 시각은 근무 유형의 현재 설정에서 함께 계산한다(비활성화된 유형은 공개 당시 값 셋을 그대로 쓴다).
          */
         post: operations["createRoster"];
         delete?: never;
@@ -1533,7 +1533,7 @@ export interface paths {
         };
         /**
          * 수정 초안의 영향 범위 (A17)
-         * @description 수정 초안을 복사해 온 공개본과 비교해 배정 간호사가 달라진 근무(날짜·근무 유형별)와,
+         * @description 수정 초안을 복사해 온 공개본과 비교해 배정 간호사나 코드·시각이 달라진 근무(날짜·근무 유형별)와,
          *     지금 필수 규칙에 어긋나는 초안 배정(공개 뒤 승인된 휴가, 확정 희망 오프, 비활성화, 정책 변경 등)을 돌려준다.
          *     changedDates와 affectedNurses는 두 목록을 합친 것이다. 첫 초안처럼 비교할 공개본이 없으면 baseRevision은 null이고 changes는 비어 있다.
          *     관리자 전용 조회이며 부재 사유는 응답하지 않는다.
@@ -1810,7 +1810,7 @@ export interface paths {
         };
         /**
          * 월 공개 이력 (A17)
-         * @description 그 달에 공개됐던 근무표 revision을 최근 것부터 돌려준다. current=true가 지금 효력이 있는 공개본이다.
+         * @description 그 달에 공개됐던 근무표 revision을 최근 것부터(공개 시각, 같으면 revision 순) 돌려준다. current=true가 지금 효력이 있는 공개본이다.
          *     초안과 근무 내용은 포함하지 않는다. 병동 구성원이면 조회할 수 있고, 공개 이력이 없으면 빈 목록이다.
          */
         get: operations["getPublishedRosterHistory"];
@@ -1833,7 +1833,8 @@ export interface paths {
         };
         /**
          * 직전 공개본과 병동 전체 비교 (A17)
-         * @description 지금 공개본과 바로 앞 공개본만 비교한다(결정 사항 17). 배정 간호사가 달라진 근무(날짜·근무 유형별)만 돌려주며
+         * @description 지금 공개본과 바로 앞 공개본만 비교한다(결정 사항 17). 공개 순서는 공개 시각, 같으면 revision으로 정한다.
+         *     배정 간호사나 그 근무의 코드·시작/종료 시각이 달라진 근무(날짜·근무 유형별)만 돌려주며
          *     before·after에는 그 근무의 전후 간호사 전체가 들어간다. 공개본끼리만 비교하고 초안, 승인 부재와 사유, 휴식일은 응답하지 않는다.
          *     첫 공개라 비교할 앞 공개본이 없으면 previousRevision은 null이고 changes는 비어 있다. 공개본이 없으면 404 PUBLISHED_ROSTER_NOT_FOUND.
          *     병동 전체 보기 권한이 필요하다.
@@ -3029,10 +3030,20 @@ export interface components {
             /** Format: uuid */
             shiftTypeId: string;
             shiftCode: string;
-            /** @description 비교 기준(앞 공개본 또는 초안의 원본 공개본)에서 이 근무를 맡은 간호사 전체 */
-            before: components["schemas"]["ChangeNurse"][];
-            /** @description 지금(새 공개본 또는 수정 초안) 이 근무를 맡은 간호사 전체 */
-            after: components["schemas"]["ChangeNurse"][];
+            /** @description 비교 기준(앞 공개본 또는 초안의 원본 공개본)에서 이 근무를 맡은 간호사 전체와 그때의 코드·시각 */
+            before: components["schemas"]["ShiftAssignee"][];
+            /** @description 지금(새 공개본 또는 수정 초안) 이 근무를 맡은 간호사 전체와 지금의 코드·시각 */
+            after: components["schemas"]["ShiftAssignee"][];
+        };
+        ShiftAssignee: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName?: string | null;
+            shiftCode: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
         };
         PublishedWardChanges: {
             /** Format: uuid */

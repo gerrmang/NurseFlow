@@ -11,13 +11,25 @@ data class PublishedRevisionHistory(val wardId: UUID, val month: String, val ite
 
 data class ChangeNurse(val nurseId: UUID, val displayName: String?)
 
-/** A shift of one day whose nurses differ between two rosters: both lists in full, unchanged nurses included. */
+/** One nurse on a shift, with the code and times that roster has for it. */
+data class ShiftAssignee(
+    val nurseId: UUID,
+    val displayName: String?,
+    val shiftCode: String,
+    val startsAt: Instant,
+    val endsAt: Instant,
+)
+
+/**
+ * A shift (date and type) whose nurses or times differ between two rosters: both lists in full, unchanged entries
+ * included.
+ */
 data class ShiftChange(
     val date: LocalDate,
     val shiftTypeId: UUID,
     val shiftCode: String,
-    val before: List<ChangeNurse>,
-    val after: List<ChangeNurse>,
+    val before: List<ShiftAssignee>,
+    val after: List<ShiftAssignee>,
 )
 
 /** The active publication against the one right before it (decision 17). Absences and drafts are never shown. */

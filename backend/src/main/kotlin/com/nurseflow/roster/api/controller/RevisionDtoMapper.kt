@@ -10,6 +10,7 @@ import com.nurseflow.roster.application.model.DraftChanges as Draft
 
 internal fun History.toResponse() = PublishedRevisionHistory(wardId, month, items.map { PublishedRevision(it.revision, it.publishedAt, it.current) })
 internal fun Nurse.toResponse() = ChangeNurse(nurseId, displayName)
+internal fun com.nurseflow.roster.application.model.ShiftAssignee.toResponse() = ShiftAssignee(nurseId, displayName, shiftCode, startsAt, endsAt)
 internal fun Change.toResponse() = ShiftChange(date, shiftTypeId, shiftCode, before.map { it.toResponse() }, after.map { it.toResponse() })
 internal fun WardChanges.toResponse() =
     PublishedWardChanges(wardId, month, timeZone, revision, previousRevision, changedDates, changes.map { it.toResponse() })
