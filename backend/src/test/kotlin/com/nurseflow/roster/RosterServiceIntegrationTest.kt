@@ -224,7 +224,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
     @BeforeEach
     fun setup() {
         listOf("mutation_replays", "generation_jobs", "approved_absences", "roster_slots", "roster_confirmation_items", "roster_confirmations", "rosters",
-            "shift_types", "staff_adjustments", "off_requests", "nurses", "ward_memberships", "audit_events", "ward_policy_revisions", "ward_teams", "wards")
+            "shift_types", "staff_adjustments", "off_requests", "cross_team_support_allowances", "nurses", "ward_memberships", "audit_events", "ward_policy_revisions", "ward_teams", "wards")
             .forEach { jdbc.update("DELETE FROM $it") }
         wardId = UUID.randomUUID()
         nurseId = UUID.randomUUID()
@@ -678,6 +678,58 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val after = service.getRoster(draft.rosterId, admin)
         assertEquals(draft.revision, after.revision)
         assertEquals(nurseId, after.slots.single().assignment?.nurseId)
+    }
+
+    @Test
+    fun `qualification lists that only join the same text still count as a change`() {
+        jdbc.update("UPDATE nurses SET qualifications='[\"A\",\"B\"]' WHERE nurse_id=?", nurseId)
+        val created = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.replaceRequirements(created.rosterId, tag(created), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(LocalDate.parse("2026-11-12"), dayTypeId, 1, listOf("A")),
+        )), admin)
+        val draft = assign(service.getRoster(created.rosterId, admin), nurseId)
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        jdbc.update("UPDATE nurses SET qualifications='[\"A, B\"]' WHERE nurse_id=?", nurseId)
+        service.markGenerationRunning(job.jobId)
+        service.processGeneration(job.jobId)
+        assertEquals(listOf("STALE_GENERATION_INPUT"), service.getGenerationJob(job.jobId, admin).diagnostics.map { it.code })
+        assertEquals(nurseId, service.getRoster(draft.rosterId, admin).slots.single().assignment?.nurseId)
+    }
+
+    @Test
+    fun `a support allowance added while the job waits fails it`() {
+        val own = staff.createTeam(wardId, "가상 A팀", null, admin).teamId
+        val other = staff.createTeam(wardId, "가상 B팀", null, admin).teamId
+        staff.assignTeam(wardId, nurseId, own, admin)
+        val created = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.replaceRequirements(created.rosterId, tag(created), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(LocalDate.parse("2026-11-12"), dayTypeId, 1, emptyList(), other),
+        )), admin)
+        val draft = service.getRoster(created.rosterId, admin)
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        jdbc.update("""INSERT INTO cross_team_support_allowances(allowance_id,ward_id,nurse_id,team_id,start_date,end_date,
+            shift_type_ids,created_at,created_by) VALUES(?,?,?,?,?,?,'[]',?,?)""",
+            UUID.randomUUID(), wardId, nurseId, other, java.sql.Date.valueOf("2026-11-01"), java.sql.Date.valueOf("2026-11-30"),
+            Instant.now().toString(), admin)
+        service.markGenerationRunning(job.jobId)
+        service.processGeneration(job.jobId)
+        val finished = service.getGenerationJob(job.jobId, admin)
+        assertEquals("FAILED", finished.status)
+        assertEquals(listOf("STALE_GENERATION_INPUT"), finished.diagnostics.map { it.code })
+        assertEquals(null, service.getRoster(draft.rosterId, admin).slots.single().assignment)
+    }
+
+    @Test
+    fun `a late nurse off request that generation ignores does not fail a waiting job`() {
+        val draft = newRoster("2026-11", LocalDate.parse("2026-11-12"), dayTypeId)
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        jdbc.update("""INSERT INTO off_requests(request_id,ward_id,nurse_id,off_date,status,source,submitted_by,submitted_at,after_deadline)
+            VALUES(?,?,?,?,'SUBMITTED','NURSE','test-nurse',?,TRUE)""",
+            UUID.randomUUID(), wardId, nurseId, java.sql.Date.valueOf("2026-11-12"), Instant.now().toString())
+        service.markGenerationRunning(job.jobId)
+        service.processGeneration(job.jobId)
+        val finished = service.getGenerationJob(job.jobId, admin)
+        assertEquals("COMPLETED", finished.status, finished.diagnostics.toString())
     }
 
     @Test

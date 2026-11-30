@@ -844,21 +844,27 @@ class RosterService(
 
     /**
      * SHA-256 of what generation reads besides the draft and the ward policy: each rosterable nurse's active state,
-     * team, senior flag, qualifications and work pattern, the month's off requests and the neighbouring published
-     * rosters. Every part is sorted, so the same input gives the same hash.
+     * team, senior flag, qualifications and work pattern, the confirmed off requests and the on-time submitted ones
+     * (the same queries [loadValidationContext] uses), the month's cross-team support allowances and the neighbouring
+     * published rosters. The parts are serialized as JSON arrays, so list boundaries survive (["A","B"] and ["A, B"]
+     * differ), and every list is sorted, so the same input gives the same hash.
      */
     private fun generationInputHash(roster: DbRoster): String {
         val month = YearMonth.parse(roster.month)
-        val parts = buildList {
-            repo.activeNurses(roster.wardId).sortedBy { it.id.toString() }.forEach {
-                add("N|${it.id}|${it.active}|${it.teamId}|${it.seniorEligible}|${it.qualifications.sorted()}|${it.workPattern}")
-            }
-            for (status in listOf("CONFIRMED", "SUBMITTED")) {
-                repo.offRequestDays(roster.wardId, month, status).map { "O|$status|${it.first}|${it.second}" }.sorted().forEach(::add)
-            }
-            repo.adjacentPublishedMonths(roster.wardId, roster.month).map { "P|${it.first}|${it.second}" }.sorted().forEach(::add)
+        val nurses = repo.activeNurses(roster.wardId).sortedBy { it.id.toString() }.map {
+            listOf(it.id.toString(), it.active, it.teamId?.toString(), it.seniorEligible, it.qualifications.sorted(), it.workPattern.toString())
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\n").toByteArray())
+        val confirmedOffs = repo.offRequestDays(roster.wardId, month, "CONFIRMED").map { listOf(it.first.toString(), it.second.toString()) }
+            .sortedBy { it.joinToString("|") }
+        val submittedOffs = repo.offRequestDays(roster.wardId, month, "SUBMITTED", onTimeOnly = true).map { listOf(it.first.toString(), it.second.toString()) }
+            .sortedBy { it.joinToString("|") }
+        val allowances = supportAllowances.activeOverlapping(roster.wardId, month.atDay(1), month.atEndOfMonth())
+            .sortedBy { it.id.toString() }
+            .map { listOf(it.id.toString(), it.nurseId.toString(), it.teamId.toString(), it.startDate.toString(), it.endDate.toString(), it.shiftTypeIds.map(Any::toString).sorted()) }
+        val published = repo.adjacentPublishedMonths(roster.wardId, roster.month).map { listOf(it.first.toString(), it.second.toString()) }
+            .sortedBy { it.joinToString("|") }
+        val json = mapper.writeValueAsString(listOf(nurses, confirmedOffs, submittedOffs, allowances, published))
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(json.toByteArray())
         return digest.joinToString("") { "%02x".format(it) }
     }
 
