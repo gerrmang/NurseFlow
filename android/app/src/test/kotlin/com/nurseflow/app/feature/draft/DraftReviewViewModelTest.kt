@@ -44,6 +44,7 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         val body = ApiJson.json.encodeToString(DraftProblemDto.serializer(), DraftProblemDto(code, violations))
         return HttpException(Response.error<Any>(status, body.toResponseBody("application/problem+json".toMediaType())))
     }
+    fun adminRevoked() = error(403, "WARD_ADMIN_REQUIRED")
     private fun before(name: String) { if (!failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; throw it.second } }
     private fun after(name: String) { if (failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; failAfterApply = false; throw it.second } }
     private fun stale(etag: String) { if (etag != etag()) throw error(412, "STALE_ROSTER_REVISION") }
@@ -86,7 +87,7 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         return this.job!!
     }
     override suspend fun validate(roster: String, etag: String, body: ValidateAssignment): AssignmentValidationDto {
-        validated += body.nurseId; stale(etag)
+        before("validate"); validated += body.nurseId; stale(etag)
         val hard = blocked[body.nurseId].orEmpty()
         return AssignmentValidationDto(hard.isEmpty(), hard, emptyList(), revision)
     }
@@ -158,6 +159,25 @@ class DraftReviewViewModelTest {
         val (_, model) = setup()
         assertTrue(model.s.forbidden)
         assertNull(model.s.roster)
+    }
+
+    @Test fun adminRevokedWhileSelectingSlotDropsDraftAndLeaves() {
+        val (api, model) = setup()
+        api.fail = "validate" to api.adminRevoked()
+        model.selectSlot("s-1")
+        assertTrue(model.s.forbidden)
+        assertNull(model.s.roster)
+        assertNull(model.s.check)
+        assertTrue(model.s.nurses.isEmpty())
+    }
+
+    @Test fun adminRevokedDuringReviewChecksDoesNotShowDraft() {
+        val (api, model) = setup()
+        api.fail = "check" to api.adminRevoked()
+        model.reload()
+        assertTrue(model.s.forbidden)
+        assertNull(model.s.roster)
+        assertNull(model.s.check)
     }
 
     @Test fun listsCandidatesWithServerReasonsAllowedFirst() {

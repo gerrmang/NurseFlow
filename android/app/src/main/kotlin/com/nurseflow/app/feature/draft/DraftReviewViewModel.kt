@@ -177,8 +177,9 @@ class DraftReviewViewModel(
 
     /** Pre-generation check and confirmation check. Failures leave the check empty, which keeps confirm disabled. */
     private suspend fun reviewChecks(rosterId: String): Pair<GenerationPrecheckDto?, ConfirmationCheckDto?> {
-        val precheck = try { draftCall { api.precheck(rosterId) } } catch (ex: CancellationException) { throw ex } catch (_: DraftException) { null }
-        val check = try { draftCall { api.confirmationCheck(rosterId) }.takeIf { it.rosterId == rosterId } } catch (ex: CancellationException) { throw ex } catch (_: DraftException) { null }
+        // Access errors propagate so the caller drops the admin-only draft instead of showing it without checks.
+        val precheck = try { draftCall { api.precheck(rosterId) } } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
+        val check = try { draftCall { api.confirmationCheck(rosterId) }.takeIf { it.rosterId == rosterId } } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
         return precheck to check
     }
 
@@ -332,7 +333,11 @@ class DraftReviewViewModel(
             catch (ex: DraftException) {
                 if (ticket != candidateTicket) return@launch
                 patch { it.copy(candidatesLoading = false) }
-                if (ex.code in conflictCodes) onConflict(ex) else patch { it.copy(error = true, notice = if (ex.denied) ACCESS else "후보 사유를 불러오지 못했어요. 칸을 다시 선택해 주세요.") }
+                when {
+                    ex.denied -> denied(ex)
+                    ex.code in conflictCodes -> onConflict(ex)
+                    else -> patch { it.copy(error = true, notice = "후보 사유를 불러오지 못했어요. 칸을 다시 선택해 주세요.") }
+                }
             }
         }
     }
