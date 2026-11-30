@@ -1,5 +1,13 @@
 # 공유 작업 현황
 
+## 결정 일괄 확정·A19/B10b 분할 행 추가 (2026-11-30, Claude)
+
+- 사용자가 개발 전 결정을 추천안으로 일괄 확정하고, A19·B10b를 두 PR씩 나누는 안을 선택했다. `feature-breakdown.md` §7의 결정 14·16·17·18·20·22를 해결됨으로 바꾸고, 결정 15의 주말 목표(별도 목표 없이 주말 균등화만 점수에 반영)를 확정했다. 7·8·13·21·23·4는 지금 기능을 막지 않아 그대로 둔다.
+- §3.5에 A18b(Night 준비 알림), A19a(엔진 분리·결정성·진단), A19b(경력 분산·목표시간·주말 균등·SOF 제안·전담 Night), B10b-1(웹 생성·편집), B10b-2(웹 진단·확인 확정), B7c(웹 Night 정책·전담 기간) 행을 추가했다. B10a는 검토·칸 단위 수정으로 범위를 좁혔다. 휴일·목표시간 화면은 #69가 맡는다.
+- `runbooks/git-flow.md`에 릴리스는 병합 커밋으로 병합한다는 규칙을 적었다(#71·#73에서 스쿼시 이력 충돌을 정리).
+- 문서만 변경. 코드·API·DB 변경 없음. §1 상태표(PR #26 시점) 갱신은 범위가 커서 이번에 하지 않았다.
+- 다음: 서버 A18b → A19a → A19b → A17, 클라이언트 B10b-1 → B10b-2 → B7c → B10a → B11, Android `OffRequestViewModel` 늦은 상태 쓰기 수정(#72와 같은 경합).
+
 ## Android 구성원 관리 간헐 테스트 실패 수정 (2026-11-28, Claude)
 
 - 릴리스 PR #71의 Android CI에서 `StaffAdminViewModelTest.modeHttpErrorsRetainAccessChecksWithResponseWrapper`가 두 번 연속 실패했다(전날 `feat/holiday-target-settings`에서도 2회). 같은 트리의 dev push에서는 통과해 간헐 실패로 판단했다.
