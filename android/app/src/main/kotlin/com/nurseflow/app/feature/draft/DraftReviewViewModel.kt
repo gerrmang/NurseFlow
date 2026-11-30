@@ -103,6 +103,8 @@ class DraftReviewViewModel(
     private val pendingKeys = mutableMapOf<String, String>()
 
     private fun patch(f: (DraftReviewState) -> DraftReviewState) { mutable.value = f(mutable.value) }
+    /** Result notices after a reload. A reload that found access revoked already reset the screen; nothing is layered on top. */
+    private fun report(f: (DraftReviewState) -> DraftReviewState) { if (!state.value.forbidden) patch(f) }
     private fun usable() = active && sessionValid()
 
     /** Re-entering the screen reloads and resumes progress checks for a generation started before leaving. */
@@ -193,7 +195,7 @@ class DraftReviewViewModel(
     private suspend fun onConflict(ex: DraftException) {
         pendingKeys.clear()
         val loaded = load(keep = true)
-        patch { it.copy(conflict = true, error = true, notice = messages[ex.code] + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+        report { it.copy(conflict = true, error = true, notice = messages[ex.code] + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
     }
 
     // ── Generation ──
@@ -229,14 +231,14 @@ class DraftReviewViewModel(
                     ex.denied -> denied(ex)
                     ex.uncertain -> {
                         val loaded = load(keep = true)
-                        patch { it.copy(error = true, notice = "자동배치 시작 결과가 불명확해요. 서버에 작업이 등록됐을 수 있어 편집을 잠가 두었어요. \"같은 시작 요청으로 확인\"을 눌러 주세요." + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+                        report { it.copy(error = true, notice = "자동배치 시작 결과가 불명확해요. 서버에 작업이 등록됐을 수 있어 편집을 잠가 두었어요. \"같은 시작 요청으로 확인\"을 눌러 주세요." + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
                     }
                     else -> {
                         // A definite refusal: the server did not keep this start.
                         patch { it.copy(pendingStart = null) }
                         if (ex.code in conflictCodes) { onConflict(ex); return@launch }
                         val loaded = load(keep = true)
-                        patch { it.copy(error = true, violations = ex.violations, notice = (messages[ex.code] ?: "자동배치를 시작하지 못했어요.") + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+                        report { it.copy(error = true, violations = ex.violations, notice = (messages[ex.code] ?: "자동배치를 시작하지 못했어요.") + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
                     }
                 }
             }
@@ -300,7 +302,7 @@ class DraftReviewViewModel(
     private suspend fun finishJob(job: GenerationJobDto) {
         val notice = jobNotice(job)
         val loaded = load(keep = true)
-        patch { it.copy(notice = if (loaded) notice else "$notice 최신 근무표는 불러오지 못했어요.", error = job.status == "FAILED" || !loaded, violations = if (job.status == "FAILED") job.diagnostics else emptyList()) }
+        report { it.copy(notice = if (loaded) notice else "$notice 최신 근무표는 불러오지 못했어요.", error = job.status == "FAILED" || !loaded, violations = if (job.status == "FAILED") job.diagnostics else emptyList()) }
     }
 
     // ── Slot edits ──
@@ -390,7 +392,7 @@ class DraftReviewViewModel(
                 pendingKeys.remove(keyName)
                 patch { it.copy(busy = false) }
                 val loaded = load(keep = true)
-                patch { it.copy(notice = if (loaded) notice else "$notice 최신 근무표는 불러오지 못했어요.", error = !loaded) }
+                report { it.copy(notice = if (loaded) notice else "$notice 최신 근무표는 불러오지 못했어요.", error = !loaded) }
             } catch (ex: CancellationException) { throw ex }
             catch (ex: DraftException) {
                 patch { it.copy(busy = false) }
@@ -398,7 +400,7 @@ class DraftReviewViewModel(
                 if (ex.code in conflictCodes) { onConflict(ex); return@launch }
                 if (!ex.uncertain) pendingKeys.remove(keyName)
                 val loaded = load(keep = true)
-                patch {
+                report {
                     it.copy(uncertain = ex.uncertain, error = true, violations = ex.violations,
                         notice = (if (ex.uncertain) "$label 결과가 불명확해요. 이미 처리됐을 수 있으니 최신 근무표에서 결과를 확인해 주세요." else messages[ex.code] ?: "${label}을(를) 처리하지 못했어요.") +
                             if (loaded) "" else " 최신 근무표도 불러오지 못했어요.")
@@ -470,8 +472,8 @@ class DraftReviewViewModel(
                     ex.code in conflictCodes || ex.code == "ROSTER_NOT_FOUND" -> onConflict(DraftException(ex.status, if (ex.code == "ROSTER_NOT_FOUND") "STALE_ROSTER_REVISION" else ex.code))
                     else -> {
                         load(keep = true)
-                        if (ex.code == "CONFIRM_ACK_MISMATCH") patch { it.copy(ackedSlots = emptySet(), ackedHours = emptySet()) }
-                        patch { it.copy(error = true, violations = ex.violations, notice = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요.") }
+                        if (ex.code == "CONFIRM_ACK_MISMATCH") report { it.copy(ackedSlots = emptySet(), ackedHours = emptySet()) }
+                        report { it.copy(error = true, violations = ex.violations, notice = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요.") }
                     }
                 }
             }

@@ -45,6 +45,7 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         return HttpException(Response.error<Any>(status, body.toResponseBody("application/problem+json".toMediaType())))
     }
     fun adminRevoked() = error(403, "WARD_ADMIN_REQUIRED")
+    fun problem(status: Int, code: String) = error(status, code)
     private fun before(name: String) { if (!failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; throw it.second } }
     private fun after(name: String) { if (failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; failAfterApply = false; throw it.second } }
     private fun stale(etag: String) { if (etag != etag()) throw error(412, "STALE_ROSTER_REVISION") }
@@ -178,6 +179,29 @@ class DraftReviewViewModelTest {
         assertTrue(model.s.forbidden)
         assertNull(model.s.roster)
         assertNull(model.s.check)
+    }
+
+    @Test fun conflictAnswerDoesNotCoverAccessRevokedOnTheFollowingReload() {
+        val (api, model) = setup()
+        model.selectSlot("s-1")
+        api.fail = "assign" to api.problem(412, "STALE_ROSTER_REVISION")
+        admin = false
+        model.assign("n-1")
+        assertTrue(model.s.forbidden)
+        assertFalse(model.s.conflict)
+        assertNull(model.s.roster)
+        assertTrue(model.s.notice!!.contains("관리 권한"))
+    }
+
+    @Test fun confirmRefusalDoesNotCoverAccessRevokedOnTheFollowingReload() {
+        val (api, model) = setup()
+        model.ackAll()
+        api.fail = "confirm" to api.problem(409, "CONFIRM_ACK_MISMATCH")
+        admin = false
+        model.confirm()
+        assertTrue(model.s.forbidden)
+        assertNull(model.s.roster)
+        assertTrue(model.s.notice!!.contains("관리 권한"))
     }
 
     @Test fun listsCandidatesWithServerReasonsAllowedFirst() {
