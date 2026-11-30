@@ -82,6 +82,14 @@ class ConsecutiveWorkHttpTest : ApiTestBase() {
         assertEquals(stored.header("ETag"), read.header("ETag"))
         assertEquals("SOF", read.json!!.get("items").first().get("kind").asString())
         assertEquals(stored.header("ETag"), http.put(path, body(listOf(rest)), token, next).header("ETag"))
+        // A19b: items read back carry `suggested`; sending them back as they are is accepted and the value ignored.
+        assertEquals(false, read.json!!.get("items").first().get("suggested").asBoolean())
+        val roundTrip = http.put(path, body(listOf(rest + ("suggested" to false))), token, next)
+        assertEquals(200, roundTrip.status, roundTrip.body)
+        assertEquals(stored.header("ETag"), roundTrip.header("ETag"))
+        val claimed = http.put(path, body(listOf(rest + ("suggested" to true))), token, next)
+        assertEquals(200, claimed.status, claimed.body)
+        assertEquals(false, http.get(path, token).json!!.get("items").first().get("suggested").asBoolean())
 
         val leave = mapOf("nurseId" to nurse, "kind" to "APPROVED_LEAVE",
             "startsAt" to "2026-11-04T15:00:00Z", "endsAt" to "2026-11-05T15:00:00Z")

@@ -259,6 +259,28 @@ class GenerationEngineTest {
         assertEquals(mapOf(night.id to b.id), result.selected)
     }
 
+    @Test
+    fun `the anticipated SOF credit is limited to the days an SOF could still be credited on`() {
+        // Two SOF days, but only the 20th is a free target day: one SOF day of credit, not two.
+        val a = EngineNurse(id(1), null, targetMinutes = 1440, sofNightThreshold = 1, anticipatedSofMinutes = 480, sofDays = 2,
+            sofCreditDates = setOf(month.atDay(20)))
+        val b = EngineNurse(id(2), null, targetMinutes = 1440, initialCreditMinutes = 720)
+        val night = slot(1, 4, ShiftKind.NIGHT, "22:00", "07:00").copy(creditMinutes = 480)
+        val result = GenerationEngine(realCheck(maxDays = 31)).run(EngineInput(listOf(night), listOf(a, b), emptyList()))
+        // Nurse 1 ends 480 short against nurse 2's 240, so it takes the Night; counting two SOF days it would look done.
+        assertEquals(mapOf(night.id to a.id), result.selected)
+
+
+        // The only creditable date is the Night's own date, so no SOF credit is anticipated and the Night does not
+        // push nurse 1 over a 480-minute target.
+        val own = a.copy(targetMinutes = 480, sofDays = 1, sofCreditDates = setOf(month.atDay(4)))
+        val even = b.copy(targetMinutes = 480, initialCreditMinutes = 0)
+        assertEquals(mapOf(night.id to own.id), GenerationEngine(realCheck(maxDays = 31)).run(EngineInput(listOf(night), listOf(own, even), emptyList())).selected)
+        // Counting the SOF regardless, nurse 1 would look over the target and lose the Night.
+        assertEquals(mapOf(night.id to even.id), GenerationEngine(realCheck(maxDays = 31))
+            .run(EngineInput(listOf(night), listOf(own.copy(sofCreditDates = null), even), emptyList())).selected)
+    }
+
     private fun assertNoViolations(input: EngineInput, check: PlacementCheck, selected: Map<UUID, UUID>) {
         val slots = input.slots.associateBy { it.id }
         val byNurse = selected.entries.groupBy({ it.value }, { slots.getValue(it.key) })

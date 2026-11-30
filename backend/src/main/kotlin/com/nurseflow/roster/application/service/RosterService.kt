@@ -823,6 +823,11 @@ class RosterService(
          */
         val adminSof: Map<UUID, Int> = repo.restDays(roster.id).filter { it.kind == RestDayKind.SOF && (it.nurseId to it.date) !in dropped }
             .groupingBy { it.nurseId }.eachCount()
+        // Declared before [nurses], whose initializer reads them through sofCreditDates.
+        private val absences = (repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month)).groupBy { it.nurseId }
+        private val restDates = repo.restDays(roster.id).filter { (it.nurseId to it.date) !in dropped }.groupBy({ it.nurseId }, { it.date })
+        private val confirmedOffs = repo.offRequestDays(roster.wardId, month, "CONFIRMED").toSet()
+
         val upperCareer: Map<UUID, Boolean> = careerTiers(roster.wardId)
         val nurses: List<EngineNurse> = nurseList.map { n ->
             val base = hours.nurses[n.id]
@@ -835,9 +840,20 @@ class RosterService(
                 nightCreditMinutes = if (n.workPattern == WorkPattern.NIGHT_ONLY) hours.policy.nightDedicatedNightCreditMinutes else null,
                 dedicatedNight = n.id in dedicated,
                 sofNightThreshold = if (needsSuggestion) nightPolicy.sofNightThreshold else null,
-                anticipatedSofMinutes = if (needsSuggestion) nightPolicy.sofDays * hours.policy.sofCreditMinutes else 0,
+                anticipatedSofMinutes = if (needsSuggestion) hours.policy.sofCreditMinutes else 0,
+                sofDays = nightPolicy.sofDays,
+                sofCreditDates = if (needsSuggestion) sofCreditDates(n.id) else null,
             )
         }
+
+        /**
+         * Dates an SOF would earn credit on under A13 (target days without leave, half-day, a kept rest day or a
+         * confirmed off request) and [suggestSof] could pick. Shifts are left to the engine, which tracks them.
+         */
+        private fun sofCreditDates(nurseId: UUID): Set<LocalDate> = (1..month.lengthOfMonth()).map { month.atDay(it) }.filter { day ->
+            day !in hours.target.restDates && day !in restDates[nurseId].orEmpty() && (nurseId to day) !in confirmedOffs &&
+                absences[nurseId].orEmpty().none { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) }
+        }.toSet()
 
         fun slot(slot: DbSlot): EngineSlot {
             // Decision 14: a shift whose hours count toward the next month adds nothing to this month's target. That

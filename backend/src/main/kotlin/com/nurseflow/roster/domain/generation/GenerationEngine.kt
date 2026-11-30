@@ -53,11 +53,20 @@ data class EngineNurse(
     /** Night-dedicated this month (a term covers it, or the work pattern is NIGHT_ONLY): Nights go to them first. */
     val dedicatedNight: Boolean = false,
     /**
-     * Nights from which this general nurse needs an SOF that the run will suggest; reaching it adds
-     * [anticipatedSofMinutes] to their credit, as the suggested SOF will. Null when no SOF will be suggested.
+     * Nights from which this general nurse needs an SOF that the run will suggest; reaching it adds the credit the
+     * suggested SOF days will earn. Null when no SOF will be suggested.
      */
     val sofNightThreshold: Int? = null,
+    /** Credit of one SOF day. */
     val anticipatedSofMinutes: Int = 0,
+    /** SOF days the run will suggest. */
+    val sofDays: Int = 1,
+    /**
+     * Dates an SOF there would be credited (target days with no leave, half-day, rest day or confirmed off request).
+     * Only those the nurse is not working count, so the anticipated credit is at most what the suggestion can earn.
+     * Null counts every SOF day.
+     */
+    val sofCreditDates: Set<LocalDate>? = null,
 )
 
 /**
@@ -249,6 +258,8 @@ class GenerationEngine(
         private val nights = input.initialNightCounts.toMutableMap()
         private val credit = input.nurses.associateTo(mutableMapOf()) { it.id to it.initialCreditMinutes }
         private val weekends = mutableMapOf<UUID, Int>()
+        /** Shifts per date per nurse (fixed ones included), for the SOF dates still free. */
+        private val workedDates = mutableMapOf<UUID, MutableMap<LocalDate, Int>>()
         /** Career tiers placed in each shift group (date, shift type, team). */
         private val groups = mutableMapOf<GroupKey, MutableList<Boolean>>()
         /** Placements made by this run, by slot: the only ones the improvement phase may move. */
@@ -256,7 +267,13 @@ class GenerationEngine(
         val selected = LinkedHashMap<UUID, UUID>()
 
         init {
+            input.fixed.forEach { worked(it.nurseId, it.shiftDate, +1) }
             input.kept.forEach { (slot, nurseId) -> count(slot, nurseId, +1) }
+        }
+
+        private fun worked(nurseId: UUID, date: LocalDate, sign: Int) {
+            val dates = workedDates.getOrPut(nurseId) { mutableMapOf() }
+            dates[date] = (dates[date] ?: 0) + sign
         }
 
         fun of(nurseId: UUID): List<ShiftAssignment> = byNurse[nurseId] ?: emptyList()
@@ -273,7 +290,13 @@ class GenerationEngine(
          */
         private fun creditAfter(slot: EngineSlot, nurse: EngineNurse): Int {
             val nightsAfter = (nights[nurse.id] ?: 0) + if (slot.kind == ShiftKind.NIGHT) 1 else 0
-            val sof = nurse.sofNightThreshold?.takeIf { nightsAfter >= it }?.let { nurse.anticipatedSofMinutes } ?: 0
+            val sof = if (nurse.sofNightThreshold != null && nightsAfter >= nurse.sofNightThreshold) {
+                val creditable = nurse.sofCreditDates?.let { dates ->
+                    val worked = workedDates[nurse.id]
+                    dates.count { it != slot.date && (worked?.get(it) ?: 0) == 0 }
+                } ?: nurse.sofDays
+                minOf(nurse.sofDays, creditable) * nurse.anticipatedSofMinutes
+            } else 0
             return (credit[nurse.id] ?: 0) + slotCredit(slot, nurse) + sof
         }
 
@@ -310,6 +333,7 @@ class GenerationEngine(
             selected[slot.id] = nurseId
             placed[slot.id] = slot
             counts[nurseId] = (counts[nurseId] ?: 0) + 1
+            worked(nurseId, slot.date, +1)
             count(slot, nurseId, +1)
         }
 
@@ -318,6 +342,7 @@ class GenerationEngine(
             placed.remove(slot.id)
             byNurse[nurseId]?.removeIf { it.assignmentId == slot.id }
             counts[nurseId] = (counts[nurseId] ?: 1) - 1
+            worked(nurseId, slot.date, -1)
             count(slot, nurseId, -1)
         }
 
