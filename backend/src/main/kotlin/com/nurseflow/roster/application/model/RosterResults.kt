@@ -90,7 +90,28 @@ data class GenerationJob(
     val staffing: StaffingSummary? = null,
     val diagnostics: List<RuleDiagnostic> = emptyList(),
     val finishedAt: Instant? = null,
+    /** A19a: ward policy revision when the job was accepted; null for older jobs. */
+    val sourcePolicyRevision: Int? = null,
+    /** A19a: engine that placed the result; null for older jobs and jobs that ended before placing. */
+    val engine: String? = null,
+    /** A19a: why each slot left empty stayed empty. */
+    val unfilledSlots: List<GenerationUnfilledSlot> = emptyList(),
 )
+
+data class GenerationUnfilledSlot(
+    val slotId: UUID,
+    val date: LocalDate,
+    val shiftTypeId: UUID,
+    val shiftCode: String,
+    val teamId: UUID?,
+    val seniorRequired: Boolean,
+    val candidateCount: Int,
+    val reason: String,
+    val message: String,
+    val blockers: List<GenerationBlocker>,
+)
+
+data class GenerationBlocker(val code: String, val nurseCount: Int)
 
 data class PublishedWardCalendar(
     val wardId: UUID,

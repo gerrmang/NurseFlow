@@ -1,5 +1,14 @@
 # 공유 작업 현황
 
+## A19a 자동배치 결정적 엔진 분리·칸별 미충원 진단 (2026-11-30, Claude)
+
+- A18b(#75) 병합 뒤 최신 `origin/dev` `de6f4c6`에서 `feat/generation-engine-core`로 분기했다(결정 사항 22: 새 의존성 없는 결정적 휴리스틱). 첫 커밋은 진단 응답 OpenAPI(`GenerationJob.sourcePolicyRevision`·`engine`·`unfilledSlots`, `GenerationUnfilledSlot`, `GenerationBlocker`)와 생성 타입이다.
+- `roster/domain/generation/GenerationEngine`: `processGeneration`의 탐욕 루프를 서비스에서 떼어 냈다. 규칙 판정은 서비스가 넘기는 `PlacementCheck`(수동 배정·검증·확정과 같은 자격·팀·선임·`RosterRuleValidator` 판정)로만 한다. 1단계는 기존과 같은 순서의 탐욕 배치, 2단계 국소 개선은 빈 칸마다 "다른 배치 때문에만 막힌 간호사"의 이번 실행 배치 하나를 빈 칸으로 옮기고 비운 칸을 다른 간호사로 채울 수 있을 때만 적용한다(채운 칸 수만 늘어남). 개선 예산은 시간 아닌 판정 횟수(200만)라 결과가 결정적이다.
+- 칸별 미충원 원인: 끝난 작업의 빈 칸마다 편성 가능 간호사별로 막은 규칙 코드를 세어 `blockers`(간호사 수 내림차순)와 대표 `reason`, 문구를 준다. 이름·부재 사유는 담지 않는다. 기존 `UNFILLED_SLOT`/`SENIOR_UNFILLED` 진단은 유지했다.
+- 입력 고정: 작업 접수 때 병동 정책 revision을 기록하고, 실행 단계에서 달라졌으면 배정을 바꾸지 않고 FAILED(`STALE_POLICY_REVISION`)로 끝낸다(근무표 revision 검사는 기존대로). `schema.sql`에 `generation_jobs.source_policy_revision`·`engine`·`unfilled_json` 열을 `ADD COLUMN IF NOT EXISTS`로 추가했다(이전 작업은 값 없음).
+- 검증: 백엔드 전체 `LC_ALL=C.UTF-8 ./gradlew test` 353개 중 348 통과·5 건너뜀(기존 opt-in)·실패 0. 새 `GenerationEngineTest` 5개(탐욕이 남긴 칸을 개선이 채움, 입력 순서를 섞어도 같은 결과, 8개 무작위 가상 달에서 탐욕 이상 충원·모든 배치 규칙 위반 0, 간호사 0명·중단 원인, 성능), `RosterServiceIntegrationTest` 3개(칸별 원인·엔진·정책 revision 응답, 정책 변경 시 FAILED·초안 유지, 실제 서비스 경로에서 개선 교환). 성능: 558칸 기준 60명 42ms(전부 충원), 12명 202ms(467칸 충원, 개선 53건). 웹 `api:gen`·`api:check`·`typecheck`·`npm test`(562 통과·6 건너뜀) 통과. Android·실서버는 실행하지 않았다.
+- 인계: B10b-1·B10b-2는 `unfilledSlots`를 소비하면 된다. 다음은 이 PR 병합 뒤 A19b `feat/generation-soft-goals`(엔진에 점수 단계 추가).
+
 ## A18b Night 정책·전담 준비 알림 구현 (2026-11-30, Claude)
 
 - 최신 `origin/dev` `6d5ac24`에서 `feat/readiness-night-sof`로 분기했다(결정 사항 16 확정, PR #74의 §3.5 A18b 행). 소유 범위 `backend/roster/**`(readiness), `docs/openapi.yaml`과 생성 파일 `web/src/api/schema.gen.ts`만 바꿨다.

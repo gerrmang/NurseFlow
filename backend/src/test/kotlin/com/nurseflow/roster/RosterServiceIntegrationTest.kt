@@ -617,6 +617,75 @@ class RosterServiceIntegrationTest @Autowired constructor(
         assertEquals(1, unmet.diagnostics.count { it.code == "OFF_REQUEST_NOT_HONORED" && it.severity == "SOFT" && it.affectedDate == date })
     }
 
+    private fun runGeneration(roster: RosterView, preserveLocked: Boolean = false): GenerationJob {
+        val job = service.startGeneration(roster.rosterId, tag(roster), UUID.randomUUID(), StartGenerationRequest(preserveLocked), admin)
+        service.markGenerationRunning(job.jobId)
+        service.processGeneration(job.jobId)
+        return service.getGenerationJob(job.jobId, admin)
+    }
+
+    @Test
+    fun `generation reports why each empty slot stayed empty and records its engine and policy revision`() {
+        jdbc.update("UPDATE nurses SET work_pattern='DAY_EVENING_ONLY' WHERE nurse_id=?", nurseId)
+        val draft = newRoster("2026-11", LocalDate.parse("2026-11-12"), nightTypeId)
+        val job = runGeneration(draft)
+        assertEquals("PARTIAL", job.status)
+        assertEquals("HEURISTIC_V2", job.engine)
+        assertEquals(0, job.sourcePolicyRevision)
+        val cause = job.unfilledSlots.single()
+        assertEquals(draft.slots.single().slotId, cause.slotId)
+        assertEquals("NIGHT", cause.shiftCode)
+        assertEquals(1, cause.candidateCount)
+        assertEquals("SHIFT_KIND_NOT_ALLOWED", cause.reason)
+        assertEquals(listOf(GenerationBlocker("SHIFT_KIND_NOT_ALLOWED", 1)), cause.blockers)
+        // The legacy per-date diagnostics stay for older clients.
+        assertTrue(job.diagnostics.any { it.code == "UNFILLED_SLOT" })
+    }
+
+    @Test
+    fun `generation started before a policy change fails without touching the draft`() {
+        val draft = assign(newRoster("2026-11", LocalDate.parse("2026-11-12"), dayTypeId), nurseId)
+        val job = service.startGeneration(draft.rosterId, tag(draft), UUID.randomUUID(), StartGenerationRequest(false), admin)
+        // A ward policy saved while the job waits (here the Night policy, which does not touch the draft revision).
+        jdbc.update("INSERT INTO ward_policy_revisions(ward_id,revision,updated_at,updated_by) VALUES(?,1,?,?)",
+            wardId, Instant.now().toString(), admin)
+        service.markGenerationRunning(job.jobId)
+        service.processGeneration(job.jobId)
+        val finished = service.getGenerationJob(job.jobId, admin)
+        assertEquals("FAILED", finished.status)
+        assertEquals(listOf("STALE_POLICY_REVISION"), finished.diagnostics.map { it.code })
+        val after = service.getRoster(draft.rosterId, admin)
+        assertEquals(draft.revision, after.revision)
+        assertEquals(nurseId, after.slots.single().assignment?.nurseId)
+    }
+
+    @Test
+    fun `local improvement moves a nurse to fill a slot the greedy pass left empty`() {
+        // Nurse 1 sorts first and holds the only qualification for the overlapping mid shift; nurse 2 can only take the day.
+        jdbc.update("UPDATE nurses SET nurse_id=? WHERE nurse_id=?", UUID.fromString("00000000-0000-0000-0000-000000000001"), nurseId)
+        nurseId = UUID.fromString("00000000-0000-0000-0000-000000000001")
+        jdbc.update("UPDATE nurses SET qualifications='[\"X\"]' WHERE nurse_id=?", nurseId)
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-2','WARD_MEMBER',TRUE)", wardId)
+        val second = UUID.fromString("ffffffff-0000-0000-0000-000000000002")
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            second, wardId, "test-nurse-2", "간호사 2", "[]")
+        val midTypeId = UUID.randomUUID()
+        jdbc.update("""INSERT INTO shift_types(shift_type_id,ward_id,code,display_name,kind,start_time,end_time,spans_midnight)
+            VALUES(?,?,'MID','미드','DAY','11:00:00','19:00:00',FALSE)""", midTypeId, wardId)
+        val date = LocalDate.parse("2026-11-12")
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.replaceRequirements(draft.rosterId, tag(draft), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(date, dayTypeId, 1, emptyList()),
+            StaffingRequirement(date, midTypeId, 1, listOf("X")),
+        )), admin)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.toString())
+        assertEquals(emptyList<GenerationUnfilledSlot>(), job.unfilledSlots)
+        val slots = service.getRoster(draft.rosterId, admin).slots
+        assertEquals(second, slots.single { it.shiftTypeId == dayTypeId }.assignment?.nurseId)
+        assertEquals(nurseId, slots.single { it.shiftTypeId == midTypeId }.assignment?.nurseId)
+    }
+
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =
         newRoster(month, listOf(date), shiftTypeId)
 

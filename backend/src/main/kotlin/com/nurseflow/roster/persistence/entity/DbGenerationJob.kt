@@ -17,4 +17,7 @@ data class DbGenerationJob(
     val staffingJson: String?,
     val diagnosticsJson: String?,
     val finishedAt: Instant?,
+    val sourcePolicyRevision: Int? = null,
+    val engine: String? = null,
+    val unfilledJson: String? = null,
 )

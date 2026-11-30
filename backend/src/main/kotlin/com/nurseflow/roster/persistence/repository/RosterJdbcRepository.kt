@@ -376,18 +376,22 @@ class RosterJdbcRepository(
                 staffingJson = rs.getString("staffing_json"),
                 diagnosticsJson = rs.getString("diagnostics_json"),
                 finishedAt = rs.getString("finished_at")?.let(Instant::parse),
+                sourcePolicyRevision = rs.getObject("source_policy_revision")?.let { rs.getInt("source_policy_revision") },
+                engine = rs.getString("engine"),
+                unfilledJson = rs.getString("unfilled_json"),
             )
         }, jobId,
     ).firstOrNull()
 
     fun insertGenerationJob(
         jobId: UUID, rosterId: UUID, requestedBy: String, sourceRevision: Int,
-        preserveLocked: Boolean, timeLimitSeconds: Int, createdAt: Instant,
+        preserveLocked: Boolean, timeLimitSeconds: Int, createdAt: Instant, sourcePolicyRevision: Int,
     ) {
         jdbc.update(
             """INSERT INTO generation_jobs(job_id,roster_id,requested_by,status,source_revision,
-                preserve_locked,time_limit_seconds,created_at) VALUES(?,?,?,'QUEUED',?,?,?,?)""",
+                preserve_locked,time_limit_seconds,created_at,source_policy_revision) VALUES(?,?,?,'QUEUED',?,?,?,?,?)""",
             jobId, rosterId, requestedBy, sourceRevision, preserveLocked, timeLimitSeconds, createdAt.toString(),
+            sourcePolicyRevision,
         )
     }
 
@@ -429,12 +433,12 @@ class RosterJdbcRepository(
 
     fun finishGeneration(
         jobId: UUID, status: String, resultRevision: Int?,
-        staffingJson: String?, diagnosticsJson: String,
+        staffingJson: String?, diagnosticsJson: String, engine: String? = null, unfilledJson: String? = null,
     ) {
         jdbc.update(
-            """UPDATE generation_jobs SET status=?,result_revision=?,staffing_json=?,diagnostics_json=?,finished_at=?
-                WHERE job_id=?""",
-            status, resultRevision, staffingJson, diagnosticsJson, Instant.now().toString(), jobId,
+            """UPDATE generation_jobs SET status=?,result_revision=?,staffing_json=?,diagnostics_json=?,finished_at=?,
+                engine=?,unfilled_json=? WHERE job_id=?""",
+            status, resultRevision, staffingJson, diagnosticsJson, Instant.now().toString(), engine, unfilledJson, jobId,
         )
     }
 
