@@ -43,6 +43,11 @@ function PolicyCard({ s, store }: { s: NightSettingsState; store: NightSettingsS
           return <label className="field" key={key}>{label} ({unit})
             <input aria-label={`${label} (${unit})`} type="number" required min={min} max={max} step={1} value={Number.isFinite(value) ? value : ''} onChange={e => store.editPolicy({ ...s.form!, [key]: e.target.value === '' ? NaN : Number(e.target.value) })} />
             <span>{min}~{max}{unit}{s.conflict && s.policy![key] !== value ? ` · 최신 저장값 ${s.policy![key]}${unit}` : ''}</span>
+            {s.conflicts.includes(key) && <span className="actions" role="group" aria-label={`${label} 값 선택`}>
+              <span className="error">다른 관리자도 이 값을 바꿨어요.</span>
+              <button type="button" className="secondary" onClick={() => store.resolveConflict(key, 'mine')}>내 값 {Number.isFinite(value) ? value : ''}{unit} 쓰기</button>
+              <button type="button" className="secondary" onClick={() => store.resolveConflict(key, 'theirs')}>최신 값 {s.policy![key]}{unit} 쓰기</button>
+            </span>}
           </label>
         })}
       </fieldset>
@@ -72,11 +77,11 @@ function TermsCard({ s, store }: { s: NightSettingsState; store: NightSettingsSt
           <option value="">선택</option>{eligible.map(n => <option key={n.nurseId} value={n.nurseId}>{n.displayName}</option>)}
         </select></label>
         <label className="field">시작 월<input aria-label="시작 월" type="month" required min="0001-01" max="9999-12" value={start} onChange={e => setStart(e.target.value)} /></label>
-        <label className="field">종료 월 (선택)<input aria-label="종료 월" type="month" min={start} max="9999-12" value={end} onChange={e => setEnd(e.target.value)} /><span>{end ? '' : `비우면 ${moveMonth(start, s.policy!.dedicatedRotationMonths - 1)}까지`}</span></label>
+        <label className="field">종료 월 (선택)<input aria-label="종료 월" type="month" min={start} max="9999-12" value={end} onChange={e => setEnd(e.target.value)} /><span>{end ? '' : `비우면 ${store.defaultEnd(start)}까지(이 기간으로 저장해요)`}</span></label>
       </fieldset>
       <button disabled={locked || !nurseId || !start}>전담 지정</button>
     </form>
-    <label className="check night-cancelled"><input type="checkbox" checked={s.includeCancelled} disabled={s.busy} onChange={e => store.setIncludeCancelled(e.target.checked)} />시작 전 취소한 기록도 보기</label>
+    <label className="check night-cancelled"><input type="checkbox" checked={s.includeCancelled} disabled={s.busy || s.loading} onChange={e => store.setIncludeCancelled(e.target.checked)} />시작 전 취소한 기록도 보기</label>
     {rows.length === 0 ? <p>지정된 전담 기간이 없어요.</p> : <ul className="night-terms" aria-label="전담 기록">{rows.map(([id, terms]) => <li key={id}>
       <strong>{store.nurseName(id)}</strong>
       <ul>{terms.map(t => <TermRow key={t.termId} term={t} current={current} store={store} locked={locked} />)}</ul>

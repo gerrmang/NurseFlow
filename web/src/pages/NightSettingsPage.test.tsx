@@ -32,6 +32,8 @@ it('saves the Night policy and explains a conflict with the latest values', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent('다른 관리자가 병동 정책을 먼저 바꿨어요')
   expect(within(card).getByLabelText('Night 전담 인원 (명)')).toHaveValue(3)
   expect(card).toHaveTextContent('최신 저장값 4명')
+  expect(within(card).getByRole('button', { name: 'Night 정책 저장' })).toBeDisabled()
+  await user.click(within(within(card).getByRole('group', { name: 'Night 전담 인원 값 선택' })).getByRole('button', { name: '내 값 3명 쓰기' }))
   await user.click(within(card).getByRole('button', { name: 'Night 정책 저장' }))
   expect(await screen.findByText(/Night 정책을 저장했어요/)).toBeInTheDocument()
   expect(app.night.policy).toMatchObject({ dedicatedHeadcount: 3, policyRevision: 3 })

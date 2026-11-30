@@ -1,8 +1,9 @@
 import { ApiError, asApiError, ClientErrorCode } from '../api/http'
-import { policyInput, validNightPolicy, type NightNurse, type NightPolicy, type NightPolicyInput, type NightSettingsApi, type NightTerm } from '../api/nightSettingsApi'
+import { nightPolicyFields, policyInput, validNightPolicy, type NightNurse, type NightPolicy, type NightPolicyInput, type NightSettingsApi, type NightTerm } from '../api/nightSettingsApi'
 import type { WardList } from '../api/types'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 
+export type NightPolicyKey = keyof NightPolicyInput
 export interface NightSettingsState {
   wardName: string
   policy: NightPolicy | null
@@ -20,6 +21,10 @@ export interface NightSettingsState {
   uncertain: boolean
   /** Another admin saved the policy first. The latest values are shown next to the kept input. */
   conflict: boolean
+  /** The saved policy the input started from; a 412 merge compares against it to tell whose change is whose. */
+  base: NightPolicyInput | null
+  /** Fields both this admin and another admin changed to different values; each needs a choice before saving. */
+  conflicts: NightPolicyKey[]
   notice: string | null
   error: boolean
 }
@@ -44,10 +49,12 @@ export const termStatusLabel: Record<NightTerm['status'], string> = { ACTIVE: '�
 export class NightSettingsStore {
   private state: NightSettingsState = {
     wardName: '', policy: null, etag: '', form: null, dirty: false, terms: [], nurses: [], includeCancelled: false,
-    loading: true, busy: false, forbidden: false, uncertain: false, conflict: false, notice: null, error: false,
+    loading: true, busy: false, forbidden: false, uncertain: false, conflict: false, base: null, conflicts: [], notice: null, error: false,
   }
   private listeners = new Set<() => void>()
   private ticket = 0
+  /** Separate from `ticket` so a filtered list read never cancels a full reload (and its loading state). */
+  private termsTicket = 0
   private disposed = false
 
   constructor(readonly api: NightSettingsApi, private wards: () => Promise<WardList>, readonly wardId: string) {}
@@ -56,9 +63,9 @@ export class NightSettingsStore {
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f) } }
   private patch(p: Partial<NightSettingsState>) { if (!this.disposed) { this.state = { ...this.state, ...p }; this.listeners.forEach(f => f()) } }
   activate() { this.disposed = false }
-  dispose() { this.disposed = true; ++this.ticket }
+  dispose() { this.disposed = true; ++this.ticket; ++this.termsTicket }
   get locked() { const s = this.state; return s.loading || s.busy || s.forbidden || !s.policy }
-  get canSavePolicy() { const s = this.state; return !this.locked && !s.uncertain && s.dirty && validNightPolicy(s.form) }
+  get canSavePolicy() { const s = this.state; return !this.locked && !s.uncertain && s.dirty && s.conflicts.length === 0 && validNightPolicy(s.form) }
 
   editPolicy(form: NightPolicyInput) { if (!this.locked && !this.state.uncertain) this.patch({ form, dirty: true }) }
 
@@ -75,7 +82,7 @@ export class NightSettingsStore {
       const keep = options.keepForm && this.state.form && this.state.dirty
       this.patch({
         wardName: ward.wardName, policy: policy.value, etag: policy.etag, terms, nurses, loading: false, forbidden: false, uncertain: false,
-        ...(keep ? {} : { form: policyInput(policy.value), dirty: false, conflict: false }),
+        ...(keep ? {} : { form: policyInput(policy.value), base: policyInput(policy.value), dirty: false, conflict: false, conflicts: [] }),
       })
       return true
     } catch (error) {
@@ -88,19 +95,20 @@ export class NightSettingsStore {
   }
 
   setIncludeCancelled(on: boolean) {
-    if (this.state.busy || on === this.state.includeCancelled) return
+    // A full reload already reads the list; changing the filter waits for it to finish.
+    if (this.state.busy || this.state.loading || on === this.state.includeCancelled) return
     this.patch({ includeCancelled: on })
     void this.refreshTerms()
   }
   private async refreshTerms(): Promise<boolean> {
-    const mine = ++this.ticket
+    const mine = ++this.termsTicket
     try {
       const terms = await this.api.terms(this.state.includeCancelled)
-      if (this.disposed || mine !== this.ticket) return false
+      if (this.disposed || mine !== this.termsTicket) return false
       this.patch({ terms })
       return true
     } catch (error) {
-      if (this.disposed || mine !== this.ticket) return false
+      if (this.disposed || mine !== this.termsTicket) return false
       const e = asApiError(error)
       this.patch(denied(e) ? { forbidden: true, policy: null, form: null, terms: [], error: true, notice: ACCESS } : { error: true, notice: '전담 기록을 불러오지 못했어요. 최신 설정을 다시 조회해 주세요.' })
       return false
@@ -114,7 +122,7 @@ export class NightSettingsStore {
     try {
       const saved = await this.api.savePolicy(s.form, s.etag)
       if (this.disposed) return false
-      this.patch({ busy: false, policy: saved.value, etag: saved.etag, form: policyInput(saved.value), dirty: false, conflict: false, notice: 'Night 정책을 저장했어요. 초안의 Night 진단은 다음 조회부터 새 값으로 계산돼요.' })
+      this.patch({ busy: false, policy: saved.value, etag: saved.etag, form: policyInput(saved.value), base: policyInput(saved.value), dirty: false, conflict: false, conflicts: [], notice: 'Night 정책을 저장했어요. 초안의 Night 진단은 다음 조회부터 새 값으로 계산돼요.' })
       return true
     } catch (error) {
       if (this.disposed) return false
@@ -122,9 +130,28 @@ export class NightSettingsStore {
       this.patch({ busy: false })
       if (denied(e)) { this.patch({ forbidden: true, policy: null, form: null, terms: [], error: true, notice: ACCESS }); return false }
       if (e.status === 412 || e.code === 'STALE_POLICY_REVISION') {
-        // Nothing was saved. Show the newer values and keep the input; the admin decides and saves again.
+        // Nothing was saved. Rebase only this admin's own edits onto the latest policy so a resave cannot undo
+        // another admin's change; a field both changed (to different values) waits for an explicit choice.
+        const form = s.form, base = s.base ?? policyInput(s.policy!)
         const loaded = await this.reload({ keepForm: true, keepNotice: true })
-        this.patch({ conflict: true, error: true, notice: '다른 관리자가 병동 정책을 먼저 바꿨어요. 저장하지 않았어요. 아래 최신 값과 입력을 비교한 뒤 다시 저장해 주세요.' + (loaded ? '' : ' 최신 값도 불러오지 못했어요.') })
+        if (!loaded || !this.state.policy) {
+          this.patch({ conflict: true, error: true, notice: '다른 관리자가 병동 정책을 먼저 바꿨어요. 저장하지 않았어요. 최신 값도 불러오지 못했어요. "최신 설정 조회"를 눌러 주세요.' })
+          return false
+        }
+        const latest = policyInput(this.state.policy)
+        const merged = { ...latest }
+        const conflicts: NightPolicyKey[] = []
+        for (const [key] of nightPolicyFields) {
+          const mineChanged = form[key] !== base[key], theirsChanged = latest[key] !== base[key]
+          if (mineChanged) merged[key] = form[key]
+          if (mineChanged && theirsChanged && form[key] !== latest[key]) conflicts.push(key)
+        }
+        const dirty = nightPolicyFields.some(([key]) => merged[key] !== latest[key])
+        this.patch({
+          form: merged, base: latest, dirty, conflicts, conflict: true, error: true,
+          notice: '다른 관리자가 병동 정책을 먼저 바꿨어요. 저장하지 않았어요. 내가 바꾼 항목만 최신 정책에 옮겼어요.' +
+            (conflicts.length ? ' 같은 항목을 둘 다 바꿔 표시한 항목은 어느 값을 쓸지 골라 주세요.' : dirty ? ' 확인한 뒤 다시 저장해 주세요.' : ' 바꿀 내용이 남지 않았어요.'),
+        })
         return false
       }
       if (uncertainError(e)) {
@@ -136,7 +163,20 @@ export class NightSettingsStore {
     }
   }
 
+  /** Resolves one field both admins changed: keep this admin's value or take the latest saved one. */
+  resolveConflict(key: NightPolicyKey, choice: 'mine' | 'theirs') {
+    const s = this.state
+    if (!s.form || !s.policy || !s.conflicts.includes(key)) return
+    const form = choice === 'theirs' ? { ...s.form, [key]: s.policy[key] } : s.form
+    this.patch({ form, conflicts: s.conflicts.filter(k => k !== key), dirty: nightPolicyFields.some(([k]) => form[k] !== s.policy![k]) })
+  }
+
+  /** The end month the screen shows for an empty end: start + the loaded rotation length - 1. */
+  defaultEnd(startMonth: string) { return moveMonth(startMonth, (this.state.policy?.dedicatedRotationMonths ?? 1) - 1) }
+
   createTerm(nurseId: string, startMonth: string, endMonth: string | null) {
+    // Always send the end month the admin saw, so a rotation change by another admin cannot lengthen the term.
+    if (validMonth(startMonth) && endMonth === null && this.state.policy) endMonth = this.defaultEnd(startMonth)
     if (!validMonth(startMonth) || (endMonth !== null && !validMonth(endMonth))) { this.patch({ error: true, notice: nightMessages.INVALID_MONTH! }); return Promise.resolve(false) }
     const name = this.nurseName(nurseId)
     return this.termWrite(async () => {

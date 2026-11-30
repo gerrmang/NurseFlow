@@ -74,7 +74,7 @@ it('creates a term with the rotation default and reloads the list', async () => 
   const { server, store, writes } = setup()
   await store.reload()
   expect(await store.createTerm('n-1', '2027-01', null)).toBe(true)
-  expect(writes()[0]!.body).toEqual({ nurseId: 'n-1', startMonth: '2027-01', endMonth: null })
+  expect(writes()[0]!.body).toEqual({ nurseId: 'n-1', startMonth: '2027-01', endMonth: '2027-03' })
   expect(store.getSnapshot().terms.map(t => [t.startMonth, t.endMonth])).toEqual([['2027-01', '2027-03']])
   expect(store.getSnapshot().notice).toContain('2027-01~2027-03 Night 전담으로 지정했어요')
   expect(server.terms).toHaveLength(1)
@@ -125,4 +125,57 @@ it('reports an end month later than the current end', async () => {
   await store.reload()
   expect(await store.endTerm(t, '2027-04')).toBe(false)
   expect(store.getSnapshot().notice).toContain('전담 기간을 확인해 주세요')
+})
+
+it('after a 412 resave keeps another admins change to a field this admin did not touch', async () => {
+  const { server, store, writes } = setup()
+  await store.reload()
+  store.editPolicy({ ...store.getSnapshot().form!, sofDays: 2 })
+  server.bump({ dedicatedMinNights: 12 })
+  expect(await store.savePolicy()).toBe(false)
+  expect(store.getSnapshot().conflicts).toEqual([])
+  expect(await store.savePolicy()).toBe(true)
+  expect(writes()[1]!.body).toMatchObject({ sofDays: 2, dedicatedMinNights: 12 })
+  expect(server.policy).toMatchObject({ sofDays: 2, dedicatedMinNights: 12 })
+})
+
+it('asks which value to keep when both admins changed the same field', async () => {
+  const { server, store, writes } = setup()
+  await store.reload()
+  store.editPolicy({ ...store.getSnapshot().form!, dedicatedHeadcount: 3, sofDays: 2 })
+  server.bump({ dedicatedHeadcount: 4 })
+  expect(await store.savePolicy()).toBe(false)
+  expect(store.getSnapshot().conflicts).toEqual(['dedicatedHeadcount'])
+  expect(store.canSavePolicy).toBe(false)
+  expect(await store.savePolicy()).toBe(false)
+  expect(writes()).toHaveLength(1)
+  store.resolveConflict('dedicatedHeadcount', 'theirs')
+  expect(store.canSavePolicy).toBe(true)
+  expect(await store.savePolicy()).toBe(true)
+  expect(server.policy).toMatchObject({ dedicatedHeadcount: 4, sofDays: 2 })
+})
+
+it('saves the end month shown on screen even if the rotation changed on the server', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  server.bump({ dedicatedRotationMonths: 6 })
+  expect(await store.createTerm('n-1', '2027-01', null)).toBe(true)
+  expect(server.terms[0]).toMatchObject({ startMonth: '2027-01', endMonth: '2027-03' })
+})
+
+it('does not leave the screen loading when the cancelled filter is toggled during a reload', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  let release!: () => void
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    if (input.endsWith('/night-policy') && (init?.method ?? 'GET') === 'GET') { await new Promise<void>(r => { release = r }); server.handle = handle }
+    return handle(input, init)
+  }
+  const reloading = store.reload()
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+  store.setIncludeCancelled(true)
+  release(); await reloading
+  expect(store.getSnapshot().loading).toBe(false)
+  expect(store.locked).toBe(false)
 })
