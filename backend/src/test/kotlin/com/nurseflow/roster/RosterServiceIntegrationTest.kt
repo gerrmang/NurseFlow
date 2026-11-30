@@ -1099,6 +1099,35 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `leave approved after publication can overlap a copied assignment and blocks only the revision draft`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val leave = ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-11-01T15:00:00Z"), Instant.parse("2026-11-02T15:00:00Z"))
+        val first = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        // A first draft still refuses it: move the assignment first.
+        val refused = assertThrows(BusinessException::class.java) { service.addAbsence(first.rosterId, tag(first), UUID.randomUUID(), leave, admin) }
+        assertEquals("ABSENCE_ASSIGNMENT_OVERLAP", refused.errorCode.name)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val publishedBefore = service.publishedWard(wardId, "2026-11", admin)
+
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.addAbsence(draft.rosterId, tag(draft), UUID.randomUUID(), leave, admin)
+        val affected = service.draftChanges(draft.rosterId, admin).affectedAssignments.single()
+        assertEquals(date, affected.date)
+        assertTrue(affected.violations.any { it.code == "APPROVED_LEAVE_OVERLAP" })
+        val withLeave = service.getRoster(draft.rosterId, admin)
+        val blocked = assertThrows(BusinessException::class.java) {
+            service.confirm(draft.rosterId, tag(withLeave), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        }
+        assertTrue(blocked.ruleViolations.filterIsInstance<RuleDiagnostic>().any { it.code == "APPROVED_LEAVE_OVERLAP" })
+        assertEquals(publishedBefore, service.publishedWard(wardId, "2026-11", admin))
+
+        val moved = clearAssignments(withLeave)
+        assertEquals(emptyList<AffectedAssignment>(), service.draftChanges(draft.rosterId, admin).affectedAssignments)
+        service.confirm(draft.rosterId, tag(moved), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        assertEquals(null, service.publishedWard(wardId, "2026-11", admin).slots.single().assignment)
+    }
+
+    @Test
     fun `published comparisons need a published roster and the ward view, and draft changes need an admin`() {
         val none = assertThrows(BusinessException::class.java) { service.publishedWardChanges(wardId, "2026-11", admin) }
         assertEquals("PUBLISHED_ROSTER_NOT_FOUND", none.errorCode.name)

@@ -910,7 +910,11 @@ class RosterService(
                 it.nurseId == input.nurseId && dateOverlaps(it.date, roster.zone, input.startsAt, input.endsAt)
             }) throw BusinessException(ErrorCode.REST_DAY_CONFLICT)
         val adjacentPublished = repo.adjacentPublishedRosterIds(roster.wardId, roster.month).flatMap { repo.slots(it) }
-        val conflict = (repo.slots(roster.id) + adjacentPublished).any { slot ->
+        // A17: in a revision draft, leave approved after publication may overlap a copied assignment. That assignment
+        // then breaks APPROVED_LEAVE_OVERLAP, shows among the draft's affected assignments and blocks confirmation
+        // until it is moved. Other months' published shifts cannot be edited here, so those still refuse.
+        val own = if (roster.baseRosterId != null) emptyList() else repo.slots(roster.id)
+        val conflict = (own + adjacentPublished).any { slot ->
             slot.nurseId == input.nurseId && input.startsAt < slot.endsAt && slot.startsAt < input.endsAt
         }
         if (conflict) {

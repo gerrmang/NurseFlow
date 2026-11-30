@@ -2998,7 +2998,11 @@ paths:
       tags: [Absences]
       operationId: createApprovedAbsence
       summary: 이미 승인된 휴가/반차를 일정으로 등록
-      description: 승인 연차에 해당하는 시간이 이미 지정된 OF·SOF의 병동 현지 날짜와 겹치면 거부한다. absenceReason, diagnosis, medicalDetails 필드는 받지 않는다.
+      description: |
+        승인 연차에 해당하는 시간이 이미 지정된 OF·SOF의 병동 현지 날짜와 겹치면 거부한다. absenceReason, diagnosis, medicalDetails 필드는 받지 않는다.
+        초안의 배정이나 인접 월 공개 근무와 시간이 겹치면 ABSENCE_ASSIGNMENT_OVERLAP으로 거부한다. 단, 공개본에서 만든 수정 초안(A17)에서는
+        공개 뒤 승인된 휴가·반차가 그 초안의 배정과 겹쳐도 등록한다. 겹친 배정은 GET /rosters/{rosterId}/changes의 affectedAssignments에 나타나고,
+        옮기기 전에는 확정되지 않는다(APPROVED_LEAVE_OVERLAP·APPROVED_HALF_DAY_OVERLAP). 인접 월 공개 근무와 겹치는 것은 계속 거부한다.
       x-required-role: WARD_ADMIN
       parameters:
         - $ref: '#/components/parameters/IfMatch'
