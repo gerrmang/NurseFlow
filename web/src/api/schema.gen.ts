@@ -1573,11 +1573,23 @@ export interface paths {
          *     선임 부족 등 알림 항목은 생성을 막지 않는다.
          *     작업이 대기하는 동안 필수 항목이 사라지면(예: 마지막 편성 대상 간호사 비활성화) 실행 단계에서 병동 잠금 아래 다시 검사해
          *     작업을 FAILED로 끝내고(diagnostics에 SETUP_<항목 키>) 기존 배정을 지우지 않는다.
-         *     A19a: 배치는 서비스와 분리된 결정적 엔진(HEURISTIC_V2)이 한다. 같은 근무표 revision·정책 revision·설정이면 같은 결과다.
-         *     1단계는 날짜·시작 시각·선임 칸 우선 순서의 탐욕 배치(팀 소속 우선, 미확정 희망 오프는 뒤로, 배정 수·Night 수 적은 순)이고,
+         *     A19a: 배치는 서비스와 분리된 결정적 엔진(HEURISTIC_V3, A19b부터)이 한다. 같은 근무표 revision·정책 revision·설정이면 같은 결과다.
+         *     1단계는 날짜·시작 시각·선임 칸 우선 순서의 탐욕 배치이고, 후보 간호사는 다음 순서로 고른다(A19b 소프트 목표).
+         *     팀 소속 우선, 미확정 희망 오프는 뒤로, Night는 Night 전담(그 달 전담 기간이 있거나 근무 형태 NIGHT_ONLY) 먼저·Day/Evening은 전담 아닌 간호사 먼저,
+         *     이 근무로 월 목표시간을 넘는 간호사는 뒤로, 같은 날·근무 유형·팀 근무조에 아직 없는 경력층(팀 수동 순서의 상위 절반/하위 절반) 먼저,
+         *     주말·공휴일 칸은 주말 근무가 적은 순, 목표시간까지 남은 시간이 많은 순, 배정 수·Night 수 적은 순이다.
+         *     경력층은 관리자가 팀 안에서 정한 수동 순서로 나누며 병원 입사 연월은 순서를 정하지 않은 간호사끼리만 가른다(결정 사항 12).
+         *     목표시간은 A13 계산과 같다(휴가·반차·관리자 SOF·전월 말일 Night 인정 포함, 다음 달로 넘어가는 근무 시간은 제외). SOF를 제안받을 간호사는
+         *     SOF Night 기준에 닿는 순간 그 SOF 인정 시간을 미리 더해 계산한다.
+         *     소프트 목표는 후보 순서만 바꾸며 필수 규칙은 그대로다.
+         *     배치 뒤, 그 달 Night가 병동 SOF 기준 이상인 일반 간호사 중 관리자가 SOF를 하나도 넣지 않은 간호사에게 SOF를 제안 배치한다(결정 사항 16).
+         *     근무·휴식일·승인 휴가/반차·확정 희망 오프가 없는 날 중 목표 일수에 드는 날, Night 다음 날, 이른 날 순으로 고르며
+         *     휴식일 목록에서 suggested=true로 보인다. 다시 생성하면 이전 제안 SOF는 지우고 새로 제안한다.
+         *     진단에는 SOF_SUGGESTED(날짜별), SOF_NOT_SUGGESTED, 팀 하위 절반으로만 이뤄진 근무조가 있는 날의 CAREER_MIX_UNMET,
+         *     월 최소 Night에 못 미친 Night 전담 간호사가 있으면 DEDICATED_NIGHT_SHORTFALL이 SOFT로 더해진다.
          *     2단계 국소 개선은 빈 칸마다 "이미 배치된 간호사 한 명을 빈 칸으로 옮기고 그가 비운 칸을 다른 간호사로 채우는" 교환을 찾아
          *     채운 칸 수가 늘 때만 적용한다. 그래서 1단계보다 적게 채우는 일은 없다. 모든 배치는 수동 배정과 같은 필수 규칙 판정을 거친다.
-         *     접수 때 근무표 revision과 병동 정책 revision, 편성 입력(편성 대상 간호사의 활성·팀·선임·자격·근무 형태, 확정 희망 오프와 마감 전 제출 희망 오프, 그 달 팀 간 지원 허용, 인접 월 게시 근무표)의 지문을 기록한다.
+         *     접수 때 근무표 revision과 병동 정책 revision, 편성 입력(편성 대상 간호사의 활성·팀·선임·자격·근무 형태·팀 순서·경력 시작 연월, 확정 희망 오프와 마감 전 제출 희망 오프, 그 달 팀 간 지원 허용, 인접 월 게시 근무표, 그 달 Night 전담 기간, 목표시간 달력의 휴무일)의 지문을 기록한다.
          *     지문은 편성이 실제로 읽는 조회와 같은 조건으로 만들고, 목록 경계를 보존하는 JSON으로 직렬화한다. 그래서 편성에 반영되지 않는 마감 후 희망 오프는 대기 작업을 중단시키지 않는다.
          *     실행 단계에서 어느 하나라도 바뀌었으면 배정을 바꾸지 않고 FAILED로 끝난다(diagnostics에 STALE_ROSTER_REVISION, STALE_POLICY_REVISION 또는 STALE_GENERATION_INPUT).
          *     제한 시간은 배치를 마친 직후에도 다시 확인해, 그때 넘었으면 모든 칸을 채웠어도 TIMED_OUT으로 기록한다.
@@ -2689,6 +2701,11 @@ export interface components {
             date: string;
             /** @enum {string} */
             kind: "OF" | "SOF";
+            /**
+             * @description A19b. 응답에서 true면 관리자가 SOF를 넣지 않아 자동배치가 제안 배치한 SOF다. 다음 자동배치가 다시 제안한다.
+             *     요청에서 보낸 값은 무시하며, 같은 간호사·날짜·종류로 그대로 저장하면 제안 표시가 유지된다.
+             */
+            suggested?: boolean;
         };
         RosterRestDays: {
             items: components["schemas"]["RosterRestDay"][];
@@ -2700,6 +2717,7 @@ export interface components {
              *     CROSS_TEAM_NOT_ALLOWED이며 모두 HARD이다.
              *     관리자가 확정한 희망 오프 날짜의 배치는 CONFIRMED_OFF_REQUEST(HARD)이다.
              *     자동배치가 직접 배정하면서 미확정 희망 오프를 지키지 못한 날짜는 날짜별 건수와 함께 OFF_REQUEST_NOT_HONORED(SOFT)로 알린다. 고정 배치는 제외한다.
+             *     A19b 자동배치는 SOF_SUGGESTED, SOF_NOT_SUGGESTED, CAREER_MIX_UNMET, DEDICATED_NIGHT_SHORTFALL(모두 SOFT)을 더한다.
              */
             code: string;
             /** @enum {string} */
@@ -2732,10 +2750,11 @@ export interface components {
             sourcePolicyRevision?: number | null;
             /**
              * @description A19a. 배치에 쓴 엔진 이름. HEURISTIC_V2는 결정적 휴리스틱(날짜순 탐욕 배치 뒤 국소 개선)이며 같은 입력이면 같은 결과를 낸다.
+             *     HEURISTIC_V3(A19b)는 여기에 소프트 목표(목표시간·Night 전담·경력 분산·주말 균등)와 SOF 제안을 더한다. 이전 작업은 기록된 이름을 그대로 보인다.
              *     A19a 이전 작업이나 배치 전에 끝난 작업(대기·실행 중·FAILED·CANCELLED)은 null이다.
              * @enum {string|null}
              */
-            engine?: "HEURISTIC_V2" | null;
+            engine?: "HEURISTIC_V2" | "HEURISTIC_V3" | null;
             /**
              * @description A19a. 자동배치가 끝난 뒤 비어 있는 칸마다 원인 진단. 끝난 작업(COMPLETED·PARTIAL·TIMED_OUT)만 채우고, 그 밖에는 빈 배열이다.
              *     관리자 전용 응답이며 간호사 이름·부재 사유는 담지 않고 원인별 간호사 수만 준다. 날짜·시작 시각·칸 id 순이다.

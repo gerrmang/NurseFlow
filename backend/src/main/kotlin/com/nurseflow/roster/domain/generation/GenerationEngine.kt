@@ -6,6 +6,11 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
+private data class GroupKey(val date: LocalDate, val shiftTypeId: UUID, val teamId: UUID)
+
+private fun groupKey(slot: EngineSlot): GroupKey? =
+    if (slot.shiftTypeId != null && slot.teamId != null) GroupKey(slot.date, slot.shiftTypeId, slot.teamId) else null
+
 /** One slot the engine may fill. */
 data class EngineSlot(
     val id: UUID,
@@ -15,11 +20,43 @@ data class EngineSlot(
     val endsAt: Instant,
     val teamId: UUID?,
     val seniorRequired: Boolean,
+    /** Shift type, so slots of one type, date and team form one shift group for career mixing (A19b). */
+    val shiftTypeId: UUID? = null,
+    /** Minutes this shift adds toward the month's target; 0 when its hours count toward the next month. */
+    val creditMinutes: Int = 0,
+    /** A weekend or holiday of the month (the target calendar's rest dates): weekend shifts are spread evenly. */
+    val weekend: Boolean = false,
 ) {
     fun assign(nurseId: UUID) = ShiftAssignment(id, nurseId, date, kind, startsAt, endsAt)
 }
 
-data class EngineNurse(val id: UUID, val teamId: UUID?)
+/**
+ * A rosterable nurse and the soft-goal facts about them (A19b). Defaults leave a goal out: no career tier, no
+ * target, not Night-dedicated.
+ */
+data class EngineNurse(
+    val id: UUID,
+    val teamId: UUID?,
+    /**
+     * True for the upper half of the team's manual order (decision 12: the admin's drag order, which wins over the
+     * hospital start month), false for the lower half, null without a team.
+     */
+    val upperCareer: Boolean? = null,
+    /** Monthly target minutes; null when unknown. */
+    val targetMinutes: Int? = null,
+    /** Minutes already credited before this run: leave, half-days, SOF, a carried-in Night (not [EngineInput.kept]). */
+    val initialCreditMinutes: Int = 0,
+    /** Credit of a Night for this nurse when the ward sets a dedicated Night credit; null uses the slot's own. */
+    val nightCreditMinutes: Int? = null,
+    /** Night-dedicated this month (a term covers it, or the work pattern is NIGHT_ONLY): Nights go to them first. */
+    val dedicatedNight: Boolean = false,
+    /**
+     * Nights from which this general nurse needs an SOF that the run will suggest; reaching it adds
+     * [anticipatedSofMinutes] to their credit, as the suggested SOF will. Null when no SOF will be suggested.
+     */
+    val sofNightThreshold: Int? = null,
+    val anticipatedSofMinutes: Int = 0,
+)
 
 /**
  * The hard-rule judgement of placing [nurse] on [slot], given only that nurse's current assignments. It returns the
@@ -45,6 +82,12 @@ data class EngineInput(
     val initialNightCounts: Map<UUID, Int> = emptyMap(),
     /** Submitted, unconfirmed off requests: a preference, so such a nurse is tried last for that date. */
     val requestedOffs: Set<Pair<UUID, LocalDate>> = emptySet(),
+    /**
+     * Slots of this month that keep their nurse (preserved locked slots). Their shifts, Nights, credit, weekends and
+     * career tiers count toward the soft goals on top of [initialCounts] and [initialNightCounts]; their assignments
+     * must also be in [fixed].
+     */
+    val kept: List<Pair<EngineSlot, UUID>> = emptyList(),
 )
 
 data class UnfilledCause(
@@ -69,8 +112,10 @@ data class EngineResult(
  * it later). Same input, same result: every choice follows a total order ending in ids, and the improvement budget
  * is counted in checks, not time.
  *
- * 1. Greedy: slots by date, start, senior slots first, id. For each, nurses of the slot's team first, then nurses
- *    without a submitted off request that day, fewer shifts, fewer Nights, id; the first allowed nurse takes it.
+ * 1. Greedy: slots by date, start, senior slots first, id. For each, nurses in [State.candidates] order (A19b soft
+ *    goals: own team, submitted off requests, Night-dedicated nurses on Nights, monthly target, career mix of the
+ *    shift group, weekend balance, most time still short, fewer shifts, fewer Nights, id); the first allowed nurse
+ *    takes it. Soft goals only order candidates: every placement still passes [PlacementCheck].
  * 2. Local improvement: for each slot still empty, look for a nurse blocked only by their own placements
  *    (overlap, rest after Night/Evening, consecutive days). Move one of that nurse's placements from this run to
  *    the empty slot and refill the freed slot with another allowed nurse. It is applied only when both succeed,
@@ -194,21 +239,52 @@ class GenerationEngine(
 
     private class State(input: EngineInput) {
         private val nurses = input.nurses
+        private val nurseById = input.nurses.associateBy { it.id }
         private val requestedOffs = input.requestedOffs
         private val byNurse: MutableMap<UUID, MutableList<ShiftAssignment>> =
             input.fixed.groupByTo(mutableMapOf()) { it.nurseId }
         private val counts = input.initialCounts.toMutableMap()
         private val nights = input.initialNightCounts.toMutableMap()
+        private val credit = input.nurses.associateTo(mutableMapOf()) { it.id to it.initialCreditMinutes }
+        private val weekends = mutableMapOf<UUID, Int>()
+        /** Career tiers placed in each shift group (date, shift type, team). */
+        private val groups = mutableMapOf<GroupKey, MutableList<Boolean>>()
         /** Placements made by this run, by slot: the only ones the improvement phase may move. */
         private val placed = mutableMapOf<UUID, EngineSlot>()
         val selected = LinkedHashMap<UUID, UUID>()
 
+        init {
+            input.kept.forEach { (slot, nurseId) -> count(slot, nurseId, +1) }
+        }
+
         fun of(nurseId: UUID): List<ShiftAssignment> = byNurse[nurseId] ?: emptyList()
+
+        private fun slotCredit(slot: EngineSlot, nurse: EngineNurse): Int =
+            if (slot.kind == ShiftKind.NIGHT && slot.creditMinutes > 0) nurse.nightCreditMinutes ?: slot.creditMinutes else slot.creditMinutes
+
+        /** Credit so far, with the SOF the run will suggest once the nurse reaches the SOF Night count. */
+        private fun creditOf(nurse: EngineNurse): Int {
+            val sof = nurse.sofNightThreshold?.takeIf { (nights[nurse.id] ?: 0) >= it }?.let { nurse.anticipatedSofMinutes } ?: 0
+            return (credit[nurse.id] ?: 0) + sof
+        }
+
+        /** 0 when the nurse adds a missing tier to the slot's shift group, 1 when neutral, 2 when it repeats one. */
+        private fun careerKey(slot: EngineSlot, nurse: EngineNurse): Int {
+            val tier = nurse.upperCareer ?: return 1
+            val present = groupKey(slot)?.let(groups::get)?.takeIf { it.isNotEmpty() } ?: return 1
+            return if (tier in present) 2 else 0
+        }
 
         fun candidates(slot: EngineSlot): List<EngineNurse> = nurses.sortedWith(
             compareBy<EngineNurse>(
                 { slot.teamId != null && it.teamId != slot.teamId },
                 { (it.id to slot.date) in requestedOffs },
+                // Nights go to dedicated nurses first; Day and Evening to everyone else first.
+                { (slot.kind == ShiftKind.NIGHT) != it.dedicatedNight },
+                { n -> n.targetMinutes?.let { creditOf(n) + slotCredit(slot, n) > it } ?: false },
+                { careerKey(slot, it) },
+                { if (slot.weekend) weekends[it.id] ?: 0 else 0 },
+                { n -> n.targetMinutes?.let { creditOf(n) - it } ?: 0 },
                 { counts[it.id] ?: 0 },
                 { nights[it.id] ?: 0 },
                 { it.id.toString() },
@@ -225,7 +301,7 @@ class GenerationEngine(
             selected[slot.id] = nurseId
             placed[slot.id] = slot
             counts[nurseId] = (counts[nurseId] ?: 0) + 1
-            if (slot.kind == ShiftKind.NIGHT) nights[nurseId] = (nights[nurseId] ?: 0) + 1
+            count(slot, nurseId, +1)
         }
 
         fun unplace(slot: EngineSlot) {
@@ -233,12 +309,25 @@ class GenerationEngine(
             placed.remove(slot.id)
             byNurse[nurseId]?.removeIf { it.assignmentId == slot.id }
             counts[nurseId] = (counts[nurseId] ?: 1) - 1
-            if (slot.kind == ShiftKind.NIGHT) nights[nurseId] = (nights[nurseId] ?: 1) - 1
+            count(slot, nurseId, -1)
+        }
+
+        /** Soft-goal tallies of one shift; [initialCounts] already holds kept shifts, so shifts are counted in [place]. */
+        private fun count(slot: EngineSlot, nurseId: UUID, sign: Int) {
+            if (slot.kind == ShiftKind.NIGHT) nights[nurseId] = (nights[nurseId] ?: 0) + sign
+            if (slot.weekend) weekends[nurseId] = (weekends[nurseId] ?: 0) + sign
+            val nurse = nurseById[nurseId] ?: return
+            credit[nurseId] = (credit[nurseId] ?: 0) + sign * slotCredit(slot, nurse)
+            val tier = nurse.upperCareer ?: return
+            val key = groupKey(slot) ?: return
+            val tiers = groups.getOrPut(key) { mutableListOf() }
+            if (sign > 0) tiers += tier else tiers.remove(tier)
         }
     }
 
+
     companion object {
-        const val NAME = "HEURISTIC_V2"
+        const val NAME = "HEURISTIC_V3"
         const val DEFAULT_IMPROVEMENT_BUDGET = 2_000_000
         /** Rule checks between stop polls inside a phase. */
         const val POLL_EVERY = 64

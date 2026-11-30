@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS roster_rest_days (
     kind VARCHAR(3) NOT NULL CHECK (kind IN ('OF','SOF')),
     PRIMARY KEY (roster_id, nurse_id, rest_date)
 );
+-- A19b: an SOF that automatic placement suggested because the admin had entered none that month.
+ALTER TABLE roster_rest_days ADD COLUMN IF NOT EXISTS suggested BOOLEAN DEFAULT FALSE NOT NULL;
 
 -- A12: preferred days off. Ward-scoped (not per draft) so every draft and generation of the month reads them.
 -- Only CONFIRMED rows block assignment; SUBMITTED rows are preferences. Decided or withdrawn rows stay as history.

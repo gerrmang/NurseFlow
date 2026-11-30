@@ -630,7 +630,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val draft = newRoster("2026-11", LocalDate.parse("2026-11-12"), nightTypeId)
         val job = runGeneration(draft)
         assertEquals("PARTIAL", job.status)
-        assertEquals("HEURISTIC_V2", job.engine)
+        assertEquals("HEURISTIC_V3", job.engine)
         assertEquals(0, job.sourcePolicyRevision)
         val cause = job.unfilledSlots.single()
         assertEquals(draft.slots.single().slotId, cause.slotId)
@@ -757,6 +757,87 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val slots = service.getRoster(draft.rosterId, admin).slots
         assertEquals(second, slots.single { it.shiftTypeId == dayTypeId }.assignment?.nurseId)
         assertEquals(nurseId, slots.single { it.shiftTypeId == midTypeId }.assignment?.nurseId)
+    }
+
+    private fun addNurse(id: UUID, subject: String, pattern: String = "GENERAL") {
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,?,'WARD_MEMBER',TRUE)", wardId, subject)
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active,work_pattern) VALUES(?,?,?,?,'[]',TRUE,?)",
+            id, wardId, subject, "가상 $subject", pattern)
+    }
+
+    @Test
+    fun `career mix follows the team's manual order, not the hospital start month`() {
+        val team = staff.createTeam(wardId, "가상 A팀", null, admin).teamId
+        val ids = (1..4).map { UUID.fromString("00000000-0000-0000-0000-00000000000$it") }
+        jdbc.update("UPDATE nurses SET nurse_id=? WHERE nurse_id=?", ids[0], nurseId)
+        nurseId = ids[0]
+        (2..4).forEach { addNurse(ids[it - 1], "test-nurse-$it") }
+        // Manual order 1..4 follows the ids; by start month nurses 1 and 3 would be the upper half instead.
+        listOf("2010-01", "2020-01", "2011-01", "2021-01").forEachIndexed { i, start ->
+            jdbc.update("UPDATE nurses SET team_id=?,team_order=?,career_started_on=?,senior_eligible=TRUE WHERE nurse_id=?", team, i + 1, start, ids[i])
+        }
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.replaceRequirements(draft.rosterId, tag(draft), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(LocalDate.parse("2026-11-12"), dayTypeId, 2, emptyList(), team),
+        )), admin)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(setOf(ids[0], ids[2]), service.getRoster(draft.rosterId, admin).slots.mapNotNull { it.assignment?.nurseId }.toSet())
+        assertTrue(job.diagnostics.none { it.code == "CAREER_MIX_UNMET" })
+
+        // When the upper half cannot work Days, the two lower-half nurses alone on the shift are reported, softly.
+        jdbc.update("UPDATE nurses SET work_pattern='NIGHT_ONLY' WHERE nurse_id IN (?,?)", ids[0], ids[1])
+        val again = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", again.status, again.diagnostics.toString())
+        assertEquals(setOf(ids[2], ids[3]), service.getRoster(draft.rosterId, admin).slots.mapNotNull { it.assignment?.nurseId }.toSet())
+        val mix = again.diagnostics.single { it.code == "CAREER_MIX_UNMET" }
+        assertEquals("SOFT", mix.severity)
+        assertEquals(LocalDate.parse("2026-11-12"), mix.affectedDate)
+    }
+
+    @Test
+    fun `a general nurse with six Nights gets a suggested SOF unless the admin entered one`() {
+        // Only explicit rest days end a run of work days, so the limit is lifted to isolate the SOF behaviour.
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
+        val nights = listOf(2, 4, 6, 9, 11, 13).map { LocalDate.of(2026, 11, it) }
+        val draft = newRoster("2026-11", nights, nightTypeId)
+        val job = runGeneration(draft)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        var rests = service.listRestDays(draft.rosterId, admin)
+        // A target day right after a Night: Tuesday 3 November.
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 3), RestDayKind.SOF, suggested = true)), rests.items)
+        assertEquals(listOf(LocalDate.of(2026, 11, 3)), job.diagnostics.filter { it.code == "SOF_SUGGESTED" }.map { it.affectedDate })
+
+        // Generating again replaces the suggestion instead of adding a second one.
+        runGeneration(service.getRoster(draft.rosterId, admin))
+        rests = service.listRestDays(draft.rosterId, admin)
+        assertEquals(1, rests.items.size)
+        assertTrue(rests.items.single().suggested)
+
+        // Saving the list unchanged keeps the mark; an SOF the admin puts in instead stops further suggestions.
+        val current = service.getRoster(draft.rosterId, admin)
+        service.replaceRestDays(draft.rosterId, tag(current), rests.items.map { it.copy(suggested = false) }, admin)
+        assertTrue(service.listRestDays(draft.rosterId, admin).items.single().suggested)
+        val saved = service.getRoster(draft.rosterId, admin)
+        service.replaceRestDays(draft.rosterId, tag(saved), listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF)), admin)
+        val adminOwned = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertTrue(adminOwned.diagnostics.none { it.code == "SOF_SUGGESTED" })
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF)), service.listRestDays(draft.rosterId, admin).items)
+    }
+
+    @Test
+    fun `a Night-dedicated nurse takes the month's 15 Nights before a general nurse`() {
+        // Sorting first by id, the general nurse would otherwise get every other Night.
+        val dedicated = UUID.fromString("ffffffff-0000-0000-0000-000000000009")
+        addNurse(dedicated, "test-nurse-night", "NIGHT_ONLY")
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
+        val nights = (0 until 15).map { LocalDate.of(2026, 11, 1 + 2 * it) }
+        val draft = newRoster("2026-11", nights, nightTypeId)
+        val job = runGeneration(draft)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(setOf(dedicated), service.getRoster(draft.rosterId, admin).slots.map { it.assignment?.nurseId }.toSet())
+        assertTrue(job.diagnostics.none { it.code == "DEDICATED_NIGHT_SHORTFALL" })
+        assertTrue(job.diagnostics.none { it.code == "SOF_SUGGESTED" }, "a dedicated nurse needs no SOF")
     }
 
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =

@@ -164,6 +164,77 @@ class GenerationEngineTest {
         }
     }
 
+    @Test
+    fun `fills up to a 168-hour target and no further while someone else is still short`() {
+        // 21 target days x 480 minutes = 168 hours. Nurse 1 already has two leave days credited.
+        val target = 168 * 60
+        val nurses = listOf(
+            EngineNurse(id(1), null, targetMinutes = target, initialCreditMinutes = 2 * 480),
+            EngineNurse(id(2), null, targetMinutes = target),
+            EngineNurse(id(3), null, targetMinutes = target),
+        )
+        val slots = (1..30).flatMap { day -> (0..1).map { slot(day * 10 + it, day, ShiftKind.DAY, "07:00", "15:00").copy(creditMinutes = 480) } } +
+            slot(999, 31, ShiftKind.DAY, "07:00", "15:00").copy(creditMinutes = 480)
+        val result = GenerationEngine(realCheck(maxDays = 31)).run(EngineInput(slots, nurses, emptyList()))
+
+        assertEquals(61, result.selected.size)
+        val shifts = result.selected.values.groupingBy { it }.eachCount()
+        assertEquals(mapOf(id(1) to 19, id(2) to 21, id(3) to 21), shifts)
+        nurses.forEach { assertEquals(target, it.initialCreditMinutes + 480 * shifts.getValue(it.id), "${it.id}") }
+    }
+
+    @Test
+    fun `weekend shifts are spread evenly before total shifts`() {
+        val a = EngineNurse(id(1), null)
+        val b = EngineNurse(id(2), null)
+        // January 2027: 2, 9 are Saturdays and 3, 10 Sundays.
+        val weekend = listOf(2, 3, 9, 10).mapIndexed { i, day -> slot(i, day, ShiftKind.DAY, "07:00", "15:00").copy(weekend = true) }
+        val input = EngineInput(weekend, listOf(a, b), emptyList(), initialCounts = mapOf(a.id to 10))
+        val result = GenerationEngine(realCheck(maxDays = 31)).run(input)
+        assertEquals(mapOf(a.id to 2, b.id to 2), result.selected.values.groupingBy { it }.eachCount())
+        // Without the weekend flag the fewer-shifts rule gives every one of them to nurse 2.
+        val plain = GenerationEngine(realCheck(maxDays = 31)).run(input.copy(slots = weekend.map { it.copy(weekend = false) }))
+        assertEquals(mapOf(b.id to 4), plain.selected.values.groupingBy { it }.eachCount())
+    }
+
+    @Test
+    fun `a Night-dedicated nurse gets the month's 15 Nights and general nurses the Days`() {
+        val dedicated = EngineNurse(id(1), null, dedicatedNight = true)
+        val general = EngineNurse(id(2), null)
+        val nights = (0 until 15).map { slot(it, 1 + 2 * it, ShiftKind.NIGHT, "22:00", "07:00") }
+        val days = listOf(slot(100, 2, ShiftKind.DAY, "07:00", "15:00"), slot(101, 30, ShiftKind.DAY, "07:00", "15:00"))
+        val result = GenerationEngine(realCheck(maxDays = 31)).run(EngineInput(nights + days, listOf(general, dedicated), emptyList()))
+
+        assertEquals(nights.associate { it.id to dedicated.id } + days.associate { it.id to general.id }, result.selected)
+    }
+
+    @Test
+    fun `a shift group mixes the upper and lower half of the team order`() {
+        val team = id(500)
+        val nurses = listOf(true, true, false, false).mapIndexed { i, upper -> EngineNurse(id(i + 1), team, upperCareer = upper) }
+        val group = (0..1).map { slot(it, 5, ShiftKind.DAY, "07:00", "15:00").copy(teamId = team, shiftTypeId = id(600)) }
+        val mixed = GenerationEngine(realCheck()).run(EngineInput(group, nurses, emptyList()))
+        assertEquals(setOf(id(1), id(3)), mixed.selected.values.toSet())
+        // Without tiers the id order alone would put the two upper nurses together.
+        val plain = GenerationEngine(realCheck()).run(EngineInput(group, nurses.map { it.copy(upperCareer = null) }, emptyList()))
+        assertEquals(setOf(id(1), id(2)), plain.selected.values.toSet())
+    }
+
+    @Test
+    fun `the SOF a nurse will get counts toward their target once they reach the SOF Nights`() {
+        val target = 3 * 480
+        // Nurse 1 reaches the threshold with its first Night; the suggested SOF then fills the rest of its target.
+        val sof = EngineNurse(id(1), null, targetMinutes = target, sofNightThreshold = 1, anticipatedSofMinutes = 2 * 480)
+        // Nurse 2 is only one shift short, so without the SOF nurse 1 would look shorter and take the Day too.
+        val other = EngineNurse(id(2), null, targetMinutes = target, initialCreditMinutes = 2 * 480)
+        val slots = listOf(
+            slot(1, 4, ShiftKind.NIGHT, "22:00", "07:00").copy(creditMinutes = 480),
+            slot(2, 8, ShiftKind.DAY, "07:00", "15:00").copy(creditMinutes = 480),
+        )
+        val result = GenerationEngine(realCheck(maxDays = 31)).run(EngineInput(slots, listOf(sof, other), emptyList()))
+        assertEquals(mapOf(slots[0].id to sof.id, slots[1].id to other.id), result.selected)
+    }
+
     private fun assertNoViolations(input: EngineInput, check: PlacementCheck, selected: Map<UUID, UUID>) {
         val slots = input.slots.associateBy { it.id }
         val byNurse = selected.entries.groupBy({ it.value }, { slots.getValue(it.key) })
