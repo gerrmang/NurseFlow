@@ -309,6 +309,8 @@ CREATE TABLE IF NOT EXISTS ward_policy_revisions (
 
 -- A8: set on DRAFT rosters whose shift types changed after their slots were created.
 ALTER TABLE rosters ADD COLUMN IF NOT EXISTS needs_revalidation BOOLEAN DEFAULT FALSE NOT NULL;
+-- A17: the published roster a revision draft was copied from.
+ALTER TABLE rosters ADD COLUMN IF NOT EXISTS base_roster_id UUID;
 
 -- A8: a slot keeps the code and kind of its shift type as created, like its start and end, so editing the type
 -- never rewrites a published roster or the rest rules checked against it. DRAFT slots follow type edits.

@@ -46,12 +46,39 @@ class RosterJdbcRepository(
             Int::class.java, wardId, month,
         ) ?: 0) > 0
 
-    fun insertRoster(id: UUID, wardId: UUID, month: String) {
+    /**
+     * A17: a revision draft names the published roster it was copied from ([baseRosterId]) and starts above its
+     * revision, so the month's published revisions keep increasing.
+     */
+    fun insertRoster(id: UUID, wardId: UUID, month: String, revision: Int = 1, baseRosterId: UUID? = null) {
         jdbc.update(
-            "INSERT INTO rosters(roster_id,ward_id,roster_month,status,active,revision) VALUES(?,?,?,'DRAFT',FALSE,1)",
-            id, wardId, month,
+            "INSERT INTO rosters(roster_id,ward_id,roster_month,status,active,revision,base_roster_id) VALUES(?,?,?,'DRAFT',FALSE,?,?)",
+            id, wardId, month, revision, baseRosterId,
         )
     }
+
+    /**
+     * Copies every slot of [source] (demand and placement, locks included) into the draft [target] under new ids.
+     * Draft slots follow their shift type's current code and kind, like any other draft slot.
+     */
+    fun copySlots(source: UUID, target: UUID) {
+        jdbc.update(
+            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,
+                    required_qualifications,nurse_id,locked,team_id,senior_required)
+                SELECT RANDOM_UUID(),?,s.shift_date,s.shift_type_id,t.code,t.kind,s.starts_at,s.ends_at,
+                    s.required_qualifications,s.nurse_id,s.locked,s.team_id,s.senior_required
+                FROM roster_slots s JOIN shift_types t ON t.shift_type_id=s.shift_type_id WHERE s.roster_id=?""",
+            target, source,
+        )
+    }
+
+    /** Every roster of the month ever published, the active one included, newest first. */
+    fun publishedHistory(wardId: UUID, month: String): List<DbRoster> = jdbc.query(
+        """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
+            WHERE r.ward_id=? AND r.roster_month=? AND r.status='PUBLISHED'
+            ORDER BY r.published_at DESC, r.revision DESC""",
+        { rs, _ -> mapRoster(rs) }, wardId, month,
+    )
 
     fun activePublished(wardId: UUID, month: String): DbRoster? = jdbc.query(
         """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
@@ -496,6 +523,8 @@ class RosterJdbcRepository(
         ZoneId.of(rs.getString("time_zone")),
         rs.getString("published_at")?.let(Instant::parse), rs.getString("confirmed_by"),
         rs.getBoolean("needs_revalidation"),
+        rs.getObject("base_roster_id", UUID::class.java),
+        rs.getBoolean("active"),
     )
 
     private fun mapAbsence(rs: ResultSet) = DbAbsence(

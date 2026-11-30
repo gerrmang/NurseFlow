@@ -1241,7 +1241,9 @@ export interface paths {
         /**
          * 월간 draft 생성
          * @description 같은 ward/month에 유효한 draft가 있으면 기존 draft를 덮지 않고 conflict를 반환한다.
-         *     같은 달에 활성 공개본이 있으면 새 수정 초안에 공개본의 휴식일을 복사한다.
+         *     A17(결정 사항 18): 같은 달에 활성 공개본이 있으면 관리자가 만드는 새 초안은 수정 초안이다. 공개본의 근무 칸(수요)과 배치·고정 여부,
+         *     승인 휴가·반차, 휴식일을 복사해 시작하고, revision은 공개본 revision보다 큰 값에서 시작한다. 공개본은 수정 초안이 확정될 때까지 그대로 유지된다.
+         *     초안 칸은 근무 유형의 현재 코드·종류를 따른다.
          */
         post: operations["createRoster"];
         delete?: never;
@@ -1517,6 +1519,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/rosters/{rosterId}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 수정 초안의 영향 범위 (A17)
+         * @description 수정 초안을 복사해 온 공개본과 비교해 배정 간호사가 달라진 근무(날짜·근무 유형별)와,
+         *     지금 필수 규칙에 어긋나는 초안 배정(공개 뒤 승인된 휴가, 확정 희망 오프, 비활성화, 정책 변경 등)을 돌려준다.
+         *     changedDates와 affectedNurses는 두 목록을 합친 것이다. 첫 초안처럼 비교할 공개본이 없으면 baseRevision은 null이고 changes는 비어 있다.
+         *     관리자 전용 조회이며 부재 사유는 응답하지 않는다.
+         */
+        get: operations["getDraftChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rosters/{rosterId}/generation-precheck": {
         parameters: {
             query?: never;
@@ -1761,6 +1788,77 @@ export interface paths {
          *     응답은 이 사용자에게 배정된 공개 근무만 포함하며 부재 기록/사유는 포함하지 않는다.
          */
         get: operations["getMyPublishedCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wards/{wardId}/published-rosters/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: components["parameters"]["WardId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 월 공개 이력 (A17)
+         * @description 그 달에 공개됐던 근무표 revision을 최근 것부터 돌려준다. current=true가 지금 효력이 있는 공개본이다.
+         *     초안과 근무 내용은 포함하지 않는다. 병동 구성원이면 조회할 수 있고, 공개 이력이 없으면 빈 목록이다.
+         */
+        get: operations["getPublishedRosterHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wards/{wardId}/published-rosters/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: components["parameters"]["WardId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 직전 공개본과 병동 전체 비교 (A17)
+         * @description 지금 공개본과 바로 앞 공개본만 비교한다(결정 사항 17). 배정 간호사가 달라진 근무(날짜·근무 유형별)만 돌려주며
+         *     before·after에는 그 근무의 전후 간호사 전체가 들어간다. 공개본끼리만 비교하고 초안, 승인 부재와 사유, 휴식일은 응답하지 않는다.
+         *     첫 공개라 비교할 앞 공개본이 없으면 previousRevision은 null이고 changes는 비어 있다. 공개본이 없으면 404 PUBLISHED_ROSTER_NOT_FOUND.
+         *     병동 전체 보기 권한이 필요하다.
+         */
+        get: operations["getPublishedWardChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wards/{wardId}/published-rosters/mine/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: components["parameters"]["WardId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 직전 공개본과 본인 일정 비교 (A17)
+         * @description 로그인한 간호사 본인의 근무가 달라진 날만 돌려준다. 날짜마다 앞 공개본(before)과 지금 공개본(after)의 본인 근무가 들어간다.
+         *     비교 기준과 비노출 항목은 병동 전체 비교와 같다. 간호사 기록과 연결되지 않은 계정은 NURSE_IDENTITY_REQUIRED.
+         */
+        get: operations["getMyPublishedChanges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2903,6 +3001,85 @@ export interface components {
             startsAt: string;
             /** Format: date-time */
             endsAt: string;
+        };
+        PublishedRevisionHistory: {
+            /** Format: uuid */
+            wardId: string;
+            month: string;
+            items: components["schemas"]["PublishedRevision"][];
+        };
+        PublishedRevision: {
+            revision: number;
+            /** Format: date-time */
+            publishedAt: string;
+            /** @description 지금 효력이 있는 공개본이면 true */
+            current: boolean;
+        };
+        ChangeNurse: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName?: string | null;
+        };
+        ShiftChange: {
+            /** Format: date */
+            date: string;
+            /** Format: uuid */
+            shiftTypeId: string;
+            shiftCode: string;
+            /** @description 비교 기준(앞 공개본 또는 초안의 원본 공개본)에서 이 근무를 맡은 간호사 전체 */
+            before: components["schemas"]["ChangeNurse"][];
+            /** @description 지금(새 공개본 또는 수정 초안) 이 근무를 맡은 간호사 전체 */
+            after: components["schemas"]["ChangeNurse"][];
+        };
+        PublishedWardChanges: {
+            /** Format: uuid */
+            wardId: string;
+            month: string;
+            timeZone: string;
+            revision: number;
+            previousRevision?: number | null;
+            changedDates: string[];
+            changes: components["schemas"]["ShiftChange"][];
+        };
+        PersonalChange: {
+            /** Format: date */
+            date: string;
+            before: components["schemas"]["PersonalAssignment"][];
+            after: components["schemas"]["PersonalAssignment"][];
+        };
+        PublishedPersonalChanges: {
+            /** Format: uuid */
+            wardId: string;
+            month: string;
+            timeZone: string;
+            revision: number;
+            previousRevision?: number | null;
+            changes: components["schemas"]["PersonalChange"][];
+        };
+        AffectedAssignment: {
+            /** Format: uuid */
+            slotId: string;
+            /** Format: date */
+            date: string;
+            /** Format: uuid */
+            shiftTypeId: string;
+            shiftCode: string;
+            /** Format: uuid */
+            nurseId: string;
+            displayName?: string | null;
+            violations: components["schemas"]["RuleDiagnostic"][];
+        };
+        DraftChanges: {
+            /** Format: uuid */
+            rosterId: string;
+            revision: number;
+            /** @description 수정 초안이 복사해 온 공개본의 revision. 비교할 공개본이 없으면 null */
+            baseRevision?: number | null;
+            changedDates: string[];
+            /** @description 배정이 달라졌거나 지금 규칙에 어긋나는 배정이 있는 간호사 */
+            affectedNurses: components["schemas"]["ChangeNurse"][];
+            changes: components["schemas"]["ShiftChange"][];
+            affectedAssignments: components["schemas"]["AffectedAssignment"][];
         };
         HospitalSearchPage: {
             items: components["schemas"]["HospitalCandidate"][];
@@ -6645,6 +6822,31 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getDraftChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 수정 초안의 변경과 영향 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftChanges"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getGenerationPrecheck: {
         parameters: {
             query?: never;
@@ -6912,6 +7114,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublishedPersonalCalendar"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getPublishedRosterHistory: {
+        parameters: {
+            query: {
+                month: string;
+            };
+            header?: never;
+            path: {
+                wardId: components["parameters"]["WardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 월 공개 이력 (A17) */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedRevisionHistory"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getPublishedWardChanges: {
+        parameters: {
+            query: {
+                month: string;
+            };
+            header?: never;
+            path: {
+                wardId: components["parameters"]["WardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 직전 공개본과 병동 전체 비교 (A17) */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedWardChanges"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyPublishedChanges: {
+        parameters: {
+            query: {
+                month: string;
+            };
+            header?: never;
+            path: {
+                wardId: components["parameters"]["WardId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 직전 공개본과 본인 일정 비교 (A17) */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedPersonalChanges"];
                 };
             };
             401: components["responses"]["Unauthorized"];
