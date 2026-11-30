@@ -26,8 +26,9 @@ export class PublishedRosterStore {
   private state: RosterState
   private ticket = 0
   private listeners = new Set<() => void>()
-  constructor(private wardId: string, private api: PublishedRosterApi, private memberships: Pick<NurseFlowApi, 'getWards'>, now = new Date()) {
-    this.state = { month: `${now.getFullYear().toString().padStart(4, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}`, mode: null, ward: null, status: 'loading', result: null, error: null }
+  constructor(private wardId: string, private api: PublishedRosterApi, private memberships: Pick<NurseFlowApi, 'getWards'>, now = new Date(), initialMonth?: string | null) {
+    const current = `${now.getFullYear().toString().padStart(4, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}`
+    this.state = { month: initialMonth && validMonth(initialMonth) ? initialMonth : current, mode: null, ward: null, status: 'loading', result: null, error: null }
   }
   getState = () => this.state
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }

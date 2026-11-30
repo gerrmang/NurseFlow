@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { createPublishedRosterApi, type WardCalendar } from '../api/publishedRosterApi'
 import { errorMessage } from '../messages'
 import { monthDates, shiftTime } from '../roster/calendar'
@@ -11,7 +11,9 @@ import rosterIcon from '../assets/nav-roster.svg'
 
 export function PublishedRosterPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
-  const [store] = useState(() => new PublishedRosterStore(wardId, createPublishedRosterApi((path, init) => manager.authorizedFetch(path, init)), manager.api))
+  // `?month=YYYY-MM` opens a given month, e.g. the one just published from the draft page.
+  const [params] = useSearchParams()
+  const [store] = useState(() => new PublishedRosterStore(wardId, createPublishedRosterApi((path, init) => manager.authorizedFetch(path, init)), manager.api, new Date(), params.get('month')))
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const [selectedDates, setSelectedDates] = useState<Record<string, string>>({})
   useEffect(() => { void store.load(); return store.stop }, [store])
