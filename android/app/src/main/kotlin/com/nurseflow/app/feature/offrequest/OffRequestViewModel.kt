@@ -110,10 +110,13 @@ class OffRequestViewModel(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             if (valid() && mine == ticket) {
+                val before = mutable.value
                 val text = failure(e)
-                // failure() may already have replaced the state with a final denied one. Writing again here could land
-                // after the screen was left and re-entered (this runs on the response thread), wiping the next load.
-                if (!mutable.value.forbidden && valid() && mine == ticket)
+                // Skip only when this failure just replaced the state with a final denied one (it already ends loading).
+                // Writing again could land after the screen was left and re-entered, wiping the next load. A denial left
+                // over from an earlier read must not block ending this read's loading.
+                val deniedNow = mutable.value.forbidden && mutable.value !== before
+                if (!deniedNow && valid() && mine == ticket)
                     mutable.value = mutable.value.copy(loading = false, stale = true, notice = text + if ((e as? ApiException)?.code == "NURSE_IDENTITY_REQUIRED") "" else " 최신 목록을 다시 불러와 주세요.")
             }
             false

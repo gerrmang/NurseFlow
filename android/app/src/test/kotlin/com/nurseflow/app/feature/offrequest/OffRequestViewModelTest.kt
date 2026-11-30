@@ -269,6 +269,12 @@ class OffRequestViewModelTest {
         gate.complete(Unit); yield()
         assertTrue(vm.state.value.editable)
     }
+    @Test fun failedReloadAfterDenialEndsLoading() {
+        val vm = open(); api.listRead = { throw ApiException(403, "WARD_ADMIN_REQUIRED", "fixed") }; vm.reload()
+        assertTrue(vm.state.value.forbidden); assertFalse(vm.state.value.loading)
+        api.listRead = {}; accessRead = { throw java.io.IOException() }; vm.reload()
+        assertFalse(vm.state.value.loading); assertTrue(vm.state.value.forbidden); assertNull(vm.state.value.data)
+    }
     @Test fun mixedMonthAndDuplicateIdsFailClosed() {
         api.rows = listOf(FakeOffApi.row(), FakeOffApi.row()); val vm = model(); vm.activate(); assertTrue(vm.state.value.stale); assertNull(vm.state.value.data)
     }
