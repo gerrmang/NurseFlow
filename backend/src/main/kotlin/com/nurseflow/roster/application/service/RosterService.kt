@@ -498,13 +498,12 @@ class RosterService(
             }
         }
         // The SOF days the last run suggested are replaced by this one, so they do not block placement. A suggested
-        // SOF that a locked shift kept by this run relies on (e.g. it ends a run of work days) stays: each one is
-        // dropped only when the kept shifts remain valid without it.
+        // SOF that what stays relies on (a locked shift, or a run of work across neighbouring published months)
+        // is kept: each one is dropped only when every hard rule over what stays still holds without it.
         val suggestedRests = repo.restDays(roster.id).filter { it.suggested }
             .sortedWith(compareBy({ it.date }, { it.nurseId.toString() }))
-        val lockedNurses = preserved.mapNotNull { it.nurseId }.toSet()
-        val dropped = suggestedRests.filter { it.nurseId !in lockedNurses }.toMutableSet()
-        for (rest in suggestedRests.filter { it.nurseId in lockedNurses }) {
+        val dropped = mutableSetOf<RosterRestDay>()
+        for (rest in suggestedRests) {
             val trial = dropped + rest
             if (preservedViolations(loadValidationContext(roster, allSlots, droppedRest = trial)).isEmpty()) dropped += rest
         }
@@ -817,12 +816,16 @@ class RosterService(
         val dedicated: Set<UUID> = nightTerms.list(roster.wardId)
             .filter { it.status != NightDedicatedTermStatus.CANCELLED && it.covers(month) }.map { it.nurseId }.toSet() +
             nurseList.filter { it.workPattern == WorkPattern.NIGHT_ONLY }.map { it.id }
-        /**
-         * SOF days per nurse that stay through this run: admin-entered ones and suggested ones a locked shift still
-         * needs. A suggestion is made only for a nurse with none (decision 16).
-         */
-        val adminSof: Map<UUID, Int> = repo.restDays(roster.id).filter { it.kind == RestDayKind.SOF && (it.nurseId to it.date) !in dropped }
-            .groupingBy { it.nurseId }.eachCount()
+        private val keptSof = repo.restDays(roster.id).filter { it.kind == RestDayKind.SOF && (it.nurseId to it.date) !in dropped }
+
+        /** Admin-entered SOF days per nurse: a nurse with any gets no suggestion (decision 16). */
+        val adminSof: Map<UUID, Int> = keptSof.filter { !it.suggested }.groupingBy { it.nurseId }.eachCount()
+
+        /** Suggested SOF days this run keeps because what stays needs them; they count toward the policy's days. */
+        val keptSuggestedSof: Map<UUID, Int> = keptSof.filter { it.suggested }.groupingBy { it.nurseId }.eachCount()
+
+        /** SOF days still to suggest for a nurse who reaches the SOF Nights. */
+        fun sofToSuggest(nurseId: UUID): Int = maxOf(0, nightPolicy.sofDays - (keptSuggestedSof[nurseId] ?: 0))
         // Declared before [nurses], whose initializer reads them through sofCreditDates.
         private val absences = (repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month)).groupBy { it.nurseId }
         private val restDates = repo.restDays(roster.id).filter { (it.nurseId to it.date) !in dropped }.groupBy({ it.nurseId }, { it.date })
@@ -831,7 +834,7 @@ class RosterService(
         val upperCareer: Map<UUID, Boolean> = careerTiers(roster.wardId)
         val nurses: List<EngineNurse> = nurseList.map { n ->
             val base = hours.nurses[n.id]
-            val needsSuggestion = n.id !in dedicated && nightPolicy.sofDays > 0 && (adminSof[n.id] ?: 0) == 0
+            val needsSuggestion = n.id !in dedicated && sofToSuggest(n.id) > 0 && (adminSof[n.id] ?: 0) == 0
             EngineNurse(
                 n.id, n.teamId,
                 upperCareer = upperCareer[n.id],
@@ -841,7 +844,7 @@ class RosterService(
                 dedicatedNight = n.id in dedicated,
                 sofNightThreshold = if (needsSuggestion) nightPolicy.sofNightThreshold else null,
                 anticipatedSofMinutes = if (needsSuggestion) hours.policy.sofCreditMinutes else 0,
-                sofDays = nightPolicy.sofDays,
+                sofDays = sofToSuggest(n.id),
                 sofCreditDates = if (needsSuggestion) sofCreditDates(n.id) else null,
             )
         }
@@ -914,9 +917,10 @@ class RosterService(
                 day !in worked && day !in rested && (nurse.id to day) !in confirmed &&
                     absences[nurse.id].orEmpty().none { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) }
             }
+            val need = soft.sofToSuggest(nurse.id)
             val picked = free.sortedWith(compareBy({ it in soft.hours.target.restDates }, { it.minusDays(1) !in nightDates }, { it }))
-                .take(policy.sofDays)
-            if (picked.size < policy.sofDays) failed += nurse.id
+                .take(need)
+            if (picked.size < need) failed += nurse.id
             picked.forEach { suggestions += RosterRestDay(nurse.id, it, RestDayKind.SOF, suggested = true) }
         }
         val diagnostics = suggestions.groupingBy { it.date }.eachCount().toSortedMap().map { (date, count) ->

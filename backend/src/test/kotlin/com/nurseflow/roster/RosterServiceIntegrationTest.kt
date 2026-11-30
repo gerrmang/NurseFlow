@@ -224,7 +224,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
     @BeforeEach
     fun setup() {
         listOf("mutation_replays", "generation_jobs", "approved_absences", "roster_slots", "roster_confirmation_items", "roster_confirmations", "rosters",
-            "shift_types", "staff_adjustments", "off_requests", "cross_team_support_allowances", "nurses", "ward_memberships", "audit_events", "ward_policy_revisions", "ward_teams", "wards")
+            "ward_night_policies", "shift_types", "staff_adjustments", "off_requests", "cross_team_support_allowances", "nurses", "ward_memberships", "audit_events", "ward_policy_revisions", "ward_teams", "wards")
             .forEach { jdbc.update("DELETE FROM $it") }
         wardId = UUID.randomUUID()
         nurseId = UUID.randomUUID()
@@ -874,6 +874,47 @@ class RosterServiceIntegrationTest @Autowired constructor(
         assertEquals("COMPLETED", job.status, job.diagnostics.toString())
         assertEquals(1, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
         assertEquals(1, service.listRestDays(draft.rosterId, admin).items.count { it.suggested })
+    }
+
+    @Test
+    fun `a kept suggested SOF does not stop the rest of the policy's SOF days being suggested`() {
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=3 WHERE ward_id=?", wardId)
+        jdbc.update("""INSERT INTO ward_night_policies(ward_id,sof_night_threshold,sof_days,dedicated_headcount,dedicated_rotation_months,
+            dedicated_min_nights,updated_by,updated_at) VALUES(?,6,2,2,3,15,?,?)""", wardId, admin, Instant.now().toString())
+        val draft = newRoster("2026-11", listOf(1, 2, 3, 5, 6, 7).map { LocalDate.of(2026, 11, it) }, nightTypeId)
+        // The last run suggested the 4th (which the locked Nights need) and the 9th (which they do not).
+        listOf("2026-11-04", "2026-11-09").forEach {
+            jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+                draft.rosterId, nurseId, java.sql.Date.valueOf(it))
+        }
+        jdbc.update("UPDATE roster_slots SET nurse_id=?,locked=TRUE WHERE roster_id=?", nurseId, draft.rosterId)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin), preserveLocked = true)
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        val sof = service.listRestDays(draft.rosterId, admin).items.filter { it.kind == RestDayKind.SOF }
+        assertEquals(2, sof.size, sof.toString())
+        assertTrue(sof.all { it.suggested })
+        assertTrue(sof.any { it.date == LocalDate.of(2026, 11, 4) })
+        assertEquals(1, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
+    }
+
+    @Test
+    fun `a suggested SOF that splits work across published neighbouring months is kept`() {
+        fun publish(month: String, days: List<Int>) {
+            val roster = newRoster(month, days.map { LocalDate.parse("$month-%02d".format(it)) }, dayTypeId)
+            jdbc.update("UPDATE roster_slots SET nurse_id=? WHERE roster_id=?", nurseId, roster.rosterId)
+            val current = service.getRoster(roster.rosterId, admin)
+            service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+        }
+        publish("2026-10", listOf(29, 30, 31))
+        publish("2026-12", listOf(1, 2, 3))
+        val draft = newRoster("2026-11", LocalDate.of(2026, 11, 25), dayTypeId)
+        // Without a rest day in November, the three October and three December Days would form one run of six.
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'SOF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-20"))
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF, suggested = true)),
+            service.listRestDays(draft.rosterId, admin).items)
     }
 
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =
