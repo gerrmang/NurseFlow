@@ -141,6 +141,12 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
     finished_at VARCHAR(40)
 );
 CREATE INDEX IF NOT EXISTS ix_generation_jobs_roster ON generation_jobs(roster_id, status);
+-- A19a: ward policy revision when the job was accepted, the engine that placed it, and per-slot unfilled causes.
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS source_policy_revision INT;
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS engine VARCHAR(40);
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS unfilled_json CLOB;
+-- A19a: fingerprint of the generation input that does not move the draft revision (nurses, off requests, neighbours).
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS source_input_hash VARCHAR(64);
 
 -- ── Identity: Kakao OIDC users and NurseFlow sessions ──
 CREATE TABLE IF NOT EXISTS users (

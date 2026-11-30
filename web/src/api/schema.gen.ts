@@ -1573,6 +1573,14 @@ export interface paths {
          *     선임 부족 등 알림 항목은 생성을 막지 않는다.
          *     작업이 대기하는 동안 필수 항목이 사라지면(예: 마지막 편성 대상 간호사 비활성화) 실행 단계에서 병동 잠금 아래 다시 검사해
          *     작업을 FAILED로 끝내고(diagnostics에 SETUP_<항목 키>) 기존 배정을 지우지 않는다.
+         *     A19a: 배치는 서비스와 분리된 결정적 엔진(HEURISTIC_V2)이 한다. 같은 근무표 revision·정책 revision·설정이면 같은 결과다.
+         *     1단계는 날짜·시작 시각·선임 칸 우선 순서의 탐욕 배치(팀 소속 우선, 미확정 희망 오프는 뒤로, 배정 수·Night 수 적은 순)이고,
+         *     2단계 국소 개선은 빈 칸마다 "이미 배치된 간호사 한 명을 빈 칸으로 옮기고 그가 비운 칸을 다른 간호사로 채우는" 교환을 찾아
+         *     채운 칸 수가 늘 때만 적용한다. 그래서 1단계보다 적게 채우는 일은 없다. 모든 배치는 수동 배정과 같은 필수 규칙 판정을 거친다.
+         *     접수 때 근무표 revision과 병동 정책 revision, 편성 입력(편성 대상 간호사의 활성·팀·선임·자격·근무 형태, 확정 희망 오프와 마감 전 제출 희망 오프, 그 달 팀 간 지원 허용, 인접 월 게시 근무표)의 지문을 기록한다.
+         *     지문은 편성이 실제로 읽는 조회와 같은 조건으로 만들고, 목록 경계를 보존하는 JSON으로 직렬화한다. 그래서 편성에 반영되지 않는 마감 후 희망 오프는 대기 작업을 중단시키지 않는다.
+         *     실행 단계에서 어느 하나라도 바뀌었으면 배정을 바꾸지 않고 FAILED로 끝난다(diagnostics에 STALE_ROSTER_REVISION, STALE_POLICY_REVISION 또는 STALE_GENERATION_INPUT).
+         *     제한 시간은 배치를 마친 직후에도 다시 확인해, 그때 넘었으면 모든 칸을 채웠어도 TIMED_OUT으로 기록한다.
          */
         post: operations["startGeneration"];
         delete?: never;
@@ -2717,10 +2725,59 @@ export interface components {
             resultRosterRevision?: number;
             staffing?: components["schemas"]["StaffingSummary"];
             diagnostics?: components["schemas"]["RuleDiagnostic"][];
+            /**
+             * @description A19a. 작업을 접수할 때의 병동 정책 revision. 실행 단계에서 정책 revision이 달라졌으면 배정을 바꾸지 않고
+             *     FAILED(diagnostics에 STALE_POLICY_REVISION)로 끝난다. A19a 이전에 만든 작업은 null이다.
+             */
+            sourcePolicyRevision?: number | null;
+            /**
+             * @description A19a. 배치에 쓴 엔진 이름. HEURISTIC_V2는 결정적 휴리스틱(날짜순 탐욕 배치 뒤 국소 개선)이며 같은 입력이면 같은 결과를 낸다.
+             *     A19a 이전 작업이나 배치 전에 끝난 작업(대기·실행 중·FAILED·CANCELLED)은 null이다.
+             * @enum {string|null}
+             */
+            engine?: "HEURISTIC_V2" | null;
+            /**
+             * @description A19a. 자동배치가 끝난 뒤 비어 있는 칸마다 원인 진단. 끝난 작업(COMPLETED·PARTIAL·TIMED_OUT)만 채우고, 그 밖에는 빈 배열이다.
+             *     관리자 전용 응답이며 간호사 이름·부재 사유는 담지 않고 원인별 간호사 수만 준다. 날짜·시작 시각·칸 id 순이다.
+             */
+            unfilledSlots?: components["schemas"]["GenerationUnfilledSlot"][];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             finishedAt?: string;
+        };
+        GenerationUnfilledSlot: {
+            /** Format: uuid */
+            slotId: string;
+            /** Format: date */
+            date: string;
+            /** Format: uuid */
+            shiftTypeId: string;
+            shiftCode: string;
+            /** Format: uuid */
+            teamId?: string | null;
+            seniorRequired: boolean;
+            /** @description 이 칸을 검토한 편성 가능 간호사 수(활성·편성 대상 전원). */
+            candidateCount: number;
+            /**
+             * @description 대표 원인. blockers에서 간호사 수가 가장 많은 코드이며 같으면 아래 순서가 앞선 코드다.
+             *     NO_ACTIVE_NURSES(편성 가능 간호사 0명), NOT_ATTEMPTED(제한 시간·취소로 검토하지 못함), QUALIFICATION_MISSING, SENIOR_REQUIRED,
+             *     CROSS_TEAM_NOT_ALLOWED, SHIFT_KIND_NOT_ALLOWED, APPROVED_LEAVE_OVERLAP, APPROVED_HALF_DAY_OVERLAP, CONFIRMED_OFF_REQUEST,
+             *     REST_DAY_ASSIGNMENT_CONFLICT, SHIFT_TIME_OVERLAP, REST_AFTER_NIGHT, REST_AFTER_EVENING, CONSECUTIVE_WORK_LIMIT.
+             *     SHIFT_TIME_OVERLAP·REST_AFTER_*·CONSECUTIVE_WORK_LIMIT은 다른 칸 배치 때문에 막힌 경우다. 앞으로 코드가 늘 수 있다.
+             */
+            reason: string;
+            /** @description 대표 원인의 화면용 한 줄 설명. */
+            message: string;
+            /**
+             * @description 간호사별로 이 칸을 막은 필수 규칙 코드를 세었다. 한 간호사가 여러 규칙에 걸리면 각 코드에 한 번씩 센다.
+             *     배치 판정(수동 배정·검증·확정)과 같은 규칙으로 판정한다. 간호사 수 내림차순, 같으면 reason 설명의 순서다.
+             */
+            blockers: components["schemas"]["GenerationBlocker"][];
+        };
+        GenerationBlocker: {
+            code: string;
+            nurseCount: number;
         };
         /** @description A16. 이전의 acknowledgeUnfilledCount는 제거되었고 보내면 INVALID_REQUEST(400)다. */
         ConfirmRosterRequest: {

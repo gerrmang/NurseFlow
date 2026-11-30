@@ -19,6 +19,15 @@ import com.nurseflow.roster.domain.rule.ConfirmedOffRequestRule
 import com.nurseflow.roster.domain.rule.ConsecutiveWorkRule
 import com.nurseflow.roster.domain.rule.CrossTeamSupportRule
 import com.nurseflow.roster.domain.rule.RosterRuleValidator
+import com.nurseflow.roster.domain.generation.EngineInput
+import com.nurseflow.roster.domain.generation.EngineNurse
+import com.nurseflow.roster.domain.generation.EngineSlot
+import com.nurseflow.roster.domain.generation.EngineStop
+import com.nurseflow.roster.domain.generation.GenerationEngine
+import com.nurseflow.roster.domain.generation.PlacementCheck
+import com.nurseflow.roster.application.model.GenerationBlocker
+import com.nurseflow.roster.application.model.GenerationUnfilledSlot
+import com.nurseflow.policy.persistence.repository.ShiftTypeJdbcRepository
 import com.nurseflow.roster.persistence.entity.DbAbsence
 import com.nurseflow.roster.persistence.entity.DbGenerationJob
 import com.nurseflow.roster.persistence.entity.DbNurse
@@ -51,9 +60,11 @@ class RosterService(
 
     private val hourDiagnostics: HourDiagnosticsService,
     private val confirmations: ConfirmationJdbcRepository,
+    private val policyRevisions: ShiftTypeJdbcRepository,
 ) {
     private val validator = RosterRuleValidator()
     private val diagnosticList = object : TypeReference<List<RuleDiagnostic>>() {}
+    private val unfilledList = object : TypeReference<List<GenerationUnfilledSlot>>() {}
 
     fun etag(rosterId: UUID, revision: Int): String = "roster-$rosterId-r$revision"
 
@@ -365,10 +376,15 @@ class RosterService(
         }
         // A18: required settings must exist before generation; senior and other notices never block.
         setupReadiness.requireReadyForGeneration(roster)
-        val job = GenerationJob(UUID.randomUUID(), rosterId, "QUEUED", roster.revision, Instant.now(), progressPercent = 0)
+        val policyRevision = policyRevisions.policyRevision(roster.wardId)
+        val job = GenerationJob(
+            UUID.randomUUID(), rosterId, "QUEUED", roster.revision, Instant.now(), progressPercent = 0,
+            sourcePolicyRevision = policyRevision,
+        )
         repo.insertGenerationJob(
             job.jobId, rosterId, subject, roster.revision,
-            request.preserveLockedAssignments, request.timeLimitSeconds, job.createdAt,
+            request.preserveLockedAssignments, request.timeLimitSeconds, job.createdAt, policyRevision,
+            generationInputHash(roster),
         )
         recordReplay(idempotencyKey, action, payload, job)
         return job
@@ -425,11 +441,28 @@ class RosterService(
             )
             return
         }
+        // A19a: the input is pinned to the policy revision the job was accepted with.
+        if (initial.sourcePolicyRevision != null && policyRevisions.policyRevision(roster.wardId) != initial.sourcePolicyRevision) {
+            finishFailedUnlessCancelled(
+                jobId, listOf(RuleDiagnostic("STALE_POLICY_REVISION", "HARD", "병동 정책이 변경되어 자동배치를 적용하지 않았습니다.")),
+            )
+            return
+        }
         // A18: a required setting can disappear while the job waits (e.g. the last rosterable nurse deactivated).
         // Checked again under the ward lock, before any assignment is cleared, so the draft stays as it was.
         val setupMissing = setupReadiness.blockingDiagnostics(roster)
         if (setupMissing.isNotEmpty()) {
             finishFailedUnlessCancelled(jobId, setupMissing)
+            return
+        }
+        // A19a, after the setup check (its diagnostics are more specific): nurse settings, off requests and
+        // neighbouring published months can change without moving the draft revision; any change since the job was
+        // accepted leaves the draft as it is.
+        val sourceInputHash = repo.readGenerationJob(jobId)?.sourceInputHash
+        if (sourceInputHash != null && generationInputHash(roster) != sourceInputHash) {
+            finishFailedUnlessCancelled(
+                jobId, listOf(RuleDiagnostic("STALE_GENERATION_INPUT", "HARD", "간호사 설정이나 희망 오프가 바뀌어 자동배치를 적용하지 않았습니다.")),
+            )
             return
         }
         val allSlots = repo.slots(roster.id)
@@ -455,41 +488,42 @@ class RosterService(
             finishFailedUnlessCancelled(jobId, preexistingViolations.distinctBy { it.code to it.affectedDate })
             return
         }
-        val counts = preserved.groupingBy { it.nurseId!! }.eachCount().toMutableMap()
-        val nightCounts = preserved.filter { it.kind == ShiftKind.NIGHT }.groupingBy { it.nurseId!! }.eachCount().toMutableMap()
-        val selected = mutableMapOf<UUID, UUID>()
-        val deadline = System.nanoTime() + repo.timeLimitNanos(jobId)
-        var timedOut = false
-        var cancelled = false
-        // Per slot, own-team nurses are tried first and support only when none of them can take it. Slots are still
-        // filled greedily in date order, so an earlier support placement can use up a nurse a later own-team slot needed.
-        generationLoop@ for (slot in allSlots.filter { it !in preserved }.sortedWith(
-            compareBy<DbSlot>({ it.date }, { it.startsAt }, { !it.seniorRequired }, { it.id.toString() }),
-        )) {
-            if (repo.generationCancelled(jobId)) { cancelled = true; break }
-            if (System.nanoTime() >= deadline) { timedOut = true; break }
-            val ordered = nurses.sortedWith(
-                compareBy<DbNurse>(
-                    { slot.teamId != null && it.teamId != slot.teamId },
-                    // Unconfirmed off requests are preferences: such a nurse is tried only after everyone else.
-                    { (it.id to slot.date) in context.requestedOffs },
-                    { counts[it.id] ?: 0 },
-                    { nightCounts[it.id] ?: 0 },
-                    { it.id.toString() },
-                ),
-            )
-            for (nurse in ordered) {
-                if (System.nanoTime() >= deadline) { timedOut = true; break@generationLoop }
-                if (!nurse.qualifications.containsAll(slot.requiredQualifications) || teamViolations(slot, nurse, context.crossTeam).isNotEmpty()) continue
-                val candidate = ShiftAssignment(slot.id, nurse.id, slot.date, slot.kind, slot.startsAt, slot.endsAt)
-                if (validator.validate(candidate, assignments, context.absences, nurse.workPattern, context.consecutiveWork, context.confirmedOffs).isNotEmpty()) continue
-                selected[slot.id] = nurse.id
-                assignments += candidate
-                counts[nurse.id] = (counts[nurse.id] ?: 0) + 1
-                if (slot.kind == ShiftKind.NIGHT) nightCounts[nurse.id] = (nightCounts[nurse.id] ?: 0) + 1
-                break
+        val toFill = allSlots.filter { it !in preserved }
+        val slotById = allSlots.associateBy { it.id }
+        val absencesByNurse = context.absences.groupBy { it.nurseId }
+        // The same hard-rule judgement as manual assignment, validation and confirmation (candidateViolations).
+        val check = PlacementCheck { slot, nurse, own ->
+            val db = slotById.getValue(slot.id)
+            val dbNurse = nurseMap.getValue(nurse.id)
+            buildList {
+                if (!dbNurse.qualifications.containsAll(db.requiredQualifications)) add("QUALIFICATION_MISSING")
+                teamViolations(db, dbNurse, context.crossTeam).forEach { add(it.code) }
+                validator.validate(
+                    slot.assign(nurse.id), own, absencesByNurse[nurse.id].orEmpty(), dbNurse.workPattern,
+                    context.consecutiveWork, context.confirmedOffs,
+                ).forEach { add(it.code) }
             }
         }
+        val deadline = System.nanoTime() + repo.timeLimitNanos(jobId)
+        val result = GenerationEngine(check).run(
+            EngineInput(
+                slots = toFill.map { EngineSlot(it.id, it.date, it.kind, it.startsAt, it.endsAt, it.teamId, it.seniorRequired) },
+                nurses = nurses.map { EngineNurse(it.id, it.teamId) },
+                fixed = assignments,
+                initialCounts = preserved.groupingBy { it.nurseId!! }.eachCount(),
+                initialNightCounts = preserved.filter { it.kind == ShiftKind.NIGHT }.groupingBy { it.nurseId!! }.eachCount(),
+                requestedOffs = context.requestedOffs,
+            ),
+        ) {
+            when {
+                repo.generationCancelled(jobId) -> EngineStop.CANCELLED
+                System.nanoTime() >= deadline -> EngineStop.TIME_LIMIT
+                else -> null
+            }
+        }
+        val selected = result.selected
+        val cancelled = result.stopped == EngineStop.CANCELLED
+        val timedOut = result.stopped == EngineStop.TIME_LIMIT
         if (cancelRequestedUnderJobLock(jobId) || cancelled) {
             finishGeneration(jobId, "CANCELLED", null, null, emptyList())
             return
@@ -520,7 +554,14 @@ class RosterService(
             staffing.unfilled > 0 -> "PARTIAL"
             else -> "COMPLETED"
         }
-        finishGeneration(jobId, status, roster.revision + 1, staffing, diagnostics)
+        val unfilled = result.unfilled.map { cause ->
+            val slot = slotById.getValue(cause.slotId)
+            GenerationUnfilledSlot(
+                slot.id, slot.date, slot.shiftTypeId, slot.shiftCode, slot.teamId, slot.seniorRequired, cause.candidateCount,
+                cause.reason, GenerationEngine.message(cause.reason), cause.blockers.map { GenerationBlocker(it.first, it.second) },
+            )
+        }
+        finishGeneration(jobId, status, roster.revision + 1, staffing, diagnostics, GenerationEngine.NAME, unfilled)
     }
 
     @Transactional(readOnly = true)
@@ -801,6 +842,32 @@ class RosterService(
         absence.id, absence.nurseId, absence.kind, absence.startsAt, absence.endsAt,
     )
 
+    /**
+     * SHA-256 of what generation reads besides the draft and the ward policy: each rosterable nurse's active state,
+     * team, senior flag, qualifications and work pattern, the confirmed off requests and the on-time submitted ones
+     * (the same queries [loadValidationContext] uses), the month's cross-team support allowances and the neighbouring
+     * published rosters. The parts are serialized as JSON arrays, so list boundaries survive (["A","B"] and ["A, B"]
+     * differ), and every list is sorted, so the same input gives the same hash.
+     */
+    private fun generationInputHash(roster: DbRoster): String {
+        val month = YearMonth.parse(roster.month)
+        val nurses = repo.activeNurses(roster.wardId).sortedBy { it.id.toString() }.map {
+            listOf(it.id.toString(), it.active, it.teamId?.toString(), it.seniorEligible, it.qualifications.sorted(), it.workPattern.toString())
+        }
+        val confirmedOffs = repo.offRequestDays(roster.wardId, month, "CONFIRMED").map { listOf(it.first.toString(), it.second.toString()) }
+            .sortedBy { it.joinToString("|") }
+        val submittedOffs = repo.offRequestDays(roster.wardId, month, "SUBMITTED", onTimeOnly = true).map { listOf(it.first.toString(), it.second.toString()) }
+            .sortedBy { it.joinToString("|") }
+        val allowances = supportAllowances.activeOverlapping(roster.wardId, month.atDay(1), month.atEndOfMonth())
+            .sortedBy { it.id.toString() }
+            .map { listOf(it.id.toString(), it.nurseId.toString(), it.teamId.toString(), it.startDate.toString(), it.endDate.toString(), it.shiftTypeIds.map(Any::toString).sorted()) }
+        val published = repo.adjacentPublishedMonths(roster.wardId, roster.month).map { listOf(it.first.toString(), it.second.toString()) }
+            .sortedBy { it.joinToString("|") }
+        val json = mapper.writeValueAsString(listOf(nurses, confirmedOffs, submittedOffs, allowances, published))
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(json.toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     private fun readGenerationJob(jobId: UUID): GenerationJob? = repo.readGenerationJob(jobId)?.let(::generationJobView)
 
     private fun generationJobView(job: DbGenerationJob) = GenerationJob(
@@ -818,6 +885,9 @@ class RosterService(
         staffing = job.staffingJson?.let { mapper.readValue(it, StaffingSummary::class.java) },
         diagnostics = job.diagnosticsJson?.let { mapper.readValue(it, diagnosticList) } ?: emptyList(),
         finishedAt = job.finishedAt,
+        sourcePolicyRevision = job.sourcePolicyRevision,
+        engine = job.engine,
+        unfilledSlots = job.unfilledJson?.let { mapper.readValue(it, unfilledList) } ?: emptyList(),
     )
 
     /**
@@ -840,9 +910,11 @@ class RosterService(
     private fun finishGeneration(
         jobId: UUID, status: String, resultRevision: Int?,
         staffing: StaffingSummary?, diagnostics: List<RuleDiagnostic>,
+        engine: String? = null, unfilled: List<GenerationUnfilledSlot> = emptyList(),
     ) = repo.finishGeneration(
         jobId, status, resultRevision,
         staffing?.let(mapper::writeValueAsString), mapper.writeValueAsString(diagnostics),
+        engine, mapper.writeValueAsString(unfilled),
     )
 
     private fun <T> replay(key: UUID, action: String, payload: Any, type: Class<T>): T? =
