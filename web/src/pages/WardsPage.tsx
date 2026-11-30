@@ -112,6 +112,11 @@ export function WardsPage({ user }: { user: SessionUser }) {
                   </span>
                 ))}
                 {ward.roles.includes('WARD_ADMIN') && (
+                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/draft-roster`}>
+                    근무표 초안
+                  </Link>
+                )}
+                {ward.roles.includes('WARD_ADMIN') && (
                   <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/schedule-settings`}>
                     근무 설정
                   </Link>
