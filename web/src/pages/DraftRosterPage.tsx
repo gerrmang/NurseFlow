@@ -34,7 +34,11 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
       {state.busy && <p role="status">처리 중이에요. 잠시 기다려 주세요.</p>}
       {state.notice && <p role={state.error ? 'alert' : 'status'} className={state.error ? 'error' : 'notice'}>{state.notice}</p>}
       {state.violations.length > 0 && <Diagnostics title="서버가 알려 준 사유" items={state.violations} />}
-      {(state.uncertain || state.conflict) && <section className="card draft-conflict" aria-label="최신 근무표 확인">
+      {state.pendingStart && <section className="card draft-conflict" aria-label="자동배치 시작 확인 필요">
+        <p>자동배치 시작 요청의 결과를 받지 못했어요. 서버에 작업이 이미 등록됐을 수 있어 편집을 잠가 두었어요. 같은 요청을 다시 보내면 등록된 작업을 찾아 이어서 보여 줘요(중복으로 시작되지 않아요).</p>
+        <button type="button" disabled={state.loading || state.busy} onClick={() => void store.recoverGeneration()}>같은 시작 요청으로 확인</button>
+      </section>}
+      {!state.pendingStart && (state.uncertain || state.conflict) && <section className="card draft-conflict" aria-label="최신 근무표 확인">
         <p>{state.conflict ? '다른 변경이 먼저 저장돼 요청을 보내지 않았어요. 최신 근무표에서 내용을 확인한 뒤 다시 편집해 주세요.' : '요청이 처리됐을 수 있어요. 최신 근무표에서 결과를 확인한 뒤 편집을 재개해 주세요.'}</p>
         <button type="button" disabled={state.loading || state.busy} onClick={() => store.acknowledge()}>최신 근무표를 확인했어요</button>
       </section>}
@@ -64,6 +68,7 @@ function DraftContent({ state, store, locked, running }: { state: DraftState; st
   const selected = slots.find(s => s.slotId === state.selectedSlotId) ?? null
   const job = state.job
   const lockedCount = slots.filter(s => s.assignment?.locked).length
+  const teamName = (slot: Slot) => slot.teamId ? state.teams[slot.teamId] ?? '삭제된 팀' : null
   return <>
     <section className="card draft-summary" aria-label="초안 요약">
       <div className="off-section-heading"><h2>{roster.month} 초안</h2><span className="off-badge">revision {roster.revision}</span></div>
@@ -95,20 +100,20 @@ function DraftContent({ state, store, locked, running }: { state: DraftState; st
         {monthDates(roster.month).map((date, i) => date === null ? <span key={`blank-${i}`} /> : <div className="draft-day" key={date}>
           <span className="draft-day-number">{Number(date.slice(-2))}</span>
           {(byDate.get(date) ?? []).map(slot => <button type="button" key={slot.slotId} className={`draft-slot${slot.assignment ? '' : ' draft-slot-empty'}`} aria-pressed={slot.slotId === state.selectedSlotId}
-            aria-label={`${date} ${slot.shiftCode} ${slot.assignment ? slot.assignment.displayName : '미충원'}${slot.seniorRequired ? ' 선임 필수' : ''}${slot.assignment?.locked ? ' 고정' : ''}`}
+            aria-label={`${date} ${teamName(slot) ? `${teamName(slot)} ` : ''}${slot.shiftCode} ${slot.assignment ? slot.assignment.displayName : '미충원'}${slot.seniorRequired ? ' 선임 필수' : ''}${slot.assignment?.locked ? ' 고정' : ''}`}
             disabled={running} onClick={() => store.selectSlot(slot.slotId === state.selectedSlotId ? null : slot.slotId)}>
-            <ShiftChip code={slot.shiftCode} /><span>{slot.assignment ? slot.assignment.displayName : '미충원'}</span>{slot.assignment?.locked && <span aria-hidden="true">🔒</span>}{slot.seniorRequired && <span className="draft-senior" aria-hidden="true">선임</span>}
+            <ShiftChip code={slot.shiftCode} />{teamName(slot) && <span className="draft-team">{teamName(slot)}</span>}<span>{slot.assignment ? slot.assignment.displayName : '미충원'}</span>{slot.assignment?.locked && <span aria-hidden="true">🔒</span>}{slot.seniorRequired && <span className="draft-senior" aria-hidden="true">선임</span>}
           </button>)}
         </div>)}
       </div>
       <aside className="draft-panel">
-        {selected ? <SlotPanel key={selected.slotId} slot={selected} state={state} store={store} locked={locked} timeZone={roster.timeZone} /> : <section className="card" aria-label="선택한 근무 칸"><p>달력에서 근무 칸을 선택하면 배치 가능한 간호사와 불가 사유를 볼 수 있어요.</p></section>}
+        {selected ? <SlotPanel key={selected.slotId} slot={selected} team={teamName(selected)} state={state} store={store} locked={locked} timeZone={roster.timeZone} /> : <section className="card" aria-label="선택한 근무 칸"><p>달력에서 근무 칸을 선택하면 배치 가능한 간호사와 불가 사유를 볼 수 있어요.</p></section>}
       </aside>
     </div>
   </>
 }
 
-function SlotPanel({ slot, state, store, locked, timeZone }: { slot: Slot; state: DraftState; store: DraftRosterStore; locked: boolean; timeZone: string }) {
+function SlotPanel({ slot, team, state, store, locked, timeZone }: { slot: Slot; team: string | null; state: DraftState; store: DraftRosterStore; locked: boolean; timeZone: string }) {
   const panel = useRef<HTMLElement>(null)
   useEffect(() => { panel.current?.focus() }, [])
   const [showBlocked, setShowBlocked] = useState(false)
@@ -116,7 +121,7 @@ function SlotPanel({ slot, state, store, locked, timeZone }: { slot: Slot; state
   const allowed = candidates?.filter(c => c.allowed && c.nurseId !== slot.assignment?.nurseId) ?? []
   const blocked = candidates?.filter(c => !c.allowed && c.nurseId !== slot.assignment?.nurseId) ?? []
   return <section ref={panel} tabIndex={-1} className="card draft-slot-panel" aria-label="선택한 근무 칸">
-    <h2>{slot.date} <ShiftChip code={slot.shiftCode} /></h2>
+    <h2>{slot.date} <ShiftChip code={slot.shiftCode} />{team && <span className="draft-team">{team}</span>}</h2>
     <p>{shiftTime(slot.startAt, slot.endAt, timeZone)}{slot.seniorRequired && ' · 선임 필수'}</p>
     {slot.assignment ? <div className="draft-current">
       <p>현재 배치: <strong>{slot.assignment.displayName}</strong>{slot.assignment.locked && ' · 고정'}</p>

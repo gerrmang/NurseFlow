@@ -93,6 +93,7 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
     rosters: async (m: string) => (await checked<{ items: RosterSummary[] }>(await fetch(`${ward}/rosters?${new URLSearchParams({ month: m })}`), v => object(v) && Array.isArray(v.items) && v.items.every(summary))).items,
     roster: async (id: string) => tagged<Roster>(await fetch(roster$(id)), roster),
     createRoster: async (m: string, key: string) => tagged<Roster>(await fetch(`${ward}/rosters`, init('POST', { month: m }, undefined, key)), roster),
+    teams: async () => (await checked<{ items: S['Team'][] }>(await fetch(`${ward}/teams`), v => object(v) && Array.isArray(v.items) && v.items.every(t => object(t) && text(t.teamId, 64) && text(t.name, 50)))).items,
     eligibility: async () => checked<Eligibility>(await fetch(`${ward}/roster-eligibility`), eligibility),
     startGeneration: async (id: string, preserveLockedAssignments: boolean, etag: string, key: string) =>
       checked<GenerationJob>(await fetch(`${roster$(id)}/generation-jobs`, init('POST', { preserveLockedAssignments }, etag, key)), job),

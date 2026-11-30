@@ -5,6 +5,8 @@ import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 import { DraftApiError, isTerminal, type Diagnostic, type DraftApi, type Eligibility, type GenerationJob, type Roster, type Slot, type Tagged } from './draftApi'
 
 export interface Candidate { nurseId: string; displayName: string; allowed: boolean; hard: Diagnostic[]; soft: Diagnostic[] }
+/** A generation start whose result is unknown: resent unchanged (same key, If-Match and body) to recover the job. */
+export interface PendingStart { rosterId: string; etag: string; preserve: boolean; key: string }
 export interface CandidateList { slotId: string; etag: string; items: Candidate[] }
 export interface DraftState {
   month: string
@@ -14,6 +16,9 @@ export interface DraftState {
   noDraft: boolean
   publishedExists: boolean
   nurses: Eligibility['items']
+  /** teamId → name, for telling apart same-time slots of different teams. */
+  teams: Record<string, string>
+  pendingStart: PendingStart | null
   demoMode: boolean
   job: GenerationJob | null
   selectedSlotId: string | null
@@ -82,6 +87,7 @@ export interface DraftStoreOptions {
 export class DraftRosterStore {
   private state: DraftState
   private ticket = 0
+  private pollTicket = 0
   private candidateTicket = 0
   private disposed = false
   private timer: unknown = null
@@ -100,7 +106,7 @@ export class DraftRosterStore {
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
       month: moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
-      nurses: [], demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
+      nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [],
     }
   }
@@ -121,7 +127,7 @@ export class DraftRosterStore {
   }
   private current(ticket: number) { return !this.disposed && ticket === this.ticket }
   get running() { const job = this.state.job; return job !== null && !isTerminal(job) }
-  get locked() { return this.state.loading || this.state.busy || this.state.uncertain || this.running }
+  get locked() { return this.state.loading || this.state.busy || this.state.uncertain || this.state.pendingStart !== null || this.running }
 
   selectMonth(month: string) {
     if (!validMonth(month) || this.locked) return
@@ -147,7 +153,7 @@ export class DraftRosterStore {
       const ward = items.find(item => item.wardId === this.wardId)
       if (!ward) throw new ApiError(404, 'WARD_NOT_FOUND')
       if (!ward.roles.includes('WARD_ADMIN')) throw new ApiError(403, 'WARD_ADMIN_REQUIRED')
-      const [summaries, eligibility] = await Promise.all([this.api.rosters(month), this.api.eligibility()])
+      const [summaries, eligibility, teams] = await Promise.all([this.api.rosters(month), this.api.eligibility(), this.api.teams()])
       if (!this.current(ticket)) return false
       const draft = summaries.find(item => item.status === 'DRAFT' && item.month === month)
       const roster = draft ? await this.api.roster(draft.rosterId) : null
@@ -156,7 +162,7 @@ export class DraftRosterStore {
       const selected = roster?.value.slots.some(s => s.slotId === this.state.selectedSlotId) ? this.state.selectedSlotId : null
       this.patch({
         ward, roster, noDraft: !roster, publishedExists: summaries.some(item => item.status === 'PUBLISHED'),
-        nurses: eligibility.items, demoMode: eligibility.demoMode, loading: false, selectedSlotId: selected, candidates: null,
+        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), demoMode: eligibility.demoMode, loading: false, selectedSlotId: selected, candidates: null,
       })
       if (selected) void this.loadCandidates(selected)
       return true
@@ -183,16 +189,49 @@ export class DraftRosterStore {
 
   startGeneration(preserveLockedAssignments: boolean) {
     const roster = this.state.roster
-    if (!roster || this.running) return Promise.resolve(false)
-    return this.write(`generate:${roster.value.rosterId}:${roster.etag}:${preserveLockedAssignments}`, '자동배치 시작', async key => {
-      const job = await this.api.startGeneration(roster.value.rosterId, preserveLockedAssignments, roster.etag, key)
-      this.patch({ job })
-      return '자동배치를 시작했어요. 진행 중에는 초안을 편집할 수 없어요.'
-    }, { reloadAfter: false }).then(ok => {
-      if (ok && this.state.job && !isTerminal(this.state.job)) this.schedulePoll()
-      else if (ok && this.state.job) void this.finishJob(this.state.job)
-      return ok
-    })
+    if (!roster || this.locked || this.state.conflict) return Promise.resolve(false)
+    return this.sendStart({ rosterId: roster.value.rosterId, etag: roster.etag, preserve: preserveLockedAssignments, key: this.key() })
+  }
+
+  /** Resends the unknown-result start exactly as before so the server replays the job it may have registered. */
+  recoverGeneration() {
+    const pending = this.state.pendingStart
+    if (!pending || this.state.busy || this.state.loading) return Promise.resolve(false)
+    return this.sendStart(pending)
+  }
+
+  private async sendStart(start: PendingStart): Promise<boolean> {
+    if (this.disposed || this.state.busy || this.running) return false
+    ++this.candidateTicket
+    // Recorded before sending: until a definite answer, editing stays locked so a manual save cannot overtake the job.
+    this.patch({ busy: true, pendingStart: start, notice: null, error: false, violations: [], candidates: null, candidatesLoading: false })
+    try {
+      const job = await this.api.startGeneration(start.rosterId, start.preserve, start.etag, start.key)
+      if (this.disposed) return false
+      this.patch({ busy: false, pendingStart: null, uncertain: false, job, notice: '자동배치를 시작했어요. 진행 중에는 초안을 편집할 수 없어요.' })
+      if (isTerminal(job)) await this.finishJob(job)
+      else this.schedulePoll()
+      return true
+    } catch (error) {
+      if (this.disposed) return false
+      const e = asApiError(error)
+      this.patch({ busy: false })
+      if (accessError(e)) { this.stopPolling(); this.patch({ pendingStart: null, roster: null, job: null, error: true, notice: e.code === 'WARD_ADMIN_REQUIRED' ? '초안 편집은 병동 관리자만 할 수 있어요.' : ACCESS }); return false }
+      if (e.status === 0 || e.status >= 500 || e.code === 'INVALID_RESPONSE') {
+        const loaded = await this.reload(true)
+        if (this.disposed) return false
+        this.patch({ error: true, notice: '자동배치 시작 결과가 불명확해요. 서버에 작업이 등록됐을 수 있어 편집을 잠가 두었어요. "같은 시작 요청으로 확인"을 눌러 작업을 찾아 주세요.' + (loaded ? '' : ' 최신 근무표도 불러오지 못했어요.') })
+        return false
+      }
+      // A definite refusal: the server did not keep this start, so the request is dropped.
+      this.patch({ pendingStart: null })
+      if (conflictCodes.includes(e.code)) { await this.onConflict(e); return false }
+      const violations = e instanceof DraftApiError ? e.violations : []
+      const loaded = await this.reload(true)
+      if (this.disposed) return false
+      this.patch({ error: true, violations, notice: (messages[e.code] ?? '자동배치를 시작하지 못했어요. 최신 상태를 확인해 주세요.') + (loaded ? '' : ' 최신 근무표도 불러오지 못했어요. 새로고침해 주세요.') })
+      return false
+    }
   }
 
   async cancelGeneration(): Promise<boolean> {
@@ -206,6 +245,8 @@ export class DraftRosterStore {
       const next = await this.api.cancel(job.jobId, key)
       if (this.disposed) return false
       this.pendingKeys.delete(keyName)
+      ++this.pollTicket
+      if (this.settled(job.jobId)) { this.patch({ busy: false }); return true }
       this.patch({ busy: false, job: next, notice: isTerminal(next) ? null : '취소를 요청했어요. 진행 중인 배치가 멈추면 결과를 알려 드릴게요.' })
       if (isTerminal(next)) await this.finishJob(next)
       return true
@@ -229,15 +270,18 @@ export class DraftRosterStore {
   /** Reads job progress. Transport errors keep polling (reads are safe to repeat); access errors stop it. */
   async pollOnce(): Promise<void> {
     const job = this.state.job
-    if (!job || this.disposed) return
+    if (!job || isTerminal(job) || this.disposed) return
+    const ticket = ++this.pollTicket
+    // A later poll, a cancel answer or a finished state supersedes this response; a finished job never reopens.
+    const stale = () => this.disposed || ticket !== this.pollTicket || this.state.job?.jobId !== job.jobId || this.settled(job.jobId)
     try {
       const next = await this.api.job(job.jobId)
-      if (this.disposed || this.state.job?.jobId !== job.jobId) return
+      if (stale()) return
       this.patch({ job: next })
       if (isTerminal(next)) await this.finishJob(next)
       else this.schedulePoll()
     } catch (error) {
-      if (this.disposed) return
+      if (stale()) return
       const e = asApiError(error)
       if (accessError(e)) { this.patch({ job: null, roster: null, error: true, notice: ACCESS }); return }
       if (e.code === 'GENERATION_JOB_NOT_FOUND') { this.patch({ job: null, error: true, notice: messages[e.code]! }); return }
@@ -245,6 +289,7 @@ export class DraftRosterStore {
       this.schedulePoll()
     }
   }
+  private settled(jobId: string) { const current = this.state.job; return current !== null && current.jobId === jobId && isTerminal(current) }
   private async finishJob(job: GenerationJob) {
     this.stopPolling()
     const notice = jobNotice(job)

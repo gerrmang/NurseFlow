@@ -78,3 +78,17 @@ it('tells non-admins the page is admin only', async () => {
   setup({ admin: false })
   expect(await screen.findByRole('alert')).toHaveTextContent('초안 편집은 병동 관리자만 할 수 있어요.')
 })
+
+it('shows team names on slots, the panel and accessible labels', async () => {
+  const app = setup()
+  const month = app.draft.month
+  app.draft.roster!.slots[1]!.date = `${month}-01`
+  app.draft.roster!.slots[0]!.teamId = 't-a'
+  app.draft.roster!.slots[1]!.teamId = 't-b'
+  app.draft.roster!.slots[0]!.seniorRequired = false
+  const user = userEvent.setup()
+  const a = await screen.findByRole('button', { name: `${month}-01 가상 A팀 D 미충원` })
+  expect(screen.getByRole('button', { name: `${month}-01 가상 B팀 D 미충원` })).toHaveTextContent('가상 B팀')
+  await user.click(a)
+  expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent('가상 A팀')
+})

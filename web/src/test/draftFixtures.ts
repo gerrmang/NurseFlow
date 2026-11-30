@@ -19,6 +19,7 @@ export class FakeDraftServer {
   failures: { match: string; status: number; body: unknown }[] = []
   blocked: Record<string, Diagnostic[]> = { 'n-2': [{ code: 'REST_AFTER_NIGHT', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.' }] }
   admin = true
+  replays = new Map<string, GenerationJob>()
 
   constructor(month: string) { this.month = month }
 
@@ -42,7 +43,7 @@ export class FakeDraftServer {
 
   handle = async (input: string, init: RequestInit = {}): Promise<Response | null> => {
     const url = new URL(input, 'http://local'), path = url.pathname.replace('/api/v1', ''), method = init.method ?? 'GET'
-    if (!/\/rosters|\/generation-jobs|\/roster-eligibility/.test(path)) return null
+    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
     this.requests.push({ method, path, headers, body })
@@ -50,6 +51,7 @@ export class FakeDraftServer {
     if (failure >= 0) { const [f] = this.failures.splice(failure, 1); return json(f!.status, f!.body) }
     if (!this.admin) return json(403, { code: 'WARD_ADMIN_REQUIRED' })
     const stale = () => headers['if-match'] !== this.etag() ? json(412, { code: 'STALE_ROSTER_REVISION', currentRevision: this.roster!.revision }) : null
+    if (path.endsWith('/teams')) return json(200, { items: [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }] })
     if (path.endsWith('/roster-eligibility')) return json(200, { demoMode: false, policyRevision: 1, items: NURSES })
     if (path.endsWith('/rosters') && method === 'GET') {
       const summaries: unknown[] = []
@@ -84,9 +86,13 @@ export class FakeDraftServer {
       const res = new Response(null, { status: 204 }); res.headers.set('ETag', this.etag()); return res
     }
     if (path.endsWith('/generation-jobs') && method === 'POST') {
+      // Like the server, a repeated Idempotency-Key replays the first result before the revision check.
+      const replay = this.replays.get(headers['idempotency-key'] ?? '')
+      if (replay) return json(202, replay)
       const s = stale(); if (s) return s
       if (this.job && ['QUEUED', 'RUNNING'].includes(this.job.status)) return json(429, { code: 'GENERATION_ALREADY_RUNNING' })
       this.job = { jobId: 'j-1', rosterId: r.rosterId, status: 'QUEUED', progressPercent: 0, sourceRosterRevision: r.revision, createdAt: '2026-11-30T00:00:00Z' }
+      this.replays.set(headers['idempotency-key'] ?? '', this.job)
       return json(202, this.job)
     }
     if (path.endsWith('/cancel')) {

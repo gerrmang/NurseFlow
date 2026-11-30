@@ -150,3 +150,55 @@ it('refuses non-admins without loading drafts', async () => {
   expect(store.getSnapshot().notice).toBe('초안 편집은 병동 관리자만 할 수 있어요.')
   expect(server.requests).toHaveLength(0)
 })
+
+it('keeps a lost generation start locked and recovers the job by resending the same request', async () => {
+  const { server, store, writes } = setup()
+  await store.reload()
+  // The server registers the job, then the response is lost.
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    const res = await handle(input, init)
+    if (input.endsWith('/generation-jobs') && init?.method === 'POST') { server.handle = handle; throw new TypeError('network') }
+    return res
+  }
+  expect(await store.startGeneration(true)).toBe(false)
+  expect(store.getSnapshot().pendingStart).not.toBeNull()
+  store.acknowledge()
+  expect(store.locked).toBe(true)
+  expect(await store.assign('n-1')).toBe(false)
+  expect(await store.recoverGeneration()).toBe(true)
+  const starts = writes().filter(r => r.path.endsWith('/generation-jobs'))
+  expect(starts).toHaveLength(2)
+  expect(starts[1]!.headers['idempotency-key']).toBe(starts[0]!.headers['idempotency-key'])
+  expect(starts[1]!.headers['if-match']).toBe(starts[0]!.headers['if-match'])
+  expect(starts[1]!.body).toEqual(starts[0]!.body)
+  expect(store.getSnapshot().job?.jobId).toBe('j-1')
+  expect(store.getSnapshot().pendingStart).toBeNull()
+  expect(store.running).toBe(true)
+})
+
+it('ignores a late RUNNING poll after the job is known to have finished', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  await store.startGeneration(true)
+  server.job = { ...server.job!, status: 'RUNNING', progressPercent: 50 }
+  let release!: () => void
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    if (input.includes('/generation-jobs/j-1') && !input.endsWith('/cancel')) {
+      const snapshot = json(200, { ...server.job! })
+      await new Promise<void>(r => { release = r })
+      return snapshot
+    }
+    return handle(input, init)
+  }
+  const poll = store.pollOnce()
+  server.handle = handle
+  server.completeJob()
+  expect(await store.cancelGeneration()).toBe(false)
+  await vi.waitFor(() => expect(store.getSnapshot().job?.status).toBe('COMPLETED'))
+  release()
+  await poll
+  expect(store.getSnapshot().job?.status).toBe('COMPLETED')
+  expect(store.running).toBe(false)
+})
