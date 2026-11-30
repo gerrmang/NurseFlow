@@ -249,6 +249,8 @@ export class DraftRosterStore {
       if (this.settled(job.jobId)) { this.patch({ busy: false }); return true }
       this.patch({ busy: false, job: next, notice: isTerminal(next) ? null : '취소를 요청했어요. 진행 중인 배치가 멈추면 결과를 알려 드릴게요.' })
       if (isTerminal(next)) await this.finishJob(next)
+      // The cancel answer superseded any in-flight poll, so a still-running job needs a fresh poll to see it stop.
+      else this.schedulePoll()
       return true
     } catch (error) {
       if (this.disposed) return false

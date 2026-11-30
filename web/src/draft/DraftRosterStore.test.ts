@@ -202,3 +202,31 @@ it('ignores a late RUNNING poll after the job is known to have finished', async 
   expect(store.getSnapshot().job?.status).toBe('COMPLETED')
   expect(store.running).toBe(false)
 })
+
+it('keeps polling after a non-terminal cancel answer supersedes an in-flight poll', async () => {
+  const { server, store, timers } = setup()
+  await store.reload()
+  await store.startGeneration(true)
+  timers.length = 0
+  server.job = { ...server.job!, status: 'RUNNING', progressPercent: 30 }
+  let release!: () => void
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    if (input.includes('/generation-jobs/j-1') && !input.endsWith('/cancel')) {
+      const snapshot = json(200, { ...server.job! })
+      await new Promise<void>(r => { release = r })
+      return snapshot
+    }
+    if (input.endsWith('/cancel')) return json(202, { ...server.job!, status: 'RUNNING' }) // cancel signal stored only
+    return handle(input, init)
+  }
+  const poll = store.pollOnce()
+  expect(await store.cancelGeneration()).toBe(true)
+  release(); await poll
+  server.handle = handle
+  server.job = { ...server.job!, status: 'CANCELLED', finishedAt: '2026-11-30T00:00:05Z' }
+  expect(timers.length).toBeGreaterThan(0)
+  timers.shift()!()
+  await vi.waitFor(() => expect(store.getSnapshot().job?.status).toBe('CANCELLED'))
+  expect(store.running).toBe(false)
+})
