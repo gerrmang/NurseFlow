@@ -7,6 +7,24 @@
 - 검증: api:check·typecheck·lint·build 성공, 웹 전체 579개 통과·opt-in 7개 건너뜀·실패 0(신규 Store 11·화면 6). 실서버 opt-in 1개는 이 환경에서 Gradle 의존성 다운로드가 막혀 bootJar를 만들지 못해 실행하지 못했다. 로컬에서 `NURSEFLOW_B10B_E2E=1`로 실행해야 한다. 상세는 `web/B10b-1-verification.md`.
 - API·DB·설정 변경 없음. 다음 순서: B10b-2(준비 상태·진단·확인 후 확정) → B7c → B10a.
 
+## Android 희망 오프 화면 늦은 상태 쓰기 수정 (2026-11-30, Claude)
+
+- 브랜치 `fix/android-offrequest-late-write`(최신 `dev` `6d5ac24`에서 분기). #72와 같은 경합이 `OffRequestViewModel.load`의 실패 처리에 있었다. 401/403/`WARD_NOT_FOUND`이면 `failure()`가 `deny()`로 최종 거부 상태를 넣은 뒤 같은 블록이 상태를 한 번 더 `copy`로 덮어써, 그 사이 화면을 나갔다 다시 들어오면 새 로딩의 `loading=true`를 지웠다.
+- 수정: #72와 같이 이미 거부 상태(`forbidden`)이거나 화면이 비활성·다른 로딩 차례(`mine != ticket`)이면 두 번째 쓰기를 하지 않는다. `NURSE_IDENTITY_REQUIRED`는 거부가 아니므로 기존 안내 문구가 그대로 남는다.
+- 새 테스트 `crossThreadReentryDuringDeniedReadKeepsNewLoad`는 스레드 간 경합을 가정한 방어 테스트다. 실제 앱은 이 ViewModel을 `Dispatchers.Main.immediate`에서 실행해 실패 처리 블록과 `deactivate()`/`activate()`가 끼어들 수 없고, 세션 만료 콜백은 로그아웃만 한다. 테스트는 401 실패 처리의 `failure()` 직후(세션 만료 콜백 안)에서 다른 스레드로 화면 재진입을 강제하고, 새 진입의 소속 확인 응답을 게이트로 붙잡아 둔 상태에서 늦은 쓰기를 일으킨다. 수정 전 실패(`loading` 확인, 267행), 수정 후 통과, 클래스 반복 5회 모두 통과. 403/`WARD_NOT_FOUND` 경로는 같은 줄의 같은 가드로 덮인다. (PR #76 리뷰 지적 반영: 실제 앱 경합 재현이 아니라 방어 테스트임을 명시)
+- 검증: 로컬 Android SDK(platform 35, build-tools 35.0.0)로 `./gradlew :app:testDebugUnitTest` 성공, 단위 테스트 277개 중 274 통과·3 건너뜀(실서버 opt-in)·실패 0. Maven Central이 이 컨테이너에서 간헐적으로 404를 내서 Google의 Maven Central 미러를 명령줄 `-I` init 스크립트로만 추가해 실행했다(저장소 파일 변경 없음). `assembleDebug`·기기 검사(`connectedAndroidTest`)는 실행하지 않았다. API·DB 변경 없음.
+- 남은 일: `ScheduleSettingsViewModel`의 같은 구조 여부는 별도 확인.
+- 리뷰 P3 수정: 이전 조회에서 거부(`forbidden=true`)된 뒤 새로고침이 네트워크 오류 등 일반 오류로 실패하면 가드가 로딩 정리를 건너뛰어 진행 표시가 남았다. 이번 실패 처리에서 `deny()`가 상태를 새로 바꾼 경우에만 두 번째 쓰기를 건너뛰도록 고쳤다(이전 거부 상태는 유지하고 로딩만 끝냄). 순차 재시도 테스트 `failedReloadAfterDenialEndsLoading` 추가: 수정 전 실패(276행), 수정 후 통과. Android 단위 테스트 297개 중 293 통과·4 건너뜀·실패 0. `StaffAdminViewModel`(#72)에도 같은 가드가 있어 같은 지적이 해당될 수 있으며 별도 확인이 필요하다.
+
+## A18b Night 정책·전담 준비 알림 구현 (2026-11-30, Claude)
+
+- 최신 `origin/dev` `6d5ac24`에서 `feat/readiness-night-sof`로 분기했다(결정 사항 16 확정, PR #74의 §3.5 A18b 행). 소유 범위 `backend/roster/**`(readiness), `docs/openapi.yaml`과 생성 파일 `web/src/api/schema.gen.ts`만 바꿨다.
+- 준비 상태 항목 2개 추가(모두 알림, 생성을 막지 않음. 필수 MISSING 항목은 그대로 3개): `NIGHT_POLICY`(병동 준비 상태·생성 전 점검 모두, 저장된 Night 정책이 없으면 DEFAULT와 기본값 문구), `NIGHT_DEDICATED`(생성 전 점검, 이 달을 덮는 취소되지 않은 전담 기간이 있는 편성 가능 간호사 수를 정책 전담 인원과 비교. 기록 0명·부족·초과는 WARNING, NIGHT_ONLY인데 이 달 기간이 없는 간호사는 WARNING과 `missing`에 id). A15 Night 진단과 같은 기준(편성 가능 간호사의 기록만 인원으로 셈)이다.
+- 스키마 변경 없음. `SetupReadinessService` 생성자에 `NightPolicyJdbcRepository`·`NightDedicatedTermJdbcRepository` 추가.
+- 검증: 백엔드 전체 `LC_ALL=C.UTF-8 ./gradlew test` 344개 중 339 통과·5 건너뜀(기존 opt-in)·실패 0. 새 테스트 `SetupReadinessEvaluatorTest` 3개(정책 기본값/저장, 전담 0명·부족·충족·초과·비편성 기록, 차단 없음)와 `SetupReadinessHttpTest` 1개(정책 DEFAULT→COMPLETE, 다음 달 시작 기간은 미포함, 1/2 부족→정책 1명으로 충족). 웹 `npm run api:gen` 뒤 `api:check`·`typecheck`·`npm test`(534 통과·5 건너뜀) 통과. 이 컨테이너는 Maven 저장소 응답이 간헐적으로 404여서 저장소 밖 임시 init 스크립트(재시도 로컬 중계)로 의존성을 받았다. Android·실서버는 실행하지 않았다.
+- 리뷰 P3 수정: 새 병동에서 기본값과 같은 Night 정책을 저장하면 200이지만 "현재 적용값과 같음"으로 보고 저장을 건너뛰어 준비 상태가 계속 DEFAULT였다. 저장된 정책이 있고 값이 같을 때만 생략하도록 `NightPolicyService.replace`를 고쳤다(첫 저장은 revision +1). 회귀 테스트는 수정 전 실패·수정 후 통과, 백엔드 전체 345개 중 340 통과·5 건너뜀·실패 0.
+- 인계: 클라이언트(B10b-2·B7c)는 새 key 두 개를 표시하면 된다. 다음은 A18b 병합 뒤 A19a `feat/generation-engine-core`.
+
 ## 결정 일괄 확정·A19/B10b 분할 행 추가 (2026-11-30, Claude)
 
 - 사용자가 개발 전 결정을 추천안으로 일괄 확정하고, A19·B10b를 두 PR씩 나누는 안을 선택했다. `feature-breakdown.md` §7의 결정 14·16·17·18·20·22를 해결됨으로 바꾸고, 결정 15의 주말 목표(별도 목표 없이 주말 균등화만 점수에 반영)를 확정했다. 7·8·13·21·23·4는 지금 기능을 막지 않아 그대로 둔다.
