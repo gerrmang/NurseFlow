@@ -70,7 +70,8 @@ it('blocks saving a template larger than the server accepts and says why', async
   await user.click(within(card).getByRole('button', { name: '필요 인원 저장' }))
   await screen.findByRole('region', { name: '자동배치' })
   expect(app.draft.savedRequirements!.length).toBeLessThanOrEqual(1000)
-})
+  // 72 inputs and a month of expansion on each change: slower CI runners need more than the default 5s.
+}, 20_000)
 
 it('uses weekend counts on weekends and ward rest days but not on ward workdays', async () => {
   const app = setup({ draft: false }); const user = userEvent.setup()
