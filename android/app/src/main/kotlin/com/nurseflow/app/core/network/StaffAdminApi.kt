@@ -29,7 +29,7 @@ interface StaffAdminApi {
 
 @Serializable data class AdminTeam(val teamId: String, val name: String, val sortOrder: Int)
 @Serializable data class AdminTeamInput(val name: String, val sortOrder: Int)
-@Serializable data class AdminStaffInput(val displayName: String, val qualifications: List<String> = emptyList(), val active: Boolean = true)
+@Serializable data class AdminStaffInput(val displayName: String, val qualifications: List<String> = emptyList(), val active: Boolean = true, val teamId: String? = null)
 // Explicit nulls are required even though the shared Json omits optional null properties.
 @Serializable data class AdminTeamAssignment(val teamId: String?)
 @Serializable data class AdminTeamOrder(val nurseIds: List<String>)

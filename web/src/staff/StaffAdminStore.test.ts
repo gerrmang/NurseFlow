@@ -11,12 +11,30 @@ function setup() {
   const api = {
     teams: vi.fn().mockResolvedValue([TEAM_A]), staff: vi.fn().mockResolvedValue([NURSE_A]), members: vi.fn().mockResolvedValue([ADMIN, MEMBER]), policy: vi.fn().mockResolvedValue(POLICY),
     eligibility: vi.fn().mockResolvedValue({ demoMode: false, policyRevision: 0, items: [] }),
-    createTeam: vi.fn(), updateTeam: vi.fn(), deleteTeam: vi.fn(), createStaff: vi.fn(), updateStaff: vi.fn(), assignTeam: vi.fn(), order: vi.fn(), setProfile: vi.fn(), confirmProfile: vi.fn(), settings: vi.fn(), adjustments: vi.fn(), membership: vi.fn(),
+    createTeam: vi.fn(), updateTeam: vi.fn(), deleteTeam: vi.fn(), createStaff: vi.fn(), savePattern: vi.fn(), updateStaff: vi.fn(), assignTeam: vi.fn(), order: vi.fn(), setProfile: vi.fn(), confirmProfile: vi.fn(), settings: vi.fn(), adjustments: vi.fn(), membership: vi.fn(),
   }
   const wards = vi.fn().mockResolvedValue({ items: [ADMIN_WARD] })
   const store = new StaffAdminStore(api, wards, WARD_1.wardId)
   return { api, wards, store }
 }
+it('keeps a known registration after a lost settings response and never recreates it automatically', async () => {
+  const { store, api } = setup(); await store.reload()
+  api.createStaff.mockResolvedValue(NURSE_A); api.savePattern.mockRejectedValue(new ApiError(0, 'NETWORK'))
+  expect(await store.register({ displayName: '가상 신규', qualifications: [], active: true }, 'NIGHT_ONLY', true)).toBeNull()
+  expect(store.getSnapshot().registeredNurseId).toBe(NURSE_A.nurseId)
+  expect(store.getSnapshot().uncertain).toBe(true)
+  expect(store.getSnapshot().notice).toContain('기록 등록')
+  expect(api.settings).not.toHaveBeenCalled()
+  await store.register({ displayName: '가상 신규', qualifications: [], active: true }, 'NIGHT_ONLY', true)
+  expect(api.createStaff).toHaveBeenCalledOnce()
+})
+it('checks administrator access between registration and its dependent settings', async () => {
+  const { store, api, wards } = setup(); await store.reload(); api.createStaff.mockResolvedValue(NURSE_A)
+  wards.mockResolvedValueOnce({ items: [ADMIN_WARD] }).mockResolvedValue({ items: [] })
+  await store.register({ displayName: '가상 신규', qualifications: [], active: true }, 'GENERAL', false)
+  expect(api.createStaff).toHaveBeenCalledOnce(); expect(api.savePattern).not.toHaveBeenCalled()
+  expect(store.getSnapshot().forbidden).toBe(true)
+})
 
 it('keeps fresh lists and writes available during mode outages, then recovers the mode', async () => {
   const { store, api } = setup()
@@ -27,7 +45,7 @@ it('keeps fresh lists and writes available during mode outages, then recovers th
   expect(store.getSnapshot().stale).toBe(false)
   const operation = vi.fn().mockResolvedValue(undefined)
   expect(await store.run('팀 저장', operation)).toBe(true)
-  expect(operation).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(operation).toHaveBeenCalledOnce())
   expect(store.getSnapshot().stale).toBe(false)
   api.eligibility.mockResolvedValue({ demoMode: true, policyRevision: 1, items: [] })
   await store.reload()
@@ -88,7 +106,7 @@ it('serializes writes before React renders and refreshes all dependent lists', a
   const operation = vi.fn(() => response.promise)
   const first = store.run('저장', operation)
   await store.run('저장', operation)
-  expect(operation).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(operation).toHaveBeenCalledOnce())
   response.resolve()
   await first
   expect(api.staff).toHaveBeenCalledTimes(2)

@@ -26,6 +26,7 @@ fun DraftRosterScreen(wardName: String, model: DraftRosterViewModel, onBack: () 
     DisposableEffect(model) { model.activate(); onDispose { if (activity?.isChangingConfigurations != true) model.deactivate() } }
     var day by rememberSaveable(state.month.toString()) { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableStateOf("days") }
+    var focusedNurse by rememberSaveable(state.month.toString()) { mutableStateOf<String?>(null) }
     var unfilled by rememberSaveable { mutableStateOf(false) }
     var asking by remember { mutableStateOf<String?>(null) }
     var preserve by rememberSaveable { mutableStateOf(true) }
@@ -103,8 +104,8 @@ fun DraftRosterScreen(wardName: String, model: DraftRosterViewModel, onBack: () 
                         }
                     }
                     "grid" -> item { DraftReadOnlyGrid(state) }
-                    "hours" -> item { DraftHours(state) }
-                    else -> item { DraftDiagnoses(state, model, onNavigate) }
+                    "hours" -> item { DraftHours(state, focusedNurse) { focusedNurse = null } }
+                    else -> item { DraftDiagnoses(state, model, onNavigate, focusNurse = { focusedNurse = it; tab = "hours" }, openDate = { day = it; tab = "days" }) }
                 }
                 item { Button(onClick = { asking = "confirm" }, enabled = state.editable && state.check != null, modifier = Modifier.fillMaxWidth()) { Text("확정 전 확인") }; if ("confirmation-check" in state.failures) Text("확정 점검을 불러오지 못해 공개할 수 없어요. 새로고침해 주세요.", color = MaterialTheme.colorScheme.error) }
             }
@@ -173,19 +174,27 @@ private fun DraftReadOnlyGrid(state: MobileDraftState) {
 }
 
 @Composable
-private fun DraftHours(state: MobileDraftState) {
+private fun DraftHours(state: MobileDraftState, focusedNurse: String?, clearFocus: () -> Unit) {
     DraftCard("개인별 시간 · 관리자 전용") {
+        if (focusedNurse != null) TextButton(onClick = clearFocus) { Text("전체 간호사 보기") }
         if (state.hours == null) Text("시간 진단을 불러오지 못했어요. 새로고침해 주세요.")
-        else state.hours.objectList("items").forEach { row -> Text(row.textField("displayName"), style = MaterialTheme.typography.titleSmall); Text("실제 ${minutes(row.intField("actualMinutes"))} · 환산 ${minutes(row.intField("creditMinutes"))}\n목표 ${minutes(row.intField("targetMinutes"))} · 잔여 ${minutes(row.intField("remainingMinutes"))}\n부족 ${minutes(row.intField("shortfallMinutes"))} · 초과 ${minutes(row.intField("overtimeMinutes"))}"); HorizontalDivider() }
+        else state.hours.objectList("items").filter { focusedNurse == null || it.textField("nurseId") == focusedNurse }.sortedByDescending { it.intField("shortfallMinutes") ?: 0 }.forEach { row -> Text(row.textField("displayName"), style = MaterialTheme.typography.titleSmall); Text("실제 ${minutes(row.intField("actualMinutes"))} · 환산 ${minutes(row.intField("creditMinutes"))}\n목표 ${minutes(row.intField("targetMinutes"))} · 잔여 ${minutes(row.intField("remainingMinutes"))}\n부족 ${minutes(row.intField("shortfallMinutes"))} · 초과 ${minutes(row.intField("overtimeMinutes"))}"); HorizontalDivider() }
     }
 }
 
 @Composable
-private fun DraftDiagnoses(state: MobileDraftState, model: DraftRosterViewModel, navigate: (String) -> Unit) {
+private fun DraftDiagnoses(state: MobileDraftState, model: DraftRosterViewModel, navigate: (String) -> Unit, focusNurse: (String) -> Unit, openDate: (String) -> Unit) {
     DraftCard("초안 진단") {
         state.precheck?.objectList("items")?.filter { it.textField("status") != "COMPLETE" }?.forEach { Text(it.textField("message")) }
         OutlinedButton(onClick = { navigate("setup") }) { Text("설정 확인") }
-        (state.roster?.get("diagnostics") as? JsonArray)?.filterIsInstance<JsonObject>()?.forEach { Text("${it.textField("affectedDate")} ${it.textField("message")}") }
+        (state.roster?.get("diagnostics") as? JsonArray)?.filterIsInstance<JsonObject>()?.forEach { row -> Text("${row.textField("affectedDate")} ${row.textField("message")}"); if (state.slots.any { it.textField("date") == row.textField("affectedDate") }) TextButton(onClick = { openDate(row.textField("affectedDate")) }) { Text("해당 날짜 보기") } }
+        listOf("generalUnfilled" to "일반 미충원", "seniorUnfilled" to "선임 미충원").forEach { (key, label) ->
+            (state.check?.get(key) as? JsonObject)?.objectList("items")?.forEach { row ->
+                Text("$label · ${row.textField("date")} ${row.textField("shiftCode")} · ${row.textField("message")}")
+                TextButton(enabled = state.editable && state.slots.any { it.textField("slotId") == row.textField("slotId") }, onClick = { model.selectSlot(row.textField("slotId")) }) { Text("${row.textField("date")} ${row.textField("shiftCode")} 현재 칸 보기") }
+            }
+        }
+        (state.check?.get("hourShortfalls") as? JsonObject)?.objectList("items")?.forEach { row -> Text("${row.textField("displayName")} · 목표시간 ${minutes(row.intField("shortfallMinutes"))} 부족"); TextButton(onClick = { focusNurse(row.textField("nurseId")) }) { Text("${row.textField("displayName")} 시간 진단 보기") } }
         val unfilled = (state.job?.get("unfilledSlots") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
         if (unfilled.isNotEmpty()) {
             Text("자동배치 결과 시점의 미충원 원인", style = MaterialTheme.typography.titleSmall)
@@ -205,5 +214,5 @@ private fun DraftDiagnoses(state: MobileDraftState, model: DraftRosterViewModel,
 private fun DraftCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(title, style = MaterialTheme.typography.titleMedium); content() } }
 }
-private fun minutes(value: Int?): String = value?.let { "${it / 60}시간${if (it % 60 != 0) " ${it % 60}분" else ""}" } ?: "—"
+private fun minutes(value: Int?): String = value?.let { val absolute = kotlin.math.abs(it); "${if (it < 0) "−" else ""}${absolute / 60}시간${if (absolute % 60 != 0) " ${absolute % 60}분" else ""}" } ?: "—"
 private val readinessLabels = mapOf("COMPLETE" to "설정됨", "DEFAULT" to "기본값", "WARNING" to "확인 필요", "MISSING" to "미설정")

@@ -78,7 +78,13 @@ class StaffAdminNavigationDeviceTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
                     rule.waitUntil(10_000) { rule.onAllNodesWithText("구성원").fetchSemanticsNodes().isNotEmpty() }
                     rule.onNodeWithText("구성원").performClick()
-                    rule.waitUntil(10_000) { rule.onAllNodesWithText("1. 가상 n1").fetchSemanticsNodes().isNotEmpty() }
+                    rule.waitUntil(10_000) { rule.onAllNodesWithText("가상 n1").fetchSemanticsNodes().isNotEmpty() }
+                    rule.waitForIdle()
+                    android.os.SystemClock.sleep(600)
+                    val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                    java.io.File(instrumentation.targetContext.getExternalFilesDir(null), "staff-root.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    image.recycle()
+                    rule.onNodeWithContentDescription("가상 A팀 순서 편집").performScrollTo().performClick()
                     rule.onNodeWithContentDescription("가상 n1 아래로").performScrollTo().performClick()
                     rule.onNodeWithText("팀 추가").performScrollTo().performClick()
                     rule.onNodeWithText("팀 이름 (1~50자)").performTextInput("가상 새 팀")

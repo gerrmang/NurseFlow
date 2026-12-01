@@ -15,9 +15,11 @@ private fun nurse(id: String = "n1") = AdminStaff(id, "가상 간호사 $id", em
     AdminCareerProfile("MISSING"), team, 1, false)
 
 private class FakeStaffApi : StaffAdminApi {
+    var createdId = "n1"
+    var lastPatternNurse: String? = null
     var pattern = "GENERAL"
     override suspend fun workPattern(ward: String, id: String) = SchedulePattern(pattern)
-    override suspend fun saveWorkPattern(ward: String, id: String, input: SchedulePattern): SchedulePattern { mutate(); pattern = input.workPattern; return input }
+    override suspend fun saveWorkPattern(ward: String, id: String, input: SchedulePattern): SchedulePattern { lastPatternNurse = id; mutate(); pattern = input.workPattern; return input }
     var nurses = listOf(nurse(), nurse("n2"))
     var teamRows = listOf(team)
     var write: suspend () -> Unit = {}
@@ -39,13 +41,13 @@ private class FakeStaffApi : StaffAdminApi {
     override suspend fun createTeam(ward: String, input: AdminTeamInput): AdminTeam { mutate(); return team }
     override suspend fun updateTeam(ward: String, id: String, input: AdminTeamInput): AdminTeam { mutate(); return team }
     override suspend fun deleteTeam(ward: String, id: String) { mutate() }
-    override suspend fun createStaff(ward: String, input: AdminStaffInput): AdminStaff { lastStaff = input; mutate(); return nurse() }
+    override suspend fun createStaff(ward: String, input: AdminStaffInput): AdminStaff { lastStaff = input; mutate(); val result = nurse(createdId); if (nurses.none { it.nurseId == createdId }) nurses = nurses + result; return result }
     override suspend fun updateStaff(ward: String, id: String, input: AdminStaffInput): AdminStaff { lastStaff = input; mutate(); return nurse(id) }
     override suspend fun assignTeam(ward: String, id: String, input: AdminTeamAssignment): AdminStaff { mutate(); return nurse(id) }
     override suspend fun order(ward: String, id: String, input: AdminTeamOrder): Items<AdminStaff> { lastOrder = input.nurseIds; mutate(); return Items(nurses) }
     override suspend fun profile(ward: String, id: String, input: AdminProfileInput): AdminStaff { mutate(); return nurse(id) }
     override suspend fun confirmProfile(ward: String, id: String): AdminStaff { mutate(); return nurse(id) }
-    override suspend fun settings(ward: String, id: String, input: AdminRosterSettings): AdminStaff { lastSettings = input; mutate(); return nurse(id) }
+    override suspend fun settings(ward: String, id: String, input: AdminRosterSettings): AdminStaff { lastSettings = input; mutate(); return nurse(id).copy(seniorEligible = input.seniorEligible, stageOverride = input.stageOverride) }
     override suspend fun membership(ward: String, id: String, input: AdminMembershipInput): AdminMember { lastMembership = input; mutate(); return members(ward).items.first() }
     override suspend fun adjustments(ward: String, id: String): Items<AdminAdjustment> { historyRead(); return Items(listOf(AdminAdjustment(id, "TEAM_ORDER", "u1", "2026-01-01T00:00:00Z"))) }
 }
@@ -58,6 +60,25 @@ class StaffAdminViewModelTest {
     private var expired = 0
     private val vm = StaffAdminViewModel(api, "w1", { if (admin) listOf(MembershipDto("w1", "가상 병동", listOf("WARD_ADMIN"), true)) else emptyList() }, { valid }, { expired++ }, scope)
     private fun open() { vm.activate(); assertTrue(vm.state.value.editable) }
+    @Test fun registersSettingsAgainstReceivedIdAndRetainsInvitationIntent() {
+        open(); api.createdId = "new-nurse"
+        vm.registerStaff("가상 신규", "", "t1", "NIGHT_ONLY", true, true)
+        assertEquals(3, api.writes); assertEquals("new-nurse", api.lastPatternNurse)
+        assertEquals("t1", api.lastStaff?.teamId); assertEquals(true, api.lastSettings?.seniorEligible)
+        assertEquals("new-nurse", vm.state.value.registeredNurseId); assertTrue(vm.state.value.registrationComplete); assertTrue(vm.state.value.registrationInvite)
+    }
+    @Test fun lostRegistrationSettingsKeepsKnownIdAndPreventsDuplicateCreation() {
+        open(); api.createdId = "new-nurse"; api.write = { if (api.writes == 2) throw java.io.IOException("response lost") }
+        vm.registerStaff("가상 신규", "", "t1", "GENERAL", false, true)
+        assertEquals(2, api.writes); assertTrue(vm.state.value.uncertain); assertFalse(vm.state.value.registrationComplete)
+        assertEquals("new-nurse", vm.state.value.registeredNurseId); assertNull(api.lastSettings)
+        vm.registerStaff("가상 신규", "", "t1", "GENERAL", false, true); assertEquals(2, api.writes)
+    }
+    @Test fun roleLossAfterRegistrationStopsRemainingSettings() {
+        open(); api.write = { if (api.writes == 1) admin = false }
+        vm.registerStaff("가상 신규", "", "t1", "GENERAL", false, true)
+        assertEquals(1, api.writes); assertTrue(vm.state.value.forbidden); assertFalse(vm.state.value.registrationComplete)
+    }
     @Test fun workPatternSaveRequiresReadAndUsesCurrentNurse() {
         open()
         vm.savePattern("n1", "NIGHT_ONLY")

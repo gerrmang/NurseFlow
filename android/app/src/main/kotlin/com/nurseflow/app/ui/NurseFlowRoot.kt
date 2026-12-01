@@ -59,6 +59,7 @@ fun NurseFlowRoot(container: AppContainer) {
     val sessionKey = (session as? SessionState.SignedIn)?.let { "${it.userId}:${it.generation}" }
     var selectedWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var adminWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var inviteTargetId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var staffWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var offWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var scheduleWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
@@ -181,7 +182,7 @@ fun NurseFlowRoot(container: AppContainer) {
                                         "staff" -> if (target.isAdmin) staffWardId = target.wardId
                                         "settings" -> if (target.isAdmin) { settingsMonth = null; settingsNurse = null; settingsFromDraft = false; scheduleWardId = target.wardId }
                                         "holiday" -> if (target.isAdmin) holidayWardId = target.wardId
-                                        "invites" -> if (target.isAdmin) adminWardId = target.wardId
+                                        "invites" -> if (target.isAdmin) { inviteTargetId = null; adminWardId = target.wardId }
                                         "roster" -> wardEntry += 1
                                     }
                                 }
@@ -273,7 +274,8 @@ fun NurseFlowRoot(container: AppContainer) {
                                         onBack = { staffWardId = null; wardsModel.reload(silent = true) },
                                         onForbidden = { staffWardId = null; selectedWardId = null; wardsModel.reload() },
                                         onScheduleSettings = { navigate("settings") },
-                                        onInvitations = { staffWardId = null; adminWardId = staffWard.wardId })
+                                        onInvitations = { inviteTargetId = null; staffWardId = null; adminWardId = staffWard.wardId },
+                                        onInviteNurse = { inviteTargetId = it; staffWardId = null; adminWardId = staffWard.wardId })
                                 }
                                 adminWard != null -> {
                                     BackHandler { adminWardId = null }
@@ -285,7 +287,8 @@ fun NurseFlowRoot(container: AppContainer) {
                                     }
                                     InvitationAdminScreen(
                                         adminWard.wardName, admin,
-                                        onBack = { adminWardId = null },
+                                        onBack = { adminWardId = null; inviteTargetId = null },
+                                        initialNurseId = inviteTargetId,
                                         // The server no longer grants admin access: leave and refresh memberships.
                                         onForbidden = { adminWardId = null; wardsModel.reload() },
                                     )

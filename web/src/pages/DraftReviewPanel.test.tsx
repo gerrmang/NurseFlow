@@ -6,6 +6,18 @@ import { WARD_1 } from '../test/fakeInvitationBackend'
 import { FakeDraftServer } from '../test/draftFixtures'
 
 const path = `/wards/${WARD_1.wardId}/draft-roster`
+it('opens the current slot and filters nurse hours from their diagnosis actions', async () => {
+  setup(); const user = userEvent.setup()
+  const check = await screen.findByRole('region', { name: '확정 전 확인' })
+  const slotActions = within(check).getAllByRole('button', { name: /현재 칸 보기/ })
+  await user.click(slotActions[0]!)
+  expect(await screen.findByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent('배치')
+  await user.click(within(check).getByRole('button', { name: /시간 진단 보기/ }))
+  expect(await screen.findByRole('region', { name: '개인별 시간 진단' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '전체 간호사 보기' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '전체 간호사 보기' }))
+  expect(screen.getByRole('region', { name: '개인별 시간 진단' })).toBeInTheDocument()
+})
 function nextMonth() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 function setup(options: { draft?: boolean } = {}) {
   const draft = new FakeDraftServer(nextMonth())

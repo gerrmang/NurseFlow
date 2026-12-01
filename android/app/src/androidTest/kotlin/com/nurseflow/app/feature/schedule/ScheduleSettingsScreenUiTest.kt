@@ -34,6 +34,7 @@ class ScheduleSettingsScreenUiTest {
             "staff" -> Response.success(Items(listOf(AdminStaff("n1", "가상 간호사", emptyList(), true, false, AdminCareerProfile("MISSING"), seniorEligible = true))))
             "rosters" -> Response.success(Items(listOf(roster())))
             "roster" -> tagged(roster())
+            "demandCalendar" -> tagged(HolidayCalendar("2026-11", emptyList(), emptyList(), HolidaySource(false, null), HolidayTarget("2026-11", 30, 9, 0, 0, 0, 9, 21, 480, 10080), 1))
             "absences" -> Response.success(Items(listOf(ScheduleAbsence("a1", "n1", "APPROVED_HALF_DAY", originalStart, originalEnd))))
             "pattern" -> if (patternFail) Response.error<SchedulePattern>(503, "".toResponseBody()) else Response.success(SchedulePattern("GENERAL"))
             "preview" -> Response.success(SchedulePreview(shift, 1, true, true, listOf(ScheduleAffectedDraft("2026-11", 1, 0)), 0))
@@ -81,8 +82,7 @@ class ScheduleSettingsScreenUiTest {
     }
     @Test fun editingOnlyAbsenceKindPreservesOriginalNanoseconds() {
         show(); tab("승인 부재")
-        rule.onNodeWithText("승인 부재: 새 부재").performScrollTo().performClick()
-        rule.onNodeWithText("가상 간호사 · 2026-11-05T09:00 · 반차").performClick()
+        rule.onNodeWithText("가상 간호사", substring = false).performScrollTo().performClick()
         rule.onNodeWithText("구분: 승인 반차").performScrollTo().performClick()
         rule.onNodeWithText("승인 VY", substring = false).performClick()
         rule.onNodeWithText("승인 부재 저장").performScrollTo().performClick()

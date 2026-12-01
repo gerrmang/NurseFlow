@@ -26,6 +26,28 @@ async function login(account: string) {
   }))
 }
 
+it.skipIf(process.env.NURSEFLOW_B5B_E2E !== '1')('registers a Night-only nurse after a draft exists through the real three-stage flow', async () => {
+  const session = await login('admin')
+  const authorized = async (path: string, init?: RequestInit) => {
+    const h = new Headers(init?.headers); h.set('Authorization', `Bearer ${session.accessToken}`); h.set('Origin', origin)
+    return fetch(base + path, { ...init, headers: h })
+  }
+  const account = createNurseFlowApi(authorized)
+  const hospital = (await readJson<{ items: components['schemas']['HospitalCandidate'][] }>(await authorized('/hospitals/search?query=365'))).items[0]!
+  const ward = await readJson<WardMembership>(await authorized('/wards', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ hospital: { source: hospital.source, externalId: hospital.externalId }, wardName: `가상 등록 연동 ${crypto.randomUUID()}` }) }))
+  await readJson(await authorized(`/wards/${ward.wardId}/rosters`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ month: '2027-01' }) }))
+  const api = createStaffAdminApi(authorized, ward.wardId)
+  const team = await api.createTeam({ name: '가상 등록팀' })
+  const store = new StaffAdminStore(api, () => account.getWards(), ward.wardId)
+  await store.reload()
+  const id = await store.register({ displayName: '가상 N 전담', qualifications: [], active: true, teamId: team.teamId }, 'NIGHT_ONLY', false)
+  expect(store.getSnapshot().notice).toContain('근무 형태 저장')
+  expect(id).toBeTruthy()
+  expect((await readJson<{ workPattern: string }>(await authorized(`/wards/${ward.wardId}/staff/${id}/work-pattern`))).workPattern).toBe('NIGHT_ONLY')
+  expect((await api.staff()).filter(n => n.displayName === '가상 N 전담')).toHaveLength(1)
+  store.dispose()
+}, 30_000)
+
 it.skipIf(process.env.NURSEFLOW_B5B_E2E !== '1')('manages real teams, career, ordering, membership protections and lost writes through the client store', async () => {
   const admin = await login('admin')
   const member = await login('nurse')

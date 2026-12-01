@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { asApiError, ClientErrorCode } from '../api/http'
 import type { CreatedInvitation, Invitation, InvitationRole, InvitationStatus, StaffMember } from '../api/types'
 import { buildAppPasteText, buildWebInviteLink, isLocalOrigin } from '../invite/inviteLink'
@@ -67,6 +67,7 @@ const actionName: Record<Action, string> = { issue: '초대 발급', reissue: '�
  */
 export function InvitationAdminPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
+  const [params] = useSearchParams()
   const alive = useRef(true)
   const ticket = useRef(0)
   const busyRef = useRef(false)
@@ -76,8 +77,8 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
   const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | null>(null)
   const [issued, setIssued] = useState<IssuedLink | null>(null)
   const [role, setRole] = useState<InvitationRole>('WARD_MEMBER')
-  const [nurseId, setNurseId] = useState('')
-  const [creating, setCreating] = useState(false)
+  const [nurseId, setNurseId] = useState(() => params.get('nurseId') ?? '')
+  const [creating, setCreating] = useState(() => params.get('create') === '1')
   const [confirming, setConfirming] = useState<{ invitationId: string; action: 'reissue' | 'revoke' } | null>(null)
 
   useEffect(() => {
@@ -256,6 +257,7 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
   const candidates = linkableNurses(load.staff, load.items)
   // A nurse chosen before a reload may no longer be linkable (someone else invited or linked them).
   const selectedNurse = candidates.some((member) => member.nurseId === nurseId) ? nurseId : ''
+  const unavailableTarget = role === 'WARD_MEMBER' && !!nurseId && params.get('nurseId') === nurseId && !candidates.some(n => n.nurseId === nurseId)
 
   return (
     <Shell wardName={load.wardName}>
@@ -286,7 +288,8 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
         {role === 'WARD_MEMBER' && (
           <div className="field">
             <label htmlFor="invite-nurse">연결할 간호사 기록</label>
-            <select id="invite-nurse" value={selectedNurse} onChange={(event) => setNurseId(event.target.value)} disabled={busy}>
+            <select id="invite-nurse" value={unavailableTarget ? nurseId : selectedNurse} onChange={(event) => setNurseId(event.target.value)} disabled={busy}>
+              {unavailableTarget && <option value={nurseId} disabled>연결할 기록을 다시 선택해 주세요</option>}
               <option value="">연결하지 않음 · 가입 시 새 기록 생성</option>
               {candidates.map((member) => (
                 <option key={member.nurseId} value={member.nurseId}>
@@ -297,10 +300,11 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
           </div>
         )}
         <div className="actions">
-            <button type="button" onClick={() => { setCreating(false); void issue() }} disabled={busy}>
+            <button type="button" onClick={() => { setCreating(false); void issue() }} disabled={busy || unavailableTarget}>
             {busy ? '처리하는 중…' : '초대 링크 만들기'}
           </button>
         </div>
+        {unavailableTarget && <p role="alert">이 기록은 현재 초대할 수 없어요. 이미 계정이 연결됐거나 사용 가능한 초대가 있는지 확인해 주세요.</p>}
         <p className="invite-expiry"><img src={clockIcon} width={18} height={18} alt="" />링크는 24시간 동안 한 번만 사용할 수 있어요. 만든 직후에만 복사할 수 있고 다시 볼 수 없어요.</p>
       </section>
       </FormSheet>

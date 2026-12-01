@@ -27,6 +27,11 @@ export function createStaffAdminApi(fetch: AuthorizedFetch, wardId: string) {
     updateTeam: async (id: string, input: TeamInput) => readJson<Team>(await fetch(team(id), json('PUT', input))),
     deleteTeam: async (id: string) => expectNoContent(await fetch(team(id), json('DELETE'))),
     createStaff: async (input: StaffInput) => readJson<StaffMember>(await fetch(`${base}/staff`, json('POST', input))),
+    savePattern: async (id: string, workPattern: 'GENERAL' | 'DAY_EVENING_ONLY' | 'NIGHT_ONLY') => {
+      const value = await readJson<{ workPattern: string }>(await fetch(`${nurse(id)}/work-pattern`, json('PUT', { workPattern })))
+      if (value?.workPattern !== workPattern) throw new ApiError(0, ClientErrorCode.INVALID_RESPONSE)
+      return value
+    },
     updateStaff: async (id: string, input: StaffInput) => readJson<StaffMember>(await fetch(nurse(id), json('PUT', input))),
     assignTeam: async (id: string, teamId: string | null) => readJson<StaffMember>(await fetch(`${nurse(id)}/team`, json('PUT', { teamId }))),
     order: async (id: string, nurseIds: string[]) => readJson<{ items: StaffMember[] }>(await fetch(`${team(id)}/order`, json('PUT', { nurseIds }))),

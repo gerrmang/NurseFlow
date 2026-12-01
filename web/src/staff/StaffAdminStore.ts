@@ -1,6 +1,6 @@
-import { asApiError, ClientErrorCode } from '../api/http'
+import { ApiError, asApiError, ClientErrorCode } from '../api/http'
 import type { StaffAdminApi } from '../api/staffAdminApi'
-import type { CareerPolicy, RosterEligibility, StaffMember, Team, WardList, WardMember } from '../api/types'
+import type { CareerPolicy, RosterEligibility, StaffMember, StaffInput, Team, WardList, WardMember } from '../api/types'
 
 export interface StaffData {
   wardName: string
@@ -20,6 +20,7 @@ interface State {
   notice: string | null
   noticeTone: 'info' | 'error'
   version: number
+  registeredNurseId?: string
 }
 const errors: Record<string, string> = {
   TEAM_NAME_DUPLICATE: '같은 이름의 팀이 있어요. 다른 이름을 입력해 주세요.',
@@ -87,12 +88,35 @@ export class StaffAdminStore {
       return false
     }
   }
-  async run(label: string, operation: () => Promise<unknown>): Promise<boolean> {
+  private async assertAdmin(mine: number) {
+    const ward = (await this.wards()).items.find(w => w.wardId === this.wardId && w.roles.includes('WARD_ADMIN'))
+    if (this.disposed || mine !== this.ticket) throw new ApiError(0, ClientErrorCode.ABORTED)
+    if (!ward) throw new ApiError(403, 'FORBIDDEN')
+  }
+  async register(input: StaffInput, pattern: 'GENERAL' | 'DAY_EVENING_ONLY' | 'NIGHT_ONLY', senior: boolean): Promise<string | null> {
+    let created: string | null = null
+    const steps: string[] = []
+    const success = await this.run('간호사 등록', async () => {
+      const mine = this.ticket
+      const nurse = await this.api.createStaff(input)
+      if (!nurse || typeof nurse.nurseId !== 'string' || !nurse.nurseId) throw new ApiError(0, ClientErrorCode.INVALID_RESPONSE)
+      created = nurse.nurseId; steps.push('기록 등록'); this.patch({ registeredNurseId: created })
+      await this.assertAdmin(mine)
+      await this.api.savePattern(created, pattern); steps.push('근무 형태 저장')
+      await this.assertAdmin(mine)
+      const settings = await this.api.settings(created, { seniorEligible: senior, stageOverride: null })
+      if (!settings || settings.nurseId !== created || settings.seniorEligible !== senior) throw new ApiError(0, ClientErrorCode.INVALID_RESPONSE)
+      steps.push('선임 자격 저장')
+    }, () => steps.length ? `응답 확인: ${steps.join(' · ')}. 중단 시 이미 등록한 기록의 상세에서 남은 설정을 확인해 주세요.` : '')
+    return success && !this.state.stale && !this.state.forbidden ? created : null
+  }
+  async run(label: string, operation: () => Promise<unknown>, progress?: () => string): Promise<boolean> {
     if (this.disposed || this.state.busy || this.state.loading || this.state.stale || this.state.forbidden || this.state.uncertain) return false
     this.patch({ busy: true, notice: null, noticeTone: 'info' })
     let success = false
     let message: string
     try {
+      await this.assertAdmin(this.ticket)
       await operation()
       success = true
       message = `${label} 완료. 최신 목록을 확인해 주세요.`
@@ -106,7 +130,7 @@ export class StaffAdminStore {
     }
     if (this.disposed) return false
     const loaded = await this.reload(true)
-    this.patch({ busy: false, noticeTone: success && loaded ? 'info' : 'error', notice: this.state.forbidden ? '병동 관리 권한이 없거나 소속이 변경됐어요. 내 병동 목록에서 확인해 주세요.' : message + (loaded ? '' : ' 최신 목록도 불러오지 못했어요. 다시 불러와 주세요.') })
+    this.patch({ busy: false, noticeTone: success && loaded ? 'info' : 'error', notice: this.state.forbidden ? '병동 관리 권한이 없거나 소속이 변경됐어요. 내 병동 목록에서 확인해 주세요.' : message + (progress ? ` ${progress()}` : '') + (loaded ? '' : ' 최신 목록도 불러오지 못했어요. 다시 불러와 주세요.') })
     return success
   }
 }

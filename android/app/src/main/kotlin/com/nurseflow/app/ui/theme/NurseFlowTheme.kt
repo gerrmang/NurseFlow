@@ -10,6 +10,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +52,14 @@ object NurseFlowColors {
     val leaveFg = Color(0xFF93285F)
 }
 
-private val nurseFlowFont = FontFamily(Font(R.font.noto_sans_kr))
+// This variable font defaults to wght=100. Select each weight explicitly;
+// a default Font entry otherwise renders normal body copy at the thin axis.
+@OptIn(ExperimentalTextApi::class)
+private val nurseFlowFont = FontFamily(
+    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { weight ->
+        Font(R.font.noto_sans_kr, weight = weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
+    }
+)
 private fun text(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
     fontFamily = nurseFlowFont, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight,
 )
@@ -75,6 +84,12 @@ fun NurseFlowTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = NurseFlowColors.secondary,
             surfaceVariant = NurseFlowColors.subtle,
             surfaceContainer = NurseFlowColors.surface,
+            surfaceContainerHigh = NurseFlowColors.surface,
+            surfaceContainerHighest = NurseFlowColors.surface,
+            surfaceContainerLow = NurseFlowColors.surface,
+            surfaceContainerLowest = NurseFlowColors.surface,
+            surfaceBright = NurseFlowColors.surface,
+            surfaceDim = NurseFlowColors.canvas,
             outline = NurseFlowColors.borderStrong,
             outlineVariant = NurseFlowColors.border,
             error = NurseFlowColors.danger,

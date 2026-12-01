@@ -5,6 +5,16 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,11 +31,15 @@ import com.nurseflow.app.core.network.*
 import kotlin.math.abs
 
 @Composable
-fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () -> Unit, onForbidden: () -> Unit, onScheduleSettings: (() -> Unit)? = null, onInvitations: (() -> Unit)? = null) {
+fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () -> Unit, onForbidden: () -> Unit, onScheduleSettings: (() -> Unit)? = null, onInvitations: (() -> Unit)? = null, onInviteNurse: ((String) -> Unit)? = null) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var transferMode by rememberSaveable { mutableStateOf(false) }
+    var dragNurse by remember { mutableStateOf<String?>(null) }
+    var dragPoint by remember { mutableStateOf<Offset?>(null) }
+    val teamBounds = remember(state.version) { mutableStateMapOf<String, Rect>() }
     var editTeamId by rememberSaveable { mutableStateOf<String?>(null) }
     val editTeam = state.data?.teams?.firstOrNull { it.teamId == editTeamId }
     var teamDialog by rememberSaveable { mutableStateOf(false) }
@@ -45,27 +59,45 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
     }
     val data = state.data
     val selected = data?.staff?.firstOrNull { it.nurseId == selectedId }
+    val transfer = StaffDragActions(
+        start = { id, point -> dragNurse = id; dragPoint = point },
+        move = { delta -> dragPoint = dragPoint?.plus(delta) },
+        finish = {
+            val nurse = data?.staff?.firstOrNull { it.nurseId == dragNurse && it.active }
+            val target = dragPoint?.let { point -> teamBounds.entries.firstOrNull { it.value.contains(point) }?.key }
+            dragNurse = null; dragPoint = null
+            if (state.editable && nurse != null && target != null && nurse.team?.teamId.orEmpty() != target) confirm = "${nurse.displayName}을 ${data?.teams?.find { it.teamId == target }?.name ?: "팀 미지정"}으로 옮길까요? 관련 초안은 재검증 대상이며 공개본은 유지해요. 미저장 팀 순서는 새 목록으로 초기화돼요." to { model.assignTeam(nurse.nurseId, target.ifEmpty { null }) }
+        }, cancel = { dragNurse = null; dragPoint = null })
+    LaunchedEffect(state.registeredNurseId, state.registrationComplete, state.busy, state.stale) {
+        val id = state.registeredNurseId
+        if (id != null && state.registrationComplete && state.editable && data?.staff?.any { it.nurseId == id } == true) {
+            val invite = state.registrationInvite; model.consumeRegistration()
+            if (invite && onInviteNurse != null) onInviteNurse(id) else { selectedId = id; model.history(id) }
+        }
+    }
     val back = { if (selectedId != null) { selectedId = null; model.history(null) } else onBack() }
     BackHandler { back() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("구성원", style = MaterialTheme.typography.titleLarge)
+                Text("$wardName${data?.let { " · 간호사 ${it.staff.size}명 · 관리자 ${it.members.count { member -> member.active && "WARD_ADMIN" in member.roles }}명" }.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (selected != null) TextButton(onClick = back) { Text("뒤로") }
+            TextButton(onClick = model::reload, enabled = !state.busy && !state.loading) { Text("새로고침", style = MaterialTheme.typography.bodySmall) }
+        }
         if (!state.forbidden) Text(
             when {
                 state.stale || data == null -> "시연 모드 상태를 확인하고 있어요. 최신 목록을 불러와 주세요."
                 data.eligibility == null -> "시연 모드 확인 불가 · 새로고침해 다시 확인해 주세요."
                 data.eligibility.demoMode -> "시연 모드 · 계정이 연결되지 않은 가상 간호사도 편성에 포함돼요. 실제 근무표로 사용하지 마세요."
                 else -> "일반 모드 · 초대를 수락한 활성 간호사만 편성에 포함돼요."
-            }, modifier = Modifier.testTag("staff-demo-mode"),
+            }, modifier = Modifier.testTag("staff-demo-mode"), style = MaterialTheme.typography.bodySmall,
             color = if (!state.stale && data?.eligibility?.demoMode == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = back) { Text("뒤로") }
-            TextButton(onClick = model::reload, enabled = !state.busy && !state.loading) { Text("새로고침") }
-        }
-        Text(wardName, style = MaterialTheme.typography.titleLarge)
-        Text("팀·간호사·구성원 관리", style = MaterialTheme.typography.titleMedium)
-        if (onScheduleSettings != null) OutlinedButton(onClick = onScheduleSettings, enabled = !state.busy) { Text("근무 설정") }
         if (state.loading || state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.notice?.let { Text(it, Modifier.testTag("staff-notice")) }
+        state.registeredNurseId?.takeIf { !state.registrationComplete && data?.staff?.any { n -> n.nurseId == it } == true }?.let { id -> TextButton(enabled = state.editable, onClick = { selectedId = id; model.history(id) }) { Text("최근 등록 기록 확인") } }
         if (state.uncertain) {
             Text("이미 처리됐을 수 있어요. 최신 목록을 확인한 뒤 작업을 재개해 주세요.")
             Button(onClick = model::acknowledge, enabled = !state.stale && !state.loading && !state.busy) { Text("목록 확인 완료") }
@@ -73,25 +105,31 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
         if (data == null) {
             if (!state.loading && !state.forbidden) Text("관리 목록을 불러오지 못했어요. 새로고침해 주세요.")
         } else if (selected != null) {
+            if (selected.active && !selected.linkedAccount && onInviteNurse != null) OutlinedButton(enabled = state.editable, onClick = { onInviteNurse(selected.nurseId) }) { Text("이 기록으로 초대 만들기") }
             key(selected.nurseId, state.version) {
                 StaffDetail(selected, data, state, model, onEdit = { staffDialog = true },
                     onConfirm = { text, action -> confirm = text to action })
             }
         } else {
-            Row {
-                TextButton(onClick = { tab = 0 }) { Text("팀·간호사") }
-                onInvitations?.let { TextButton(onClick = it, enabled = !state.busy) { Text("초대") } }
-                TextButton(onClick = { tab = 1 }) { Text("권한") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("팀·간호사", "초대", "권한").forEachIndexed { index, title ->
+                    val active = if (index == 0) tab == 0 else index == 2 && tab == 1
+                    Surface(Modifier.weight(1f), shape = RoundedCornerShape(999.dp), color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant) {
+                        TextButton(onClick = { when(index) { 0 -> tab = 0; 1 -> onInvitations?.invoke(); 2 -> tab = 1 } }, enabled = !state.busy && (index != 1 || onInvitations != null), modifier = Modifier.height(36.dp), contentPadding = PaddingValues(4.dp)) { Text(title, style = MaterialTheme.typography.labelMedium, color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
             }
             if (tab == 0) {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
                         OutlinedTextField(query, { query = it }, label = { Text("간호사 이름 검색") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Text("팀 ${data.teams.size}개 · 간호사 기록 ${data.staff.size}명")
-                        Text("팀 안 위쪽이 더 선임이에요. 입사 연월과 별도로 저장해요. 일반 편집은 마지막 저장이 반영돼요.")
+                        Text("팀 ${data.teams.size}개 · 간호사 기록 ${data.staff.size}명", style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(transferMode, { transferMode = it }, enabled = state.editable); Text("팀 간 이동", style = MaterialTheme.typography.bodySmall) }
+                        if (transferMode) Text("행을 길게 누르고 보이는 다른 팀 카드 위에 놓으세요. 긴 목록이나 팀 미지정 기록은 상세의 팀 선택으로도 옮길 수 있어요.")
+                        if (dragNurse != null) Text("${data.staff.firstOrNull { it.nurseId == dragNurse }?.displayName.orEmpty()} · 옮길 팀 위에 놓아 주세요.")
                         Row {
-                            OutlinedButton(onClick = { editTeamId = null; teamDialog = true }, enabled = state.editable) { Text("팀 추가") }
-                            TextButton(onClick = { selectedId = null; staffDialog = true }, enabled = state.editable) { Text("간호사 등록") }
+                            TextButton(onClick = { editTeamId = null; teamDialog = true }, enabled = state.editable, modifier = Modifier.height(32.dp)) { Text("팀 추가", style = MaterialTheme.typography.bodySmall) }
+                            if (onScheduleSettings != null) TextButton(onClick = onScheduleSettings, enabled = !state.busy, modifier = Modifier.height(32.dp)) { Text("근무 설정", style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                     if (query.isNotBlank()) {
@@ -102,17 +140,19 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
                     if (query.isBlank()) {
                     items(data.teams.sortedBy { it.sortOrder }, key = { it.teamId }) { team ->
                         TeamCard(team, data.staff.filter { it.team?.teamId == team.teamId }, state.editable, state.version,
+                            transferMode = transferMode, transfer = transfer, hovered = dragPoint?.let { teamBounds[team.teamId]?.contains(it) } == true, onBounds = { if (it == null) teamBounds.remove(team.teamId) else teamBounds[team.teamId] = it },
                             onEdit = { editTeamId = team.teamId; teamDialog = true },
                             onDelete = { confirm = "${team.name} 팀을 삭제할까요? 활성 간호사가 있으면 먼저 팀을 옮겨야 해요." to { model.deleteTeam(team) } },
                             onOpen = { selectedId = it; model.history(it) }, onSave = { model.saveOrder(team.teamId, it) })
                     }
-                    item { Text("팀 미지정", style = MaterialTheme.typography.titleMedium) }
+                    item { DisposableEffect(state.version) { onDispose { teamBounds.remove("") } }; Text("팀 미지정", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).onGloballyPositioned { teamBounds[""] = it.boundsInRoot() }) }
                     items(data.staff.filter { it.team == null }, key = { it.nurseId }) { nurse ->
                         NurseButton(nurse) { selectedId = nurse.nurseId; model.history(nurse.nurseId) }
                     }
                     if (data.staff.isEmpty()) item { Text("등록된 간호사 기록이 없어요.") }
                     }
                 }
+                Button(onClick = { selectedId = null; staffDialog = true }, enabled = state.editable, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) { Text("간호사 등록") }
             } else {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item { Text("구성원 접근 재활성화는 간호사 기록을 자동으로 활성화하지 않아요. 관리자 지정 전 활성 간호사 기록을 먼저 비활성화해 주세요.") }
@@ -138,8 +178,9 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
     if (teamDialog) TeamEditor(editTeam, state.editable, onDismiss = { teamDialog = false }) { name, order ->
         model.saveTeam(editTeam?.teamId, name, order); teamDialog = false
     }
-    if (staffDialog) StaffEditor(selected, state.editable, onDismiss = { staffDialog = false }) { name, qualifications, active ->
-        if (selected != null && selected.active && !active) {
+    if (staffDialog) StaffEditor(selected, data?.teams.orEmpty(), state.editable, onDismiss = { staffDialog = false }) { name, qualifications, active, options ->
+        if (selected == null) model.registerStaff(name, qualifications, options.teamId, options.pattern, options.senior, options.invite)
+        else if (selected.active && !active) {
             confirm = "간호사 기록을 비활성화할까요? 편성 대상과 팀 순서에서 빠져요. 구성원 접근은 유지돼요." to { model.saveStaff(selected, name, qualifications, active) }
         } else model.saveStaff(selected, name, qualifications, active)
         staffDialog = false
@@ -160,22 +201,42 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
     if (rank != null || nurse.profile.status == "PENDING") Text(listOfNotNull(rank, if (nurse.profile.status == "PENDING") "경력 확인 필요" else null).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+private data class StaffDragActions(val start: (String, Offset) -> Unit, val move: (Offset) -> Unit, val finish: () -> Unit, val cancel: () -> Unit)
 @Composable
 private fun TeamCard(team: AdminTeam, staff: List<AdminStaff>, enabled: Boolean, version: Int, onEdit: () -> Unit,
-                     onDelete: () -> Unit, onOpen: (String) -> Unit, onSave: (List<String>) -> Unit) {
+                     onDelete: () -> Unit, onOpen: (String) -> Unit, onSave: (List<String>) -> Unit, transferMode: Boolean, transfer: StaffDragActions, hovered: Boolean, onBounds: (Rect?) -> Unit) {
     // Preserve the server's fallback career order until an administrator saves a manual order.
     val original = staff.filter { it.active }.map { it.nurseId }
     var order by rememberSaveable(team.teamId, version) { mutableStateOf(original) }
+    var editing by rememberSaveable(team.teamId) { mutableStateOf(false) }
     val latestOrder by rememberUpdatedState(order)
     val latestEnabled by rememberUpdatedState(enabled)
+    val latestTransfer by rememberUpdatedState(transfer)
+    val latestBounds by rememberUpdatedState(onBounds)
+    DisposableEffect(team.teamId) { onDispose { latestBounds(null) } }
     fun move(id: String, delta: Int) {
         if (!latestEnabled) return
         val from = latestOrder.indexOf(id); val to = from + delta
         if (from < 0 || to !in latestOrder.indices) return
         order = latestOrder.toMutableList().apply { add(to, removeAt(from)) }
     }
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth().onGloballyPositioned { onBounds(it.boundsInRoot()) }, border = BorderStroke(if (hovered) 2.dp else 1.dp, if (hovered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!editing && !transferMode) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${team.name} · ${original.size}명 · 선임 ${staff.count { it.active && it.seniorEligible }}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { editing = true }, enabled = enabled, modifier = Modifier.height(32.dp).semantics { contentDescription = "${team.name} 순서 편집" }, contentPadding = PaddingValues(4.dp)) { Text("순서 편집", style = MaterialTheme.typography.bodySmall) }
+                }
+                staff.filter { it.active }.forEachIndexed { index, nurse ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onOpen(nurse.nurseId) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${index + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) { Text("${nurse.displayName}${if (nurse.seniorEligible) " ★" else ""}", style = MaterialTheme.typography.titleSmall); NurseFacts(nurse) }
+                        if (!nurse.linkedAccount) Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) { Text("미가입", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Text("›", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
             Text("${team.name} · 표시 순서 ${team.sortOrder}", style = MaterialTheme.typography.titleMedium)
             Row {
                 TextButton(onClick = onEdit, enabled = enabled) { Text("팀 수정") }
@@ -186,16 +247,19 @@ private fun TeamCard(team: AdminTeam, staff: List<AdminStaff>, enabled: Boolean,
                 val nurse = staff.firstOrNull { it.nurseId == id } ?: return@forEachIndexed
                 key(id) {
                     var height by remember { mutableStateOf(1) }
+                    var origin by remember { mutableStateOf(Offset.Zero) }
                     Row(Modifier.fillMaxWidth().testTag("order-$id").onSizeChanged { height = it.height.coerceAtLeast(1) }
-                        .pointerInput(id) {
+                        .onGloballyPositioned { origin = it.boundsInRoot().topLeft }
+                        .pointerInput(id, transferMode, enabled, version) {
                             var distance = 0f
-                            detectDragGesturesAfterLongPress(onDragStart = { distance = 0f }, onDragEnd = { distance = 0f }, onDragCancel = { distance = 0f }) { change, amount ->
+                            detectDragGesturesAfterLongPress(onDragStart = { distance = 0f; if (transferMode && latestEnabled) latestTransfer.start(id, origin + it) }, onDragEnd = { distance = 0f; if (transferMode) latestTransfer.finish() }, onDragCancel = { distance = 0f; latestTransfer.cancel() }) { change, amount ->
                                 if (latestEnabled) {
-                                    change.consume(); distance += amount.y
-                                    if (abs(distance) >= height) { move(id, if (distance > 0) 1 else -1); distance = 0f }
+                                    change.consume()
+                                    if (transferMode) latestTransfer.move(amount) else { distance += amount.y; if (abs(distance) >= height) { move(id, if (distance > 0) 1 else -1); distance = 0f } }
                                 }
                             }
                         }) {
+                        Text("≡", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton(onClick = { onOpen(id) }, modifier = Modifier.weight(1f)) { Column { Text("${index + 1}. ${nurse.displayName}${if (nurse.seniorEligible) " ★" else ""}"); NurseFacts(nurse) } }
                         TextButton(onClick = { move(id, -1) }, enabled = enabled && index > 0, modifier = Modifier.semantics { contentDescription = "${nurse.displayName} 위로" }) { Text("↑") }
                         TextButton(onClick = { move(id, 1) }, enabled = enabled && index < order.lastIndex, modifier = Modifier.semantics { contentDescription = "${nurse.displayName} 아래로" }) { Text("↓") }
@@ -204,6 +268,8 @@ private fun TeamCard(team: AdminTeam, staff: List<AdminStaff>, enabled: Boolean,
             }
             Button(onClick = { onSave(order) }, enabled = enabled && order != original) { Text("${team.name} 경력순 저장") }
             if (order != original) Text("미저장 순서 · 새로고침하거나 화면을 나가면 초기화될 수 있어요.")
+            if (!transferMode) TextButton(onClick = { editing = false }) { Text("목록으로") }
+            }
             staff.filter { !it.active }.forEach { nurse -> NurseButton(nurse) { onOpen(nurse.nurseId) } }
         }
     }
@@ -275,7 +341,7 @@ private fun ColumnScope.StaffDetail(nurse: AdminStaff, data: StaffAdminData, sta
 }
 
 private fun adjustmentName(kind: String) = when (kind) {
-    "TEAM_ORDER" -> "팀 내 경력순"; "SENIOR_ELIGIBLE" -> "선임 자격"; "STAGE_OVERRIDE" -> "편성 단계"
+    "TEAM_ORDER" -> "팀 내 경력순"; "SENIOR_ELIGIBLE" -> "선임 자격"; "STAGE_OVERRIDE" -> "편성 단계"; "WORK_PATTERN" -> "근무 형태"
     "TEAM_ASSIGNED" -> "팀 배치"; "PROFILE_SET_BY_ADMIN" -> "실제 경력 입력"; "PROFILE_CONFIRMED" -> "경력 확인"; else -> "정보 변경"
 }
 
@@ -287,17 +353,28 @@ private fun adjustmentName(kind: String) = when (kind) {
     }, confirmButton = { TextButton(onClick = { onSave(name, order) }, enabled = enabled && name.trim().length in 1..50 && (order.toIntOrNull() ?: 0) in 1..1000) { Text("저장") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
 }
 
-@Composable private fun StaffEditor(nurse: AdminStaff?, enabled: Boolean, onDismiss: () -> Unit, onSave: (String, String, Boolean) -> Unit) {
+private data class RegistrationOptions(val teamId: String?, val pattern: String, val senior: Boolean, val invite: Boolean)
+@Composable private fun StaffEditor(nurse: AdminStaff?, teams: List<AdminTeam>, enabled: Boolean, onDismiss: () -> Unit, onSave: (String, String, Boolean, RegistrationOptions) -> Unit) {
     var name by rememberSaveable(nurse?.nurseId) { mutableStateOf(nurse?.displayName ?: "") }
     var qualifications by rememberSaveable(nurse?.nurseId) { mutableStateOf(nurse?.qualifications?.joinToString(", ") ?: "") }
     var active by rememberSaveable(nurse?.nurseId) { mutableStateOf(nurse?.active ?: true) }
+    var team by rememberSaveable { mutableStateOf("") }; var pattern by rememberSaveable { mutableStateOf("GENERAL") }
+    var senior by rememberSaveable { mutableStateOf(false) }; var invite by rememberSaveable { mutableStateOf(true) }
+    var teamMenu by remember { mutableStateOf(false) }; var patternMenu by remember { mutableStateOf(false) }
     val qs = staffQualifications(nurse, qualifications)
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (nurse == null) "간호사 기록 등록" else "간호사 기록 수정") }, text = {
-        Column {
+        Column(Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState())) {
             OutlinedTextField(name, { name = it }, label = { Text("이름 (1~100자)") })
             OutlinedTextField(qualifications, { qualifications = it }, label = { Text("자격 (쉼표로 구분)") })
-            Row { Checkbox(active, { active = it }); Text("간호사 기록 활성") }
+            if (nurse == null) {
+                Box { OutlinedButton(enabled = enabled, onClick = { teamMenu = true }) { Text("등록할 팀: ${teams.find { it.teamId == team }?.name ?: "미지정"}") }; DropdownMenu(teamMenu, onDismissRequest = { teamMenu = false }) { (listOf("" to "미지정") + teams.map { it.teamId to it.name }).forEach { (id, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { team = id; teamMenu = false }) } } }
+                Box { OutlinedButton(enabled = enabled, onClick = { patternMenu = true }) { Text("근무 형태: ${mapOf("GENERAL" to "일반 3교대", "DAY_EVENING_ONLY" to "D/E 전담", "NIGHT_ONLY" to "N 전담")[pattern]}") }; DropdownMenu(patternMenu, onDismissRequest = { patternMenu = false }) { listOf("GENERAL" to "일반 3교대", "DAY_EVENING_ONLY" to "D/E 전담", "NIGHT_ONLY" to "N 전담").forEach { (id, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { pattern = id; patternMenu = false }) } } }
+                Row { Checkbox(senior, { senior = it }, enabled = enabled); Text("등록할 선임 자격") }
+                Row { Checkbox(invite, { invite = it }, enabled = enabled); Text("등록 후 초대 링크 만들기") }
+                Text("기록·근무 형태·선임 자격을 순서대로 저장해요. 첫 실패에서 멈추며 이미 저장된 기록은 유지해요. 병원 입사 연월은 초대 수락 시 본인이 입력해요.", style = MaterialTheme.typography.bodySmall)
+            }
+            if (nurse != null) Row { Checkbox(active, { active = it }); Text("간호사 기록 활성") }
             Text("계정 연결은 초대 수락으로 진행해요. 기록 활성과 구성원 접근은 별도예요.")
         }
-    }, confirmButton = { TextButton(onClick = { onSave(name, qualifications, active) }, enabled = enabled && name.trim().length in 1..100 && qs.size <= 50 && qs.all { it.length <= 64 }) { Text("저장") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
+    }, confirmButton = { TextButton(onClick = { onSave(name, qualifications, active, RegistrationOptions(team.ifEmpty { null }, pattern, senior, invite)) }, enabled = enabled && name.trim().length in 1..100 && qs.size <= 50 && qs.all { it.length <= 64 }) { Text("저장") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
 }

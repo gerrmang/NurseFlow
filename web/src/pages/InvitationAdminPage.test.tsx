@@ -27,6 +27,16 @@ const issueButton = async () => {
 }
 
 describe('invitation list', () => {
+  it('blocks an unavailable preselected target until the administrator explicitly chooses another target', async () => {
+    const w = world(); const nurse = w.backend.addNurse({ displayName: '가상 연결됨', linkedAccount: true })
+    setupApp(`${ADMIN_PATH}?nurseId=${nurse.nurseId}&create=1`, w)
+    const dialog = await screen.findByRole('dialog', { name: '초대 만들기' })
+    expect(within(dialog).getByRole('button', { name: '초대 링크 만들기' })).toBeDisabled()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('현재 초대할 수 없어요')
+    await userEvent.setup().selectOptions(within(dialog).getByLabelText('연결할 간호사 기록'), '')
+    expect(within(dialog).getByRole('button', { name: '초대 링크 만들기' })).toBeEnabled()
+    expect(w.backend.count('issue')).toBe(0)
+  })
   it('shows status, role and a fixed target label for each invitation (no memo, no names from the server list)', async () => {
     const w = world()
     const kim = w.backend.addNurse({ displayName: '가상 간호사 다' })

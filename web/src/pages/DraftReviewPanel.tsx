@@ -40,18 +40,43 @@ function ReadinessList({ items }: { items: ReadinessItem[] }) {
   </li>)}</ul>
 }
 
-export function DraftReviewPanel({ wardId, roster, review, state, teams, editLocked }: {
-  wardId: string; roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean
+export function DraftReviewPanel({ wardId, roster, review, state, teams, editLocked, onSelectSlot, onFocusNurse }: {
+  wardId: string; roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean; onSelectSlot?: (id: string) => void; onFocusNurse?: (id: string) => void
 }) {
   const fresh = state.loadedFor === `${roster.value.rosterId}:${roster.etag}`
   return <div className="draft-review-stack">
     {state.loading && <p role="status">확정 전 점검 항목을 불러오고 있어요…</p>}
     {fresh && <>
+      <DiagnosticSummary state={state} teams={teams} onSelectSlot={onSelectSlot} onFocusNurse={onFocusNurse} />
+      <details className="draft-confirm-review" open>
+        <summary>확정 항목 확인</summary>
+      <ConfirmCard roster={roster} review={review} state={state} teams={teams} editLocked={editLocked} onSelectSlot={onSelectSlot} onFocusNurse={onFocusNurse} />
+      </details>
+      <NightCard state={state} onFocusNurse={onFocusNurse} />
       <PrecheckCard state={state} wardId={wardId} />
-      <NightCard state={state} />
-      <ConfirmCard roster={roster} review={review} state={state} teams={teams} editLocked={editLocked} />
     </>}
   </div>
+}
+
+function DiagnosticSummary({ state, teams, onSelectSlot, onFocusNurse }: { state: ReviewState; teams: Record<string, string>; onSelectSlot?: (id: string) => void; onFocusNurse?: (id: string) => void }) {
+  const check = state.check
+  if (!check || state.failed.includes('check')) return null
+  return <section className="card draft-review draft-diagnostic-card" aria-label="초안 진단">
+    <h2>진단</h2>
+    <div className="draft-diagnostic-heading"><h3>필수 규칙 위반</h3><span className={`badge ${check.blockingViolations.length ? 'badge-warning' : 'badge-complete'}`}>{check.blockingViolations.length}</span></div>
+    {check.blockingViolations.length === 0 ? <p className="notice">필수 규칙 위반이 없어요.</p> : <ul>{check.blockingViolations.map((d, i) => <li key={i} className="draft-reason">{d.affectedDate} {d.message}</li>)}</ul>}
+    {([['일반 미충원', check.generalUnfilled], ['선임 미충원', check.seniorUnfilled]] as const).map(([title, group]) => <div key={title}>
+      <h3>{title} {group.count}</h3>
+      {group.items.map(item => <button type="button" className="draft-diagnostic-item" key={item.slotId} disabled={!onSelectSlot} onClick={() => onSelectSlot?.(item.slotId)}>
+        <span>{item.date} · {item.shiftCode}{item.teamId ? ` · ${teams[item.teamId] ?? '삭제된 팀'}` : ''}<small>{item.message}</small></span>
+      </button>)}
+    </div>)}
+    <h3>목표 미달 {check.hourShortfalls.count}명</h3>
+    {check.hourShortfalls.items.map(item => <button type="button" className="draft-diagnostic-item" key={item.nurseId} disabled={!onFocusNurse} onClick={() => onFocusNurse?.(item.nurseId)}>
+      <span>{item.displayName}<small>{hours(item.creditMinutes)} / {hours(item.targetMinutes)} · {hours(item.shortfallMinutes)} 부족</small></span>
+    </button>)}
+    {state.night && !state.failed.includes('night') && <><h3>SOF 미배치 {state.night.items.filter(n => n.sofStatus === 'MISSING').length}</h3>{state.night.items.filter(n => n.sofStatus === 'MISSING').map(item => <button type="button" className="draft-diagnostic-item" key={item.nurseId} disabled={!onFocusNurse} onClick={() => onFocusNurse?.(item.nurseId)}><span>{item.displayName} · Night {item.nightCount}회<small>SOF {item.sofDays}/{item.sofRequiredDays}일</small></span></button>)}</>}
+  </section>
 }
 
 function PrecheckCard({ state, wardId }: { state: ReviewState; wardId: string }) {
@@ -74,7 +99,7 @@ function PrecheckCard({ state, wardId }: { state: ReviewState; wardId: string })
   </section>
 }
 
-function NightCard({ state }: { state: ReviewState }) {
+function NightCard({ state, onFocusNurse }: { state: ReviewState; onFocusNurse?: (id: string) => void }) {
   if (state.failed.includes('night')) return <section className="card draft-review" aria-label="Night 진단"><p role="alert" className="error">Night 진단을 불러오지 못했어요. 확정은 막지 않아요.</p></section>
   const night = state.night
   if (!night) return null
@@ -91,12 +116,13 @@ function NightCard({ state }: { state: ReviewState }) {
         {n.dedicatedNightStatus === 'BELOW_MINIMUM' && ` · 전담 최소 Night까지 ${n.nightShortfall}회 부족`}
         {n.issues.map(i => ` · ${issueLabel[i] ?? i}`).join('')}
       </span>
+      {onFocusNurse && <button className="link" type="button" onClick={() => onFocusNurse(n.nurseId)}>{n.displayName} 시간 진단 보기</button>}
     </li>)}</ul>}
     <p className="notice">Night 진단은 참고용이며 확정을 막지 않아요.</p>
   </section>
 }
 
-function ConfirmCard({ roster, review, state, teams, editLocked }: { roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean }) {
+function ConfirmCard({ roster, review, state, teams, editLocked, onSelectSlot, onFocusNurse }: { roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean; onSelectSlot?: (id: string) => void; onFocusNurse?: (id: string) => void }) {
   const [asking, setAsking] = useState(false)
   const check = state.check
   if (state.failed.includes('check')) return <section className="card draft-review" aria-label="확정 전 확인"><p role="alert" className="error">확정 전 확인 항목을 불러오지 못해 확정할 수 없어요. 새로고침해 주세요.</p></section>
@@ -108,15 +134,15 @@ function ConfirmCard({ roster, review, state, teams, editLocked }: { roster: Tag
       <ul>{check.blockingViolations.map((d, i) => <li key={`${d.code}-${i}`}>{d.affectedDate && <time dateTime={d.affectedDate}>{d.affectedDate} </time>}{d.message}</li>)}</ul></div>}
     {!check.confirmable && check.blockingViolations.length === 0 && <p className="error">지금은 확정할 수 없어요. 근무 칸이 있는 초안인지 확인해 주세요.</p>}
     {check.blockingViolations.length === 0 && <>
-    <SlotGroup title="일반 미충원" group="general" items={check.generalUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} />
-    <SlotGroup title="선임 미충원" group="senior" items={check.seniorUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} />
+    <SlotGroup title="일반 미충원" group="general" items={check.generalUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} onSelectSlot={onSelectSlot} />
+    <SlotGroup title="선임 미충원" group="senior" items={check.seniorUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} onSelectSlot={onSelectSlot} />
     {check.hourShortfalls.count > 0 && <fieldset className="draft-ack-group">
       <legend>목표시간 미달 {check.hourShortfalls.count}명 · 합계 {hours(check.hourShortfalls.totalShortfallMinutes)}</legend>
       <GroupToggle checked={check.hourShortfalls.items.every(i => state.ackedHours.includes(hourKey(i.nurseId, i.shortfallMinutes)))} disabled={disabled} onChange={on => review.setGroup('hours', on)} label="목표시간 미달 모두 확인" />
       <ul>{check.hourShortfalls.items.map(i => <li key={i.nurseId}><label className="check">
         <input type="checkbox" disabled={disabled} checked={state.ackedHours.includes(hourKey(i.nurseId, i.shortfallMinutes))} onChange={() => review.toggleHour(i.nurseId, i.shortfallMinutes)} />
         <span><strong>{i.displayName}</strong> 목표 {hours(i.targetMinutes)} · 환산 {hours(i.creditMinutes)} · {hours(i.shortfallMinutes)} 부족</span>
-      </label></li>)}</ul>
+      </label>{onFocusNurse && <button type="button" className="link" onClick={() => onFocusNurse(i.nurseId)}>{i.displayName} 시간 진단 보기</button>}</li>)}</ul>
     </fieldset>}</>}
     {check.generalUnfilled.count + check.seniorUnfilled.count + check.hourShortfalls.count === 0 && check.blockingViolations.length === 0 && <p>확인할 미충원이나 목표시간 미달이 없어요.</p>}
     {state.notice && !state.pendingConfirm && <p role={state.error ? 'alert' : 'status'} className={state.error ? 'error' : 'notice'}>{state.notice}</p>}
@@ -135,8 +161,8 @@ function GroupToggle({ checked, disabled, onChange, label }: { checked: boolean;
   return <label className="check draft-ack-all"><input type="checkbox" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} />{label}</label>
 }
 
-function SlotGroup({ title, group, items, review, state, teams, disabled }: {
-  title: string; group: 'general' | 'senior'; items: ConfirmationCheck['generalUnfilled']['items']; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; disabled: boolean
+function SlotGroup({ title, group, items, review, state, teams, disabled, onSelectSlot }: {
+  title: string; group: 'general' | 'senior'; items: ConfirmationCheck['generalUnfilled']['items']; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; disabled: boolean; onSelectSlot?: (id: string) => void
 }) {
   if (items.length === 0) return null
   return <fieldset className="draft-ack-group">
@@ -145,6 +171,6 @@ function SlotGroup({ title, group, items, review, state, teams, disabled }: {
     <ul>{items.map(i => <li key={i.slotId}><label className="check">
       <input type="checkbox" disabled={disabled} checked={state.ackedSlots.includes(i.slotId)} onChange={() => review.toggleSlot(i.slotId)} />
       <span><time dateTime={i.date}>{i.date}</time> {i.teamId ? `${teams[i.teamId] ?? '삭제된 팀'} ` : ''}{i.shiftCode} · {i.message}</span>
-    </label></li>)}</ul>
+    </label>{onSelectSlot && <button type="button" className="link" onClick={() => onSelectSlot(i.slotId)}>{i.date} {i.shiftCode} 현재 칸 보기</button>}</li>)}</ul>
   </fieldset>
 }

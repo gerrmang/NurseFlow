@@ -13,6 +13,7 @@ export interface DraftState {
   restDaysError?: boolean
   absences?: Tagged<{ items: Absence[] }>
   absencesError?: boolean
+  focusedNurseId?: string | null
   month: string
   ward: WardMembership | null
   roster: Tagged<Roster> | null
@@ -166,7 +167,7 @@ export class DraftRosterStore {
     if (this.disposed) return false
     const ticket = ++this.ticket
     const month = this.state.month
-    this.patch({ loading: true, restDays: undefined, restDaysError: false, absences: undefined, absencesError: false, ...(keep ? {} : { notice: null, error: false, violations: [], conflict: false }) })
+    this.patch({ loading: true, focusedNurseId: null, restDays: undefined, restDaysError: false, absences: undefined, absencesError: false, ...(keep ? {} : { notice: null, error: false, violations: [], conflict: false }) })
     try {
       const { items } = await this.memberships.getWards()
       if (!this.current(ticket)) return false
@@ -401,6 +402,7 @@ export class DraftRosterStore {
       this.patch({ restDays: undefined, restDaysError: true })
     }
   }
+  focusNurse(id: string | null) { if (!this.disposed) this.patch({ focusedNurseId: id }) }
 
   async loadAbsences() {
     const roster = this.state.roster, mine = this.ticket

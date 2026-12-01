@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { createScheduleSettingsApi, type Pattern } from '../api/scheduleSettingsApi'
 import { createStaffAdminApi } from '../api/staffAdminApi'
 import type { StaffAdjustment, StaffMember, Team, WardMember } from '../api/types'
@@ -14,6 +14,7 @@ const profileStatus = { MISSING: '미입력', PENDING: '확인 대기', CONFIRME
 
 export function StaffAdminPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
+  const navigate = useNavigate()
   const [params] = useSearchParams()
   const store = useMemo(() => new StaffAdminStore(createStaffAdminApi((path, init) => manager.authorizedFetch(path, init), wardId), () => manager.api.getWards(), wardId), [manager, wardId])
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
@@ -56,7 +57,7 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
       <fieldset className="admin-fields" disabled={locked}>
         <legend className="sr-only">병동 관리 입력</legend>
         {tab === 'staff' && <>
-          <StaffList key={`list:${state.version}`} data={data} store={store} run={run} onSelect={(id) => { setSelected(id); setTab('detail') }} />
+          <StaffList key={`list:${state.version}`} data={data} store={store} run={run} confirm={confirm} locked={locked} onRegistered={id => void navigate(`/wards/${encodeURIComponent(wardId)}/invitations?nurseId=${encodeURIComponent(id)}&create=1`)} onSelect={(id) => { setSelected(id); setTab('detail') }} />
           <Teams key={`teams:${state.version}`} data={data} store={store} run={run} confirm={confirm} />
         </>}
         {tab === 'detail' && <>
@@ -97,11 +98,19 @@ function TeamEditor({ team, store, run, confirm }: { team: Team; store: StaffAdm
   </section>
 }
 
-function StaffList({ data, store, run, onSelect }: { data: StaffData; store: StaffAdminStore; run: Run; onSelect: (id: string) => void }) {
+function StaffList({ data, store, run, confirm, locked, onSelect, onRegistered }: { data: StaffData; store: StaffAdminStore; run: Run; confirm: Confirm; locked: boolean; onSelect: (id: string) => void; onRegistered: (id: string) => void }) {
   const [query, setQuery] = useState('')
   const [includeInactive, setIncludeInactive] = useState(false)
   const [name, setName] = useState('')
   const [teamId, setTeamId] = useState('')
+  const [pattern, setPattern] = useState<'GENERAL' | 'DAY_EVENING_ONLY' | 'NIGHT_ONLY'>('GENERAL')
+  const [senior, setSenior] = useState(false)
+  const [inviteAfter, setInviteAfter] = useState(true)
+  const transfer = (id: string, target: string) => {
+    const nurse = data.staff.find(n => n.nurseId === id && n.active)
+    if (locked || !nurse || (nurse.team?.teamId ?? '') === target || target && !data.teams.some(t => t.teamId === target)) return
+    confirm('팀 이동', `${nurse.displayName}을 ${data.teams.find(t => t.teamId === target)?.name ?? '팀 미지정'}으로 옮길까요? 관련 초안은 재검증 대상이며 공개본은 유지해요. 미저장 팀 순서는 새 목록으로 초기화돼요.`, () => store.api.assignTeam(id, target || null))
+  }
   const visible = data.staff.filter((item) => (includeInactive || item.active) && item.displayName.includes(query.trim()))
   const groups = [...new Set(visible.map((item) => item.team?.teamId ?? ''))].sort((a, b) => {
     if (!a) return 1
@@ -114,10 +123,10 @@ function StaffList({ data, store, run, onSelect }: { data: StaffData; store: Sta
     {visible.length === 0 && <p>표시할 간호사 기록이 없어요.</p>}
     {groups.map((teamId) => {
       const nurses = visible.filter((item) => (item.team?.teamId ?? '') === teamId)
-      return <section className="staff-team" key={teamId}>
+      return <section className="staff-team" key={teamId} onDragOver={e => { if (!locked && e.dataTransfer.types.includes('application/x-nurseflow-staff')) e.preventDefault() }} onDrop={e => { e.preventDefault(); transfer(e.dataTransfer.getData('application/x-nurseflow-staff'), teamId) }}>
         <h3>{nurses[0]?.team?.name ?? '팀 미지정'} · {nurses.length}명 · 선임 {nurses.filter((item) => item.seniorEligible).length}</h3>
         <ul className="staff-list">{nurses.map((item) => <li key={item.nurseId}>
-          <button className="staff-row" aria-label={item.displayName} aria-describedby={`staff-info-${item.nurseId} staff-account-${item.nurseId}`} onClick={() => onSelect(item.nurseId)}>
+          <button className="staff-row" draggable={!locked && item.active} onDragStart={e => e.dataTransfer.setData('application/x-nurseflow-staff', item.nurseId)} aria-label={item.displayName} aria-describedby={`staff-info-${item.nurseId} staff-account-${item.nurseId}`} onClick={() => onSelect(item.nurseId)}>
             <span className="staff-order" aria-hidden="true">{item.teamOrder ?? '—'}</span>
             <span className="staff-row-copy"><strong>{item.displayName}{item.seniorEligible && <span className="senior-mark" aria-hidden="true"> ★</span>}</strong><span id={`staff-info-${item.nurseId}`}>{item.team?.name ?? '미배정'} · 팀 안 순서 {item.teamOrder ?? '미지정'} · 편성 {stage(item.rosterStage)} · {item.active ? '기록 활성' : '기록 비활성'}{item.seniorEligible && <span className="sr-only"> · 선임 자격 있음</span>}</span></span>
             <span className="staff-row-badges">{(item.profile.confirmedRank || item.profile.rank) && <span className="badge badge-muted">{item.profile.confirmedRank ?? `제출 직급 ${item.profile.rank}`}</span>}{item.profile.status === 'PENDING' && <span className="badge badge-warning">경력 확인 필요</span>}<span id={`staff-account-${item.nurseId}`} className={`badge ${item.linkedAccount ? '' : 'badge-muted'}`}>{item.linkedAccount ? '계정 연결됨' : '계정 미연결'}</span></span>
@@ -126,18 +135,23 @@ function StaffList({ data, store, run, onSelect }: { data: StaffData; store: Sta
         </li>)}</ul>
       </section>
     })}
-    <form onSubmit={(event) => { event.preventDefault(); void run('간호사 기록 등록', () => store.api.createStaff({ displayName: name.trim(), qualifications: [], active: true, ...(teamId ? { teamId } : {}) })) }}>
+    {store.getSnapshot().registeredNurseId && data.staff.some(n => n.nurseId === store.getSnapshot().registeredNurseId) && <button type="button" className="secondary" onClick={() => onSelect(store.getSnapshot().registeredNurseId!)}>최근 등록 기록 확인</button>}
+    <form onSubmit={(event) => { event.preventDefault(); void store.register({ displayName: name.trim(), qualifications: [], active: true, ...(teamId ? { teamId } : {}) }, pattern, senior).then(id => { if (id) { if (inviteAfter) onRegistered(id); else onSelect(id) } }) }}>
       <div className="staff-grid"><label className="field">새 간호사 이름<input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} /></label>
         <TeamPicker label="등록할 팀" teams={data.teams} value={teamId} onChange={setTeamId} /></div>
+      <label className="field">등록할 근무 형태<select value={pattern} onChange={e => setPattern(e.target.value as typeof pattern)}><option value="GENERAL">일반 3교대</option><option value="DAY_EVENING_ONLY">D/E 전담</option><option value="NIGHT_ONLY">N 전담</option></select></label>
+      <label className="check"><input type="checkbox" checked={senior} onChange={e => setSenior(e.target.checked)} />등록할 선임 자격</label><label className="check"><input type="checkbox" checked={inviteAfter} onChange={e => setInviteAfter(e.target.checked)} />등록 후 초대 링크 만들기</label>
+      <p className="notice">기록·근무 형태·선임 자격을 순서대로 저장해요. 첫 실패에서 멈추며 이미 저장된 기록은 유지해요. 병원 입사 연월은 본인이 초대를 수락할 때 입력해요.</p>
       <button disabled={!name.trim()}>계정 연결 전 기록 등록</button>
     </form>
     <Link to={`/wards/${encodeURIComponent(store.wardId)}/invitations`}>초대 관리에서 기록과 계정 연결</Link>
     <h3>팀 안 경력순</h3><p className="notice">위가 더 선임이에요. 검색과 관계없이 팀의 활성 간호사 전체를 정렬해요. 드래그하거나 위로·아래로 버튼을 사용한 뒤 저장해 주세요.</p>
-    {data.teams.map((team) => <TeamOrder key={team.teamId} team={team} nurses={data.staff.filter((item) => item.active && item.team?.teamId === team.teamId)} store={store} run={run} />)}
+    <p className="notice">간호사 행을 다른 팀 카드로 끌면 이동 확인이 열려요. 키보드로는 간호사 상세의 팀 선택을 이용할 수 있어요.</p>
+    {data.teams.map((team) => <TeamOrder key={team.teamId} team={team} nurses={data.staff.filter((item) => item.active && item.team?.teamId === team.teamId)} store={store} run={run} transfer={transfer} locked={locked} />)}
   </section>
 }
 
-function TeamOrder({ team, nurses, store, run }: { team: Team; nurses: StaffMember[]; store: StaffAdminStore; run: Run }) {
+function TeamOrder({ team, nurses, store, run, transfer, locked }: { team: Team; nurses: StaffMember[]; store: StaffAdminStore; run: Run; transfer: (id: string, target: string) => void; locked: boolean }) {
   const [ids, setIds] = useState(nurses.map((item) => item.nurseId))
   const [dragging, setDragging] = useState<string | null>(null)
   const original = nurses.map((item) => item.nurseId)
@@ -148,12 +162,12 @@ function TeamOrder({ team, nurses, store, run }: { team: Team; nurses: StaffMemb
     if (from < 0 || to < 0 || from >= ids.length || to >= ids.length) return
     const next = [...ids]; const [id] = next.splice(from, 1); next.splice(to, 0, id!); setIds(next)
   }
-  return <section aria-label={`${team.name} 경력순`} className="team-editor"><h4>{team.name} · 활성 {ids.length}명</h4>
+  return <section aria-label={`${team.name} 경력순`} className="team-editor" onDragOver={e => { if (!locked) e.preventDefault() }} onDrop={e => { e.preventDefault(); transfer(e.dataTransfer.getData('application/x-nurseflow-staff'), team.teamId) }}><h4>{team.name} · 활성 {ids.length}명</h4>
     {ids.length === 0 ? <p>활성 간호사가 없어요.</p> : <ol className="order-list">{ids.map((id, index) => {
       const item = nurses.find((nurse) => nurse.nurseId === id)!
-      return <li key={id} draggable onDragStart={(event) => { setDragging(id); event.dataTransfer.setData('text/plain', id) }} onDragEnd={() => setDragging(null)}
-        onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (dragging) move(ids.indexOf(dragging), index); setDragging(null) }}>
-        <span>{item.displayName}{item.teamOrder == null ? ' · 순서 미지정' : ''}</span>
+      return <li key={id} draggable={!locked} onDragStart={(event) => { setDragging(id); event.dataTransfer.setData('application/x-nurseflow-staff', id) }} onDragEnd={() => setDragging(null)}
+        onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (dragging) { event.stopPropagation(); move(ids.indexOf(dragging), index) }; setDragging(null) }}>
+        <span aria-hidden="true">≡</span><span>{item.displayName}{item.teamOrder == null ? ' · 순서 미지정' : ''}</span>
         <div className="actions"><button className="secondary" aria-label={`${item.displayName} 위로`} disabled={index === 0} onClick={() => move(index, index - 1)}>위로</button>
           <button className="secondary" aria-label={`${item.displayName} 아래로`} disabled={index === ids.length - 1} onClick={() => move(index, index + 1)}>아래로</button></div>
       </li>
@@ -203,6 +217,7 @@ function StaffDetail({ nurse, data, store, run, confirm }: { nurse: StaffMember;
   }, [store, nurse.nurseId, attempt])
   return <section className="staff-detail" aria-label="간호사 상세"><header className="staff-detail-summary"><span className="staff-avatar" aria-hidden="true">{nurse.displayName.slice(0, 1)}</span><h2>{nurse.displayName}</h2></header>
     <p>{nurse.active ? '간호사 기록 활성' : '간호사 기록 비활성'} · {nurse.linkedAccount ? '계정 연결됨' : '계정 미연결'}</p>
+    {!nurse.linkedAccount && nurse.active && <Link className="button secondary" to={`/wards/${encodeURIComponent(store.wardId)}/invitations?nurseId=${encodeURIComponent(nurse.nurseId)}&create=1`}>이 기록으로 초대 만들기</Link>}
     <StaffWorkPattern wardId={store.wardId} nurseId={nurse.nurseId} confirm={confirm} />
     <details className="profile-summary"><summary>경력·편성 정보 요약</summary><dl className="summary"><dt>병원 입사 연월</dt><dd>{nurse.profile.hospitalJoinedOn ?? '미입력'}</dd><dt>실제 경력 상태</dt><dd>{profileStatus[nurse.profile.status]}</dd>
       <dt>확정 경력 시작</dt><dd>{nurse.profile.confirmedCareerStartedOn ?? '미입력'}</dd><dt>확정 직급</dt><dd>{nurse.profile.confirmedRank ?? '미입력'}</dd>
@@ -235,10 +250,11 @@ function StaffDetail({ nurse, data, store, run, confirm }: { nurse: StaffMember;
   </section>
 }
 
-const adjustmentLabel: Record<StaffAdjustment['kind'], string> = { TEAM_ORDER: '팀 안 순서', SENIOR_ELIGIBLE: '선임 자격', STAGE_OVERRIDE: '편성 단계', TEAM_ASSIGNED: '팀 배치', PROFILE_SET_BY_ADMIN: '관리자 경력 입력', PROFILE_CONFIRMED: '경력 확인' }
+const adjustmentLabel: Record<StaffAdjustment['kind'], string> = { TEAM_ORDER: '팀 안 순서', SENIOR_ELIGIBLE: '선임 자격', STAGE_OVERRIDE: '편성 단계', TEAM_ASSIGNED: '팀 배치', PROFILE_SET_BY_ADMIN: '관리자 경력 입력', PROFILE_CONFIRMED: '경력 확인', WORK_PATTERN: '근무 형태' }
 function adjustmentValue(kind: StaffAdjustment['kind'], value: string | null | undefined) {
   if (value == null) return kind === 'STAGE_OVERRIDE' ? '계산값 사용' : '없음'
   if (kind === 'SENIOR_ELIGIBLE') return value === 'true' ? '있음' : '없음'
+  if (kind === 'WORK_PATTERN') return ({ GENERAL: '일반 3교대', DAY_EVENING_ONLY: 'D/E 전담', NIGHT_ONLY: 'N 전담' } as Record<string, string>)[value] ?? '확인 필요'
   return value
 }
 

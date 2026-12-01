@@ -14,6 +14,7 @@ data class StaffAdminState(
     val historyNurseId: String? = null, val history: List<AdminAdjustment> = emptyList(),
     val historyLoading: Boolean = false, val historyError: String? = null,
     val patternNurseId: String? = null, val workPattern: String? = null, val patternError: String? = null,
+    val registeredNurseId: String? = null, val registrationComplete: Boolean = false, val registrationInvite: Boolean = false,
 ) { val editable: Boolean get() = data != null && !loading && !busy && !stale && !uncertain && !forbidden }
 
 /** Session/ward-owned. Writes never replay automatically; every mutation resolves against a fresh snapshot. */
@@ -121,7 +122,7 @@ class StaffAdminViewModel(
         }
     }
     fun message(text: String) { mutable.value = mutable.value.copy(notice = text) }
-    private fun write(label: String, operation: suspend () -> Unit) {
+    private fun write(label: String, progress: (() -> String)? = null, operation: suspend () -> Unit) {
         if (!valid() || !mutable.value.editable) return
         val started = epoch
         fun current() = valid() && started == epoch
@@ -147,7 +148,7 @@ class StaffAdminViewModel(
             mutable.value = mutable.value.copy(busy = true)
             try {
                 val loaded = load()
-                if (current() && !mutable.value.forbidden) mutable.value = mutable.value.copy(notice = notice + if (loaded) "" else " 최신 목록 확인 전에는 편집할 수 없어요.")
+                if (current() && !mutable.value.forbidden) mutable.value = mutable.value.copy(notice = notice + (progress?.invoke()?.let { " $it" } ?: "") + if (loaded) "" else " 최신 목록 확인 전에는 편집할 수 없어요.")
             } finally { if (current()) mutable.value = mutable.value.copy(busy = false) }
         }
     }
@@ -162,6 +163,27 @@ class StaffAdminViewModel(
         if (name.trim().length !in 1..100 || q.size > 50 || q.any { it.length > 64 }) { message("이름 1~100자, 자격은 각 64자 이내·50개 이하로 입력해 주세요."); return }
         write("간호사 기록 저장") { val input = AdminStaffInput(name.trim(), q, active); if (staff == null) api.createStaff(wardId, input) else api.updateStaff(wardId, staff.nurseId, input) }
     }
+    fun registerStaff(name: String, qualifications: String, teamId: String?, pattern: String, senior: Boolean, invite: Boolean) {
+        if (!valid() || !mutable.value.editable) return
+        val q = staffQualifications(null, qualifications)
+        if (name.trim().length !in 1..100 || q.size > 50 || q.any { it.length > 64 } || pattern !in listOf("GENERAL", "DAY_EVENING_ONLY", "NIGHT_ONLY") || teamId != null && mutable.value.data?.teams?.none { it.teamId == teamId } != false) { message("이름·자격·팀·근무 형태를 확인해 주세요."); return }
+        val started = epoch
+        val steps = mutableListOf<String>()
+        mutable.value = mutable.value.copy(registeredNurseId = null, registrationComplete = false, registrationInvite = invite)
+        write("간호사 등록", { "응답 확인: ${steps.joinToString(" · ")}. 중단 시 이미 등록한 기록의 상세에서 남은 설정을 확인해 주세요." }) {
+            val nurse = api.createStaff(wardId, AdminStaffInput(name.trim(), q, true, teamId))
+            require(nurse.nurseId.isNotBlank())
+            if (!valid() || epoch != started) return@write
+            mutable.value = mutable.value.copy(registeredNurseId = nurse.nurseId); steps.add("기록 등록")
+            if (!checkAdmin() || !valid() || epoch != started) return@write
+            require(api.saveWorkPattern(wardId, nurse.nurseId, SchedulePattern(pattern)).workPattern == pattern); steps.add("근무 형태 저장")
+            if (!checkAdmin() || !valid() || epoch != started) return@write
+            val settings = api.settings(wardId, nurse.nurseId, AdminRosterSettings(senior, null))
+            require(settings.nurseId == nurse.nurseId && settings.seniorEligible == senior); steps.add("선임 자격 저장")
+            if (valid() && epoch == started) mutable.value = mutable.value.copy(registrationComplete = true)
+        }
+    }
+    fun consumeRegistration() { mutable.value = mutable.value.copy(registeredNurseId = null, registrationComplete = false) }
     fun assignTeam(nurseId: String, teamId: String?) = write("팀 배치") { api.assignTeam(wardId, nurseId, AdminTeamAssignment(teamId)) }
     fun saveOrder(teamId: String, nurseIds: List<String>) {
         val expected = mutable.value.data?.staff?.filter { it.active && it.team?.teamId == teamId }?.map { it.nurseId } ?: return

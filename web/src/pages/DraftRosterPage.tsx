@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { createDraftApi, type Diagnostic, type Slot } from '../draft/draftApi'
 import { DraftReviewStore } from '../draft/DraftReviewStore'
@@ -39,7 +39,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const running = store.running
   const locked = store.locked
   const monthLocked = state.busy || state.uncertain || state.held || running
-  return <main className="page off-page off-page-admin draft-page">
+  return <main className={`page off-page off-page-admin draft-page${state.roster ? ' draft-page-loaded' : ''}`}>
     <aside className="off-sidebar" aria-label="병동 메뉴"><Brand /><Link className="off-ward-switch" to="/wards">{state.ward?.hospitalName}<strong>{state.ward?.wardName ?? '내 병동'}</strong><span>병동 선택 ▾</span></Link><span className="off-sidebar-current">초안</span></aside>
     <div className="off-main draft-main">
       <Link className="off-back" to="/wards">‹ 내 병동으로</Link>
@@ -49,6 +49,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
         <label className="off-month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
         <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
+        {state.roster && <nav className="draft-version-switch segmented" aria-label="근무표 버전"><Link className="button secondary" to={`/wards/${encodeURIComponent(wardId)}/published-roster?month=${state.month}`}>공개본</Link><span aria-current="page">초안 r{state.roster.value.revision}</span></nav>}
         <button type="button" disabled={state.busy || state.loading || running} onClick={() => void refresh()}>새로고침</button>
       </div>
       {state.loading && <p role="status">초안을 불러오고 있어요…</p>}
@@ -80,8 +81,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <div className="actions"><Link className="button" to={`/wards/${encodeURIComponent(wardId)}/published-roster?${new URLSearchParams({ month: reviewState.published.month })}`}>공개 근무표 보기</Link><button type="button" className="secondary" onClick={() => review.clearPublished()}>닫기</button></div>
       </section>}
       {showReadiness && <ReadinessCard state={reviewState} />}
-      {state.roster && <DraftContent state={state} store={store} locked={locked || state.conflict} running={running} />}
-      {state.roster && !running && <DraftReviewPanel wardId={wardId} roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} />}
+      {state.roster && <DraftContent state={state} store={store} locked={locked || state.conflict} running={running} reviewPanel={!running && <DraftReviewPanel wardId={wardId} roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onSelectSlot={id => { store.focusNurse(null); store.selectSlot(id) }} onFocusNurse={id => { store.selectSlot(null); store.focusNurse(id) }} />} />}
     </div>
   </main>
 }
@@ -92,7 +92,7 @@ function Diagnostics({ title, items }: { title: string; items: Diagnostic[] }) {
   </li>)}</ul></section>
 }
 
-function DraftContent({ state, store, locked, running }: { state: DraftState; store: DraftRosterStore; locked: boolean; running: boolean }) {
+function DraftContent({ state, store, locked, running, reviewPanel }: { state: DraftState; store: DraftRosterStore; locked: boolean; running: boolean; reviewPanel: ReactNode }) {
   const roster = state.roster!.value
   const [preserve, setPreserve] = useState(true)
   const [confirmStart, setConfirmStart] = useState(false)
@@ -130,7 +130,7 @@ function DraftContent({ state, store, locked, running }: { state: DraftState; st
       </>}
     </section>
     {!!job?.unfilledSlots?.length && <section className="card" aria-label="자동배치 미충원 원인"><h2>자동배치 미충원 원인</h2><p className="notice">자동배치 결과{job.resultRosterRevision != null ? ` revision ${job.resultRosterRevision}` : ''} 시점의 진단이에요. 이후 수동 수정은 현재 칸에서 확인해 주세요.</p><ul className="draft-readiness">{job.unfilledSlots.map(item => <li key={item.slotId}><div><strong>{item.date} {item.teamId ? state.teams[item.teamId] ?? '삭제된 팀' : ''} {item.shiftCode}{item.seniorRequired && ' · 선임 필수'}</strong><p>{item.message}</p><small>검토 후보 {item.candidateCount}명{item.blockers.map(b => ` · ${b.code} ${b.nurseCount}명`).join('')}</small></div><button className="secondary compact-button" disabled={running || !slots.some(s => s.slotId === item.slotId)} onClick={() => store.selectSlot(item.slotId)}>현재 칸 보기</button></li>)}</ul></section>}
-    <div className="actions"><button className="secondary compact-button" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>간호사별</button><button className="secondary compact-button" aria-pressed={layout === 'dates'} onClick={() => setLayout('dates')}>날짜별</button></div>
+    <div className="actions draft-layout-toggle"><button className="secondary compact-button" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>간호사별</button><button className="secondary compact-button" aria-pressed={layout === 'dates'} onClick={() => setLayout('dates')}>날짜별</button></div>
     <div className="draft-workspace">
       {layout === 'grid' ? <DraftRosterGrid state={state} store={store} running={running} /> :
       <div className="draft-calendar" aria-label={`${roster.month} 초안 달력`}>
@@ -145,7 +145,8 @@ function DraftContent({ state, store, locked, running }: { state: DraftState; st
         </div>)}
       </div>}
       <aside className="draft-panel">
-        {selected ? <SlotPanel key={selected.slotId} slot={selected} team={teamName(selected)} state={state} store={store} locked={locked} timeZone={roster.timeZone} /> : <section className="card" aria-label="선택한 근무 칸"><p>달력에서 근무 칸을 선택하면 배치 가능한 간호사와 불가 사유를 볼 수 있어요.</p></section>}
+        {selected && <><button className="link" onClick={() => store.selectSlot(null)}>‹ 진단 목록으로</button><SlotPanel key={selected.slotId} slot={selected} team={teamName(selected)} state={state} store={store} locked={locked} timeZone={roster.timeZone} /></>}
+        {reviewPanel}
       </aside>
     </div>
   </>

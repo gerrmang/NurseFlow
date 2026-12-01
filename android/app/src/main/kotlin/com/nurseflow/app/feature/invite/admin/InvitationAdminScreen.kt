@@ -38,9 +38,10 @@ fun InvitationAdminScreen(
     viewModel: InvitationAdminViewModel,
     onBack: () -> Unit,
     onForbidden: () -> Unit,
+    initialNurseId: String? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var issuing by remember { mutableStateOf(false) }
+    var issuing by remember { mutableStateOf(initialNurseId != null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     LaunchedEffect(state.forbidden) {
         if (state.forbidden) { viewModel.acknowledgeForbidden(); onForbidden() }
@@ -100,7 +101,7 @@ fun InvitationAdminScreen(
         }
     }
 
-    if (issuing) IssueDialog(state, onDismiss = { issuing = false }) { role, nurseId ->
+    if (issuing && !state.loading) IssueDialog(state, initialNurseId, onDismiss = { issuing = false }) { role, nurseId ->
         issuing = false
         viewModel.create(role, nurseId)
     }
@@ -158,9 +159,9 @@ fun InvitationAdminScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IssueDialog(state: InvitationAdminState, onDismiss: () -> Unit, onIssue: (String, String?) -> Unit) {
+private fun IssueDialog(state: InvitationAdminState, initialNurseId: String?, onDismiss: () -> Unit, onIssue: (String, String?) -> Unit) {
     var role by remember { mutableStateOf(InvitationRoles.MEMBER) }
-    var nurseId by remember { mutableStateOf<String?>(null) }
+    var nurseId by remember { mutableStateOf(initialNurseId) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth().heightIn(max = 650.dp).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("새 초대 발급", style = MaterialTheme.typography.titleLarge)
@@ -195,7 +196,9 @@ private fun IssueDialog(state: InvitationAdminState, onDismiss: () -> Unit, onIs
                     androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.nurseflow.app.R.drawable.invite_clock), null, Modifier.size(18.dp))
                     Text("링크는 만든 뒤 24시간 동안, 한 사람만 쓸 수 있어요.", style = MaterialTheme.typography.bodySmall)
                 }
-                Button(onClick = { onIssue(role, if (role == InvitationRoles.MEMBER) nurseId else null) }, enabled = state.canIssue && !state.busy && !state.loading, modifier = Modifier.fillMaxWidth()) { Text("발급") }
+                val invalidTarget = role == InvitationRoles.MEMBER && nurseId != null && state.invitableNurses.none { it.nurseId == nurseId }
+                if (invalidTarget) Text("이 기록은 현재 초대할 수 없어요. 연결할 기록을 다시 선택해 주세요.", color = MaterialTheme.colorScheme.error)
+                Button(onClick = { onIssue(role, if (role == InvitationRoles.MEMBER) nurseId else null) }, enabled = state.canIssue && !state.busy && !state.loading && !invalidTarget, modifier = Modifier.fillMaxWidth()) { Text("발급") }
                 TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("취소") }
             }
     }

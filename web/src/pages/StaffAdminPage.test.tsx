@@ -19,7 +19,7 @@ function open(roles: ('WARD_ADMIN' | 'WARD_MEMBER')[] = ['WARD_ADMIN']) {
       if (path === '/members') return json(200, { items: data.members })
       if (path === '/career-policy') return json(200, POLICY)
       if (path === '/roster-eligibility') return data.eligibilityFails ? json(503, { code: 'UNAVAILABLE' }) : json(200, { demoMode: data.demoMode, policyRevision: 0, items: [] })
-      if (path.endsWith('/adjustments')) return json(200, { items: [{ adjustmentId: 'fictional-change', kind: 'STAGE_OVERRIDE', before: '2', after: '4', actorName: '가상 관리자', actorUserId: USER_A.userId, at: '2026-11-16T03:00:00Z' }] })
+      if (path.endsWith('/adjustments')) return json(200, { items: [{ adjustmentId: 'fictional-change', kind: 'STAGE_OVERRIDE', before: '2', after: '4', actorName: '가상 관리자', actorUserId: USER_A.userId, at: '2026-11-16T03:00:00Z' }, { adjustmentId: 'fictional-pattern', kind: 'WORK_PATTERN', before: 'GENERAL', after: 'DAY_EVENING_ONLY', actorName: '가상 관리자', actorUserId: USER_A.userId, at: '2026-11-16T03:00:00Z' }] })
       if (path.endsWith('/work-pattern')) return json(200, { workPattern: data.pattern })
     }
     return base(url, init)
@@ -27,6 +27,30 @@ function open(roles: ('WARD_ADMIN' | 'WARD_MEMBER')[] = ['WARD_ADMIN']) {
   return { ...app, user: userEvent.setup(), writes, data }
 }
 const body = (app: ReturnType<typeof open>, index = 0) => JSON.parse(app.writes.mock.calls[index]![1].body)
+it('registers settings with the received nurse ID and opens a preselected invitation without issuing it', async () => {
+  const app = open(); const created = { ...NURSE_B, nurseId: 'fictional-created-nurse', displayName: '가상 신규', linkedAccount: false, seniorEligible: true }
+  app.writes.mockImplementation(async (path: string) => { if (path === '/staff') { app.data.staff.push(created); return json(200, created) }; if (path.endsWith('/work-pattern')) return json(200, { workPattern: 'NIGHT_ONLY' }); return json(200, created) })
+  await app.user.type(await screen.findByLabelText('새 간호사 이름'), created.displayName)
+  await app.user.selectOptions(screen.getByLabelText('등록할 근무 형태'), 'NIGHT_ONLY')
+  await app.user.click(screen.getByRole('checkbox', { name: '등록할 선임 자격' }))
+  await app.user.click(screen.getByRole('button', { name: '계정 연결 전 기록 등록' }))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(`invitations?nurseId=${created.nurseId}&create=1`))
+  expect(await screen.findByRole('dialog', { name: '초대 만들기' })).toBeInTheDocument()
+  expect(screen.getByLabelText('연결할 간호사 기록')).toHaveValue(created.nurseId)
+  expect(app.writes.mock.calls.map(([path]) => path)).toEqual(['/staff', `/staff/${created.nurseId}/work-pattern`, `/staff/${created.nurseId}/roster-settings`])
+  expect(body(app, 2)).toEqual({ seniorEligible: true, stageOverride: null })
+})
+it('asks before a cross-team drop and preserves the nurse identity in the assignment request', async () => {
+  const app = open(); const row = await screen.findByRole('button', { name: NURSE_A.displayName })
+  let value = ''; const dataTransfer = { types: ['application/x-nurseflow-staff'], setData: (_type: string, id: string) => { value = id }, getData: () => value }
+  fireEvent.dragStart(row, { dataTransfer }); fireEvent.drop(screen.getByRole('region', { name: `${TEAM_B.name} 경력순` }), { dataTransfer })
+  expect(screen.getByRole('dialog', { name: '변경 확인' })).toHaveTextContent(`${NURSE_A.displayName}을 ${TEAM_B.name}`)
+  expect(app.writes).not.toHaveBeenCalled()
+  await app.user.click(screen.getByRole('button', { name: '확인하고 실행' }))
+  await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
+  expect(app.writes.mock.calls[0]![0]).toBe(`/staff/${NURSE_A.nurseId}/team`)
+  expect(body(app)).toEqual({ teamId: TEAM_B.teamId })
+})
 it('loads and saves the selected nurse work pattern from the detail screen after confirmation', async () => {
   const app = open()
   await app.user.click(await screen.findByRole('button', { name: NURSE_A.displayName }))
@@ -160,6 +184,7 @@ it('edits actual career without overwriting the hospital join month and displays
   const history = await screen.findByRole('region', { name: '조정 이력' })
   await waitFor(() => expect(history).toHaveTextContent('2 → 4'))
   expect(history).toHaveTextContent('가상 관리자')
+  expect(history).toHaveTextContent('근무 형태일반 3교대 → D/E 전담')
 })
 
 it('sends teamId null when unassigning a nurse', async () => {

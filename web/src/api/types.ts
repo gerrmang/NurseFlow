@@ -30,7 +30,8 @@ export type StaffInput = Schemas['StaffInput']
 export type CareerPolicy = Schemas['CareerPolicy']
 export type CareerProfileInput = Schemas['CareerProfileInput']
 export type RosterSettingsRequest = Schemas['RosterSettingsRequest']
-export type StaffAdjustment = Schemas['StaffAdjustment']
+// The current server also returns WORK_PATTERN (StaffService.setWorkPattern).
+export type StaffAdjustment = Omit<Schemas['StaffAdjustment'], 'kind'> & { kind: Schemas['StaffAdjustment']['kind'] | 'WORK_PATTERN' }
 export type WardMember = Schemas['WardMember']
 export type UpdateMembershipRequest = Schemas['UpdateMembershipRequest']
 export interface InvitationList {
