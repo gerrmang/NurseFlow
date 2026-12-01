@@ -55,54 +55,54 @@ export function AppRoutes() {
 
 function OffRequestsRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId} current="off-requests"><OffRequestsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><OffRequestsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function ScheduleSettingsRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <ScheduleSettingsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><ScheduleSettingsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function HolidaySettingsRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <HolidaySettingsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><HolidaySettingsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function NightSettingsRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <NightSettingsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><NightSettingsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function DraftRosterRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <DraftRosterPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><DraftRosterPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function PublishedRosterRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId} current="published-roster"><PublishedRosterPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><PublishedRosterPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function StaffAdminRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId} current="staff"><StaffAdminPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><StaffAdminPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function WardHomeRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <WardHomePage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><WardHomePage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function WardMoreRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <WardMorePage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><WardMorePage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function InvitationAdminRoute() {
   const { wardId = '' } = useParams()
   return (
     <RequireSession>
-      {(user, epoch) => <InvitationAdminPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}
+      {(user, epoch) => <WardShell wardId={wardId}><InvitationAdminPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}
     </RequireSession>
   )
 }

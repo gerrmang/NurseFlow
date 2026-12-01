@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { WardMembership } from '../api/types'
 import { useSessionManager } from '../session/SessionContext'
-import { WardNav, wardPath } from '../ui/WardNav'
+import { wardPath } from '../ui/WardNav'
 
 /** "더보기" tab: every ward screen that is not a bottom tab, so none is reachable only through another page. */
 export function WardMorePage({ wardId }: { wardId: string }) {
@@ -22,7 +22,7 @@ export function WardMorePage({ wardId }: { wardId: string }) {
     ['invitations', '초대 관리'],
   ]
   return (
-    <div className="ward-shell">
+    <>
       <main className="page ward-more">
         <header className="toolbar"><h1>더보기</h1></header>
         {admin && <section className="card" aria-label="병동 관리">
@@ -37,7 +37,6 @@ export function WardMorePage({ wardId }: { wardId: string }) {
           </ul>
         </section>
       </main>
-      <WardNav wardId={wardId} current="more" />
-    </div>
+    </>
   )
 }

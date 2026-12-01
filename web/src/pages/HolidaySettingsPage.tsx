@@ -1,3 +1,4 @@
+import { SettingsNav } from '../ui/SettingsNav'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
@@ -5,7 +6,6 @@ import { createHolidaySettingsApi, dayLabels, policyFields, validPolicy, type Ho
 import { HolidaySettingsStore } from '../holiday/HolidaySettingsStore'
 import { useSessionManager } from '../session/SessionContext'
 import { monthDates } from '../roster/calendar'
-import { Brand } from '../ui/Brand'
 import '../schedule/schedule-settings.css'
 import '../holiday/holiday-settings.css'
 
@@ -35,8 +35,8 @@ export function HolidaySettingsPage({ wardId }: { wardId: string }) {
   const target = calendar?.target
   const minutes = (n: number) => `${Math.floor(n / 60)}시간 ${n % 60}분`
   return <main className="page settings-page holiday-page">
-    <aside className="settings-sidebar" aria-label="병동 메뉴"><Brand /><Link to="/wards">내 병동</Link><Link to={`/wards/${encodeURIComponent(wardId)}/schedule-settings`}>근무 설정</Link><span className="settings-current">휴일·목표시간</span><Link to={`/wards/${encodeURIComponent(wardId)}/night-settings`}>Night 설정</Link></aside>
     <div className="settings-main">
+      <SettingsNav wardId={wardId} />
       <ReturnToDraft wardId={wardId} />
       <header className="toolbar"><div><h1>휴일·목표시간 설정</h1><p>{s.wardName || '병동'} · 관리자 설정</p></div><button className="secondary" disabled={s.loading || s.busy || confirmation !== null} onClick={() => reload()}>최신 설정 조회</button></header>
       <p className="notice">월 목표는 저장된 정책과 달력을 기준으로 서버가 계산해요. 미저장 입력은 화면을 떠나면 사라져요.</p>

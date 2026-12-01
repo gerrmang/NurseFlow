@@ -1,3 +1,4 @@
+import { SettingsNav } from '../ui/SettingsNav'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 import { ReturnToDraft } from '../ui/ReturnToDraft'
@@ -5,7 +6,6 @@ import { createNightSettingsApi, nightPolicyFields, type NightTerm } from '../ap
 import { NightSettingsStore, termStatusLabel, type NightSettingsState } from '../night/NightSettingsStore'
 import { moveMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
-import { Brand } from '../ui/Brand'
 import '../schedule/schedule-settings.css'
 import '../night/night-settings.css'
 
@@ -16,10 +16,9 @@ export function NightSettingsPage({ wardId }: { wardId: string }) {
   const store = useMemo(() => new NightSettingsStore(createNightSettingsApi((p, i) => manager.authorizedFetch(p, i), wardId), () => manager.api.getWards(), wardId), [manager, wardId])
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
-  const ward = encodeURIComponent(wardId)
   return <main className="page settings-page night-page">
-    <aside className="settings-sidebar" aria-label="병동 메뉴"><Brand /><Link to="/wards">내 병동</Link><Link to={`/wards/${ward}/schedule-settings`}>근무 설정</Link><Link to={`/wards/${ward}/holiday-settings`}>휴일·목표시간</Link><span className="settings-current">Night 설정</span></aside>
     <div className="settings-main">
+      <SettingsNav wardId={wardId} />
       <ReturnToDraft wardId={wardId} />
       <header className="toolbar"><div><h1>Night 정책·전담 설정</h1><p>{s.wardName || '병동'} · 관리자 설정</p></div><button type="button" className="secondary" disabled={s.loading || s.busy} onClick={() => void store.reload()}>최신 설정 조회</button></header>
       <p className="notice">SOF와 Night 전담은 병원·병동이 정하는 값이에요(법정 기준 아님). 저장해도 초안 배치나 필수 규칙은 바뀌지 않고, 초안 화면의 Night 진단에 반영돼요.</p>

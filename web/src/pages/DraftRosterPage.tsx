@@ -7,7 +7,6 @@ import { STEPS, currentStep, dayLabel, monthLabel, problemSlots, type Problem } 
 import { monthDates, shiftTime } from '../roster/calendar'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
-import { Brand } from '../ui/Brand'
 import { ShiftChip } from '../ui/ShiftChip'
 import { ConfirmDialog, DetailedChecks, PrepareCard, ProblemList, ReadinessList, blockingItems } from './DraftReviewPanel'
 import { RequirementTemplateCard } from './RequirementTemplateCard'
@@ -72,9 +71,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const month = Number(state.month.slice(5, 7))
 
   return <main className="page off-page off-page-admin draft-page">
-    <aside className="off-sidebar" aria-label="병동 메뉴"><Brand /><Link className="off-ward-switch" to="/wards">{state.ward?.hospitalName}<strong>{state.ward?.wardName ?? '내 병동'}</strong><span>병동 선택 ▾</span></Link><span className="off-sidebar-current">근무표 만들기</span></aside>
     <div className="off-main draft-main">
-      <Link className="off-back" to="/wards">‹ 내 병동으로</Link>
       <header className="draft-header">
         <div className="draft-title">
           <h1>{monthLabel(state.month)} 근무표 만들기</h1>
@@ -86,7 +83,6 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
           <label className="off-month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
           <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
           <button type="button" className="secondary" disabled={state.busy || state.loading || running || offSettling} onClick={() => void refresh()}>새로고침</button>
-          <button type="button" className="link" onClick={() => void manager.logout()}>로그아웃</button>
         </div>
       </header>
       {state.ward && <Stepper step={step} />}
