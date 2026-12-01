@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { koreanDay, koreanMonth, localDate, nextShift, shiftTime } from './calendar'
+import { koreanDay, koreanMonth, localDate, nextRefreshMs, nextShift, shiftTime } from './calendar'
 
 describe('shiftTime', () => {
   it.each(['Z', 'UTC', 'GMT', 'UT', '+00:00', 'UTC-00:00'])(
@@ -56,5 +56,14 @@ describe('Korean labels and next shift', () => {
     expect(nextShift(items, new Date('2027-01-05T22:00:00Z'))).toEqual({ item: later, inProgress: false })
     expect(nextShift(items, new Date('2027-01-10T00:00:00Z'))).toBeNull()
     expect(localDate(new Date(2027, 0, 5))).toBe('2027-01-05')
+  })
+})
+
+describe('next refresh', () => {
+  it('wakes just after the next shift start or end, at most a minute away', () => {
+    const night = { start: '2027-01-05T13:00:00Z', end: '2027-01-05T22:00:00Z' }
+    expect(nextRefreshMs([night], new Date('2027-01-05T21:59:30Z'))).toBe(30_001)
+    expect(nextRefreshMs([night], new Date('2027-01-05T10:00:00Z'))).toBe(60_000)
+    expect(nextRefreshMs([], new Date('2027-01-05T10:00:00Z'))).toBe(60_000)
   })
 })

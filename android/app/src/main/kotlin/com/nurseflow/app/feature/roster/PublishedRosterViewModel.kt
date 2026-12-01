@@ -197,6 +197,17 @@ fun nextShift(days: List<MineDay>, now: Instant): NextShift? {
     return timed.firstOrNull { it.start!!.isAfter(now) }?.let { NextShift(it, false) }
 }
 
+/**
+ * How long until "지금·다음 근무" can change: the next shift start or end after [now], but never more than a minute
+ * so a date change or a clock adjustment is picked up too.
+ */
+fun nextRefreshDelay(days: List<MineDay>, now: Instant): java.time.Duration {
+    val cap = java.time.Duration.ofMinutes(1)
+    val boundary = days.flatMap { listOfNotNull(it.start, it.end) }.filter { it.isAfter(now) }.minOrNull() ?: return cap
+    val wait = java.time.Duration.between(now, boundary)
+    return if (wait < cap) wait.plusMillis(1) else cap
+}
+
 /** Shift counts in the order the codes first appear in the month, e.g. D 8 · E 6 · N 4. No hours: those are for admins. */
 fun shiftCounts(days: List<MineDay>): List<Pair<String, Int>> =
     days.groupingBy { it.shiftCode }.eachCount().entries.sortedBy { e -> days.indexOfFirst { it.shiftCode == e.key } }.map { it.key to it.value }

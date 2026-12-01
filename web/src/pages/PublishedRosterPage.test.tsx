@@ -229,3 +229,15 @@ describe('own preferred days off', () => {
     expect(app.offReads).toHaveLength(0)
   })
 })
+
+it('moves on from a shift once it ends while the page stays open', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  try {
+    // The fixture's night shift runs 13:00–22:00 UTC on the 1st; open the page 30 seconds before it ends.
+    vi.setSystemTime(new Date('2031-07-01T21:59:30Z'))
+    setup({ at: `${path}?month=2031-07` })
+    expect(await screen.findByLabelText('다음 근무')).toHaveTextContent('지금 근무 중')
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+    expect(screen.queryByLabelText('다음 근무')).not.toBeInTheDocument()
+  } finally { vi.useRealTimers() }
+})
