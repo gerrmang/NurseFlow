@@ -28,3 +28,24 @@ export function shiftTime(start: string, end: string, timeZone: string): string 
   const endDate = ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)!.value).join('-')
   return `${time.format(a)} → ${day.format(a) === day.format(b) ? '' : `${endDate} `}${time.format(b)}`
 }
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
+/** "2027년 1월" from YYYY-MM; anything else is shown as it came. */
+export function koreanMonth(month: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(month)
+  return m ? `${Number(m[1])}년 ${Number(m[2])}월` : month
+}
+/** "1월 5일 (화)" from YYYY-MM-DD; anything else is shown as it came. */
+export function koreanDay(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date
+  const day = new Date(`${date}T00:00:00Z`)
+  return `${day.getUTCMonth() + 1}월 ${day.getUTCDate()}일 (${WEEKDAYS[day.getUTCDay()]})`
+}
+/** Local calendar date YYYY-MM-DD of [now]. */
+export function localDate(now: Date): string {
+  return `${now.getFullYear().toString().padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+/** The first date on or after [today] that has a shift; null when none is left. */
+export function nextShiftDate(dates: readonly string[], today: string): string | null {
+  return [...dates].filter(date => date >= today).sort()[0] ?? null
+}

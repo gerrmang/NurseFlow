@@ -20,7 +20,7 @@ import java.time.format.DateTimeFormatter
 enum class RosterMode { MINE, WARD }
 
 data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String)
-data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int)
+data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "")
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
 
 sealed interface RosterContent {
@@ -122,7 +122,7 @@ internal fun PublishedPersonalCalendarDto.toContent(): RosterContent {
     })
 }
 
-/** Groups by date, then by shift type; shows time ranges only (no D/E/N guessing). */
+/** Groups by date, then by shift type; the code comes from the published slot, never guessed from times. */
 internal fun PublishedWardCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
     val days = slots.groupBy { LocalDate.parse(it.date) }.toSortedMap().map { (date, daySlots) ->
@@ -133,9 +133,17 @@ internal fun PublishedWardCalendarDto.toContent(): RosterContent {
                     timeRange(group.first().startAt, group.first().endAt, zone),
                     group.mapNotNull { it.assignment?.displayName }.sorted(),
                     group.count { it.assignment == null },
+                    group.first().shiftCode,
                 )
             }
         WardDay(date, groups)
     }
     return RosterContent.Ward(days)
 }
+
+/** The first own shift on or after [today]; null when the month has none left. */
+fun nextShift(days: List<MineDay>, today: LocalDate): MineDay? = days.filter { !it.date.isBefore(today) }.minByOrNull { it.date }
+
+/** Shift counts in the order the codes first appear in the month, e.g. D 8 · E 6 · N 4. No hours: those are for admins. */
+fun shiftCounts(days: List<MineDay>): List<Pair<String, Int>> =
+    days.groupingBy { it.shiftCode }.eachCount().entries.sortedBy { e -> days.indexOfFirst { it.shiftCode == e.key } }.map { it.key to it.value }

@@ -2,87 +2,156 @@ package com.nurseflow.app.feature.roster
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.YearMonth
 
-private fun monthLabel(month: YearMonth) = "${month.year}년 ${month.monthValue}월"
-private val weekdays = listOf("월", "화", "수", "목", "금", "토", "일")
-private fun dateLabel(date: LocalDate) = "${date.monthValue}월 ${date.dayOfMonth}일 (${weekdays[date.dayOfWeek.value - 1]})"
+// Agreed type scale: 18 title · 15 body · 13 caption.
+private val TitleStyle = TextStyle(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+private val SectionStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+private val BodyStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp)
+private val CaptionStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
 
+internal fun monthLabel(month: YearMonth) = "${month.year}년 ${month.monthValue}월"
+private val weekdays = listOf("월", "화", "수", "목", "금", "토", "일")
+internal fun dateLabel(date: LocalDate) = "${date.monthValue}월 ${date.dayOfMonth}일 (${weekdays[date.dayOfWeek.value - 1]})"
+
+/**
+ * A nurse's published roster: their own shifts first, the whole ward when they may see it.
+ * Every state that stops the nurse names what they can do next.
+ */
 @Composable
-fun PublishedRosterScreen(wardName: String, entry: Int, viewModel: PublishedRosterViewModel, onBack: () -> Unit) {
+fun PublishedRosterScreen(
+    wardName: String,
+    entry: Int,
+    viewModel: PublishedRosterViewModel,
+    onOffRequests: (() -> Unit)? = null,
+    today: LocalDate = LocalDate.now(),
+    onBack: () -> Unit,
+) {
     LaunchedEffect(entry) { viewModel.enter(entry) }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ 병동 목록") }
-        }
-        Text(wardName, style = MaterialTheme.typography.titleMedium)
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClick = { viewModel.changeMonth(-1) }) { Text("‹ 이전 달") }
-            Text(monthLabel(state.month), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = { viewModel.changeMonth(1) }) { Text("다음 달 ›") }
+    val m = state.month.monthValue
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) { Text("‹ 내 병동") }
+        Text(wardName, style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { viewModel.changeMonth(-1) }, modifier = Modifier.semantics { contentDescription = "이전 달" }) { Text("‹") }
+            Text("${monthLabel(state.month)} 근무표", style = TitleStyle, modifier = Modifier.weight(1f).semantics { heading() })
+            OutlinedButton(onClick = { viewModel.changeMonth(1) }, modifier = Modifier.semantics { contentDescription = "다음 달" }) { Text("›") }
         }
         if (viewModel.canViewWard) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(state.mode == RosterMode.MINE, { viewModel.selectMode(RosterMode.MINE) }, { Text("내 근무") })
-                FilterChip(state.mode == RosterMode.WARD, { viewModel.selectMode(RosterMode.WARD) }, { Text("병동 전체") })
+                FilterChip(state.mode == RosterMode.MINE, { viewModel.selectMode(RosterMode.MINE) }, { Text("내 근무", style = BodyStyle) })
+                FilterChip(state.mode == RosterMode.WARD, { viewModel.selectMode(RosterMode.WARD) }, { Text("병동 전체", style = BodyStyle) })
             }
         }
         when (val content = state.content) {
-            RosterContent.Loading -> CircularProgressIndicator()
-            RosterContent.NotPublished -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("아직 확정된 근무표가 없습니다", style = MaterialTheme.typography.titleMedium)
-                Text(monthLabel(state.month))
+            RosterContent.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "근무표 불러오는 중" })
+            RosterContent.NotPublished -> Notice("${m}월 근무표가 아직 공개되지 않았어요", "관리자가 공개하면 여기에 바로 보여요.") {
+                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = onOffRequests) { Text("희망 오프 내기") }
+                OutlinedButton(onClick = { viewModel.changeMonth(-1) }) { Text("${state.month.minusMonths(1).monthValue}월 근무표 보기") }
             }
-            RosterContent.NurseIdentityRequired -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("본인 근무표에 연결된 간호사 정보가 없습니다.")
-                if (viewModel.canViewWard) {
-                    Button(onClick = { viewModel.selectMode(RosterMode.WARD) }) { Text("병동 전체 보기") }
-                }
+            RosterContent.NurseIdentityRequired -> Notice("내 근무를 찾지 못했어요", "계정이 이 병동의 간호사 정보와 연결되지 않았어요. 병동 관리자에게 연결을 요청해 주세요.") {
+                if (viewModel.canViewWard) Button(onClick = { viewModel.selectMode(RosterMode.WARD) }) { Text("병동 전체 보기") }
             }
-            RosterContent.Forbidden -> Text("이 병동의 근무표를 볼 권한이 없어요.")
-            is RosterContent.Retryable -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(content.message)
-                Button(onClick = viewModel::retry) { Text("다시 시도") }
+            RosterContent.Forbidden -> Notice("이 병동의 근무표를 볼 수 없어요", "병동 소속이나 권한이 바뀌었을 수 있어요. 내 병동 목록에서 다시 확인해 주세요.") {
+                Button(onClick = onBack) { Text("내 병동 목록으로") }
             }
-            is RosterContent.Failed -> Text(content.message)
-            is RosterContent.Mine ->
-                if (content.days.isEmpty()) Text("이번 달 배정된 근무가 없습니다")
-                else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(content.days, key = { "${it.date}-${it.timeLabel}" }) { day ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(dateLabel(day.date), style = MaterialTheme.typography.titleSmall)
-                                Text("${day.shiftCode} · ${day.timeLabel}")
-                            }
-                        }
-                    }
-                }
-            is RosterContent.Ward ->
-                if (content.days.isEmpty()) Text("이번 달 근무가 없습니다")
-                else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(content.days, key = { it.date.toString() }) { day ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(dateLabel(day.date), style = MaterialTheme.typography.titleSmall)
-                                day.groups.forEach { g ->
-                                    val names = if (g.names.isEmpty()) "배정 없음" else g.names.joinToString(", ")
-                                    val gap = if (g.unfilled > 0) " (미배정 ${g.unfilled})" else ""
-                                    Text("${g.timeLabel} · $names$gap")
-                                }
-                            }
-                        }
-                    }
-                }
+            is RosterContent.Retryable -> Notice("근무표를 불러오지 못했어요", content.message) {
+                Button(onClick = viewModel::retry) { Text("다시 불러오기") }
+            }
+            is RosterContent.Failed -> Notice("근무표를 불러오지 못했어요", content.message) {
+                Button(onClick = viewModel::retry) { Text("다시 불러오기") }
+            }
+            is RosterContent.Mine -> MineContent(content.days, state.month, today, viewModel)
+            is RosterContent.Ward -> WardContent(content.days, today)
         }
     }
+}
+
+@Composable
+private fun Notice(title: String, body: String, actions: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = SectionStyle, modifier = Modifier.semantics { heading() })
+        Text(body, style = BodyStyle)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
+    } }
+}
+
+@Composable
+private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate, viewModel: PublishedRosterViewModel) {
+    if (days.isEmpty()) {
+        Notice("${month.monthValue}월에 배정된 근무가 없어요", "근무표는 공개됐지만 내 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.") {
+            if (viewModel.canViewWard) OutlinedButton(onClick = { viewModel.selectMode(RosterMode.WARD) }) { Text("병동 전체 보기") }
+        }
+        return
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The next shift is what a nurse opens the app for; only shown while it is still ahead.
+        nextShift(days, today)?.let { next ->
+            item(key = "next") {
+                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (next.date == today) "오늘 근무" else "다음 근무", style = CaptionStyle, color = MaterialTheme.colorScheme.primary)
+                    Text("${dateLabel(next.date)} · ${next.shiftCode} ${next.timeLabel}", style = SectionStyle)
+                } }
+            }
+        }
+        item(key = "counts") {
+            Text("${month.monthValue}월 근무 " + shiftCounts(days).joinToString(" · ") { (code, n) -> "$code ${n}번" }, style = BodyStyle)
+        }
+        items(days, key = { "${it.date}-${it.shiftCode}-${it.timeLabel}" }) { day ->
+            val isToday = day.date == today
+            Card(Modifier.fillMaxWidth().semantics { contentDescription = "${dateLabel(day.date)}${if (isToday) " 오늘" else ""} ${day.shiftCode} ${day.timeLabel}" }) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(dateLabel(day.date), style = BodyStyle, fontWeight = if (isToday) FontWeight.Bold else null, modifier = Modifier.weight(1f))
+                    Text(day.shiftCode, style = SectionStyle)
+                    Text(day.timeLabel, style = BodyStyle)
+                }
+            }
+        }
+        offNote()
+    }
+}
+
+@Composable
+private fun WardContent(days: List<WardDay>, today: LocalDate) {
+    if (days.isEmpty()) {
+        Notice("이번 달 병동 근무가 없어요", "공개된 근무표에 배치된 근무가 없어요.") {}
+        return
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(days, key = { it.date.toString() }) { day ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(dateLabel(day.date) + if (day.date == today) " · 오늘" else "", style = SectionStyle)
+                    day.groups.forEach { g ->
+                        val names = if (g.names.isEmpty()) "배치 없음" else g.names.joinToString(", ")
+                        val gap = if (g.unfilled > 0) " · 빈 칸 ${g.unfilled}" else ""
+                        Text("${g.code.ifEmpty { "근무" }} ${g.timeLabel} · $names$gap", style = BodyStyle)
+                    }
+                }
+            }
+        }
+        offNote()
+    }
+}
+
+private fun LazyListScope.offNote() = item(key = "note") {
+    Text("근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

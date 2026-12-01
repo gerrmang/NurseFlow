@@ -250,7 +250,10 @@ fun NurseFlowRoot(container: AppContainer) {
                                     val roster = viewModel(key = "roster-${ward.wardId}") {
                                         PublishedRosterViewModel(container.api, ward.wardId, ward.canViewWardCalendar)
                                     }
-                                    PublishedRosterScreen(ward.wardName, wardEntry, roster) { selectedWardId = null }
+                                    PublishedRosterScreen(ward.wardName, wardEntry, roster,
+                                        // Not published yet: a member can still send preferred days off for that month.
+                                        onOffRequests = if (ward.isAdmin || "WARD_MEMBER" in ward.roles) ({ offWardId = ward.wardId }) else null,
+                                    ) { selectedWardId = null }
                                 }
                             }
                             if (pasting) PasteInviteDialog(onDismiss = { pasting = false }) {

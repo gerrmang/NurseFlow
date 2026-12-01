@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shiftTime } from './calendar'
+import { koreanDay, koreanMonth, localDate, nextShiftDate, shiftTime } from './calendar'
 
 describe('shiftTime', () => {
   it.each(['Z', 'UTC', 'GMT', 'UT', '+00:00', 'UTC-00:00'])(
@@ -34,5 +34,19 @@ describe('shiftTime', () => {
   it('지역 시간대의 서머타임 전환을 유지한다', () => {
     expect(shiftTime('2026-03-08T06:30:00Z', '2026-03-08T07:30:00Z', 'America/New_York'))
       .toBe('01:30 → 03:30')
+  })
+})
+
+describe('Korean labels and next shift', () => {
+  it('formats months and days without ISO strings', () => {
+    expect(koreanMonth('2027-01')).toBe('2027년 1월')
+    expect(koreanDay('2027-01-05')).toBe('1월 5일 (화)')
+    expect(koreanDay('bad')).toBe('bad')
+  })
+  it('finds today or the first shift ahead', () => {
+    expect(nextShiftDate(['2027-01-09', '2027-01-03', '2027-01-05'], '2027-01-04')).toBe('2027-01-05')
+    expect(nextShiftDate(['2027-01-05'], '2027-01-05')).toBe('2027-01-05')
+    expect(nextShiftDate(['2027-01-01'], '2027-01-02')).toBeNull()
+    expect(localDate(new Date(2027, 0, 5))).toBe('2027-01-05')
   })
 })
