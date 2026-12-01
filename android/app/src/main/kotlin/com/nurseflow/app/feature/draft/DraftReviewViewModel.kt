@@ -23,6 +23,8 @@ data class DraftReviewState(
     val precheck: GenerationPrecheckDto? = null, val check: ConfirmationCheckDto? = null, val checkFor: String? = null,
     /** Placed slots the server names as breaking a hard rule, for the loaded revision; null when not loaded. */
     val affected: List<AffectedAssignmentDto>? = null, val checkFailed: Boolean = false,
+    /** The month's preferred days off; null when not loaded (guidance only, never blocks the draft). */
+    val offRequests: List<OffRequest>? = null, val offBusy: String? = null, val offFailed: Boolean = false,
     val ackedSlots: Set<String> = emptySet(), val ackedHours: Set<String> = emptySet(),
     val pendingConfirm: PendingConfirm? = null, val published: Published? = null,
     val loading: Boolean = false, val busy: Boolean = false, val uncertain: Boolean = false, val conflict: Boolean = false,
@@ -155,6 +157,7 @@ class DraftReviewViewModel(
             if (e != epoch || !usable()) return false
             tagged?.first?.let { r -> if (r.status != "DRAFT" || r.month != month || r.slots.map { it.slotId }.toSet().size != r.slots.size) throw DraftException(0, "INVALID_RESPONSE") }
             val (precheck, check, affected) = tagged?.let { (r, _) -> reviewChecks(r.rosterId, r.revision) } ?: Triple(null, null, null)
+            val offRequests = try { draftCall { api.offRequests(wardId, month) }.checked(YearMonth.parse(month)).items } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null } catch (_: IllegalArgumentException) { null }
             if (e != epoch || !usable()) return false
             val roster = tagged?.first
             val selected = state.value.selectedSlotId?.takeIf { id -> roster?.slots?.any { it.slotId == id } == true }
@@ -163,6 +166,7 @@ class DraftReviewViewModel(
                     roster = roster, etag = tagged?.second ?: "", noDraft = roster == null, nurses = eligibility.items, demoMode = eligibility.demoMode,
                     teams = teams.associate { it.teamId to it.name }, loading = false, forbidden = false, selectedSlotId = selected, candidates = null,
                     precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null, affected = affected,
+                    offRequests = offRequests, offFailed = offRequests == null,
                     // Acknowledgements survive only for items that are still listed unchanged.
                     ackedSlots = check?.let { c -> s.ackedSlots.intersect(slotAckIds(c).toSet()) } ?: emptySet(),
                     ackedHours = check?.let { c -> s.ackedHours.intersect(hourAckIds(c).toSet()) } ?: emptySet(),
@@ -482,6 +486,24 @@ class DraftReviewViewModel(
                         report { it.copy(error = true, violations = ex.violations, notice = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요.") }
                     }
                 }
+            }
+        }
+    }
+
+    /** Confirms or rejects one preferred day off, then reloads so readiness and the draft reflect it. */
+    fun decideOff(requestId: String, confirm: Boolean) {
+        val s = state.value
+        if (s.locked || s.offBusy != null || !usable()) return
+        patch { it.copy(offBusy = requestId, notice = null, error = false) }
+        scope.launch {
+            try {
+                val value = draftCall { if (confirm) api.confirmOff(wardId, requestId) else api.rejectOff(wardId, requestId) }
+                patch { st -> st.copy(offBusy = null, offRequests = st.offRequests?.map { if (it.requestId == requestId) value else it }) }
+                load(keep = true)
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: DraftException) {
+                if (ex.denied) { denied(ex); return@launch }
+                patch { it.copy(offBusy = null, error = true, notice = "희망 오프를 처리하지 못했어요. 다른 곳에서 먼저 바뀌었을 수 있어요. 새로고침해 주세요.") }
             }
         }
     }

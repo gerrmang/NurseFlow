@@ -114,6 +114,8 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         if (!s.loading && s.noDraft && !s.forbidden && publishedHere == null) {
             NoticeCard("${monthNumber}월 초안이 아직 없어요", "초안 만들기와 필요 인원 입력은 웹 관리자 화면에서 해 주세요. 만들고 나면 여기서 칸을 고치고 공개할 수 있어요.") {}
         }
+        // Readiness: undecided preferred days off are settled before the first placement.
+        if (!s.loading && (roster == null || (!placed && !s.running)) && !s.forbidden) PendingOffCard(s, model)
         if (roster == null) return@Column
         val slots = roster.slots.sortedWith(compareBy<DraftSlot> { it.date }.thenBy { it.startAt }.thenBy { it.shiftCode }.thenBy { it.slotId })
         if (slots.isEmpty()) {
@@ -136,6 +138,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         } }
 
         ProblemCard(problems, s, ::teamOf) { id -> model.selectSlot(id) }
+        if (placed) UnmetOffCard(unmetOffRequests(s.offRequests, roster), s) { id -> model.selectSlot(id) }
         s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot.teamId), s, model, nextProblemSlot(problems, slot.slotId)) }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -145,7 +148,14 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         }
         val problemIds = problems.mapNotNull { it.slotId }.toSet()
         slots.filter { !onlyProblems || it.assignment == null || it.slotId in problemIds }.groupBy { it.date }.forEach { (date, daySlots) ->
-            Text(draftDayLabel(date), style = CaptionStyle, fontWeight = FontWeight.Bold)
+            val totals = dayTotals(roster.slots, date)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(draftDayLabel(date), style = CaptionStyle, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                // Placed / required per shift code for the whole day, whatever the filter shows.
+                Text(totals.joinToString(" · ") { "${it.code} ${it.assigned}/${it.required}" }, style = CaptionStyle,
+                    color = if (totals.any { it.assigned < it.required }) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { contentDescription = "${draftDayLabel(date)} 인원 " + totals.joinToString(" · ") { t -> "${t.code} ${t.assigned}/${t.required}" } })
+            }
             daySlots.forEach { slot ->
                 val team = teamOf(slot.teamId)
                 val label = "${draftDayLabel(date)} ${team?.let { "$it " } ?: ""}${slot.shiftCode} ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.seniorRequired) " 선임 필요" else ""}${if (slot.assignment?.locked == true) " 고정" else ""}"
@@ -167,6 +177,49 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         "confirm" -> ConfirmDialog(s, model, monthNumber, ::teamOf, onClose = { asking = null },
             onGoToSlot = { slotId -> asking = null; model.selectSlot(slotId) })
     }
+}
+
+@Composable
+private fun PendingOffCard(s: DraftReviewState, model: DraftReviewViewModel) {
+    if (s.offFailed && s.offRequests == null) {
+        NoticeCard("희망 오프를 불러오지 못했어요", "새로고침하면 다시 불러와요.") { OutlinedButton(onClick = model::reload, enabled = !s.loading) { Text("다시 불러오기") } }
+        return
+    }
+    val pending = pendingOffRequests(s.offRequests)
+    if (pending.isEmpty()) return
+    val names = s.nurses.associate { it.nurseId to it.displayName }
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "검토할 희망 오프" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("검토할 희망 오프 ${pending.size}건", style = SectionStyle, modifier = Modifier.semantics { heading() })
+        Text("확정한 날은 배치하지 않고, 확정하지 않은 희망은 가능한 만큼만 지켜요. 자동배치 전에 정해 두면 결과가 더 정확해요.", style = CaptionStyle)
+        pending.forEach { r ->
+            val who = "${names[r.nurseId] ?: "편성 대상이 아닌 간호사"} · ${draftDayLabel(r.date)}${if (r.afterDeadline) " · 마감 뒤 요청" else ""}"
+            Text(who, style = BodyStyle)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { model.decideOff(r.requestId, true) }, enabled = !s.locked && s.offBusy == null,
+                    modifier = Modifier.semantics { contentDescription = "$who 희망 오프 확정" }) { Text("확정") }
+                OutlinedButton(onClick = { model.decideOff(r.requestId, false) }, enabled = !s.locked && s.offBusy == null,
+                    modifier = Modifier.semantics { contentDescription = "$who 희망 오프 반려" }) { Text("반려") }
+            }
+        }
+    } }
+}
+
+@Composable
+private fun UnmetOffCard(unmet: List<UnmetOff>, s: DraftReviewState, onSelect: (String) -> Unit) {
+    if (unmet.isEmpty()) return
+    val names = s.nurses.associate { it.nurseId to it.displayName }
+    val confirmed = unmet.count { it.request.status == "CONFIRMED" }
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "반영하지 못한 희망 오프" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("반영하지 못한 희망 오프 ${unmet.size}건", style = SectionStyle, modifier = Modifier.semantics { heading() })
+        Text(if (confirmed > 0) "확정한 희망 오프와 겹친 배치 ${confirmed}건은 공개할 수 없어요. 배치를 바꿔 주세요." else "희망한 날에 근무가 배치됐어요. 바꿀 수 있으면 칸을 눌러 다른 간호사로 바꿔 주세요.", style = CaptionStyle)
+        unmet.forEach { u ->
+            val text = "${draftDayLabel(u.request.date)} · ${names[u.request.nurseId] ?: u.slot.assignment?.displayName ?: "간호사"} · ${u.slot.shiftCode}"
+            OutlinedButton(onClick = { onSelect(u.slot.slotId) }, enabled = !s.running, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$text ${if (u.request.status == "CONFIRMED") "확정 희망 오프" else "희망 오프"}" }) {
+                Text(text, style = BodyStyle, modifier = Modifier.weight(1f))
+                Text(if (u.request.status == "CONFIRMED") "확정 희망 오프" else "희망 오프", style = CaptionStyle)
+            }
+        }
+    } }
 }
 
 @Composable

@@ -4,6 +4,8 @@ import com.nurseflow.app.core.network.AffectedAssignmentDto
 import com.nurseflow.app.core.network.ConfirmationCheckDto
 import com.nurseflow.app.core.network.RuleDiagnosticDto
 import com.nurseflow.app.core.network.DraftRoster
+import com.nurseflow.app.core.network.DraftSlot
+import com.nurseflow.app.core.network.OffRequest
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -64,3 +66,26 @@ fun draftDayLabel(date: String): String = runCatching {
 /** "2027년 1월" */
 fun draftMonthLabel(month: String): String = runCatching { YearMonth.parse(month).let { "${it.year}년 ${it.monthValue}월" } }.getOrDefault(month)
 fun moveDraftMonth(month: String, by: Long): String = runCatching { YearMonth.parse(month).plusMonths(by).toString() }.getOrDefault(month)
+
+/** Undecided preferred days off, by date then nurse, for the readiness step. */
+fun pendingOffRequests(requests: List<OffRequest>?): List<OffRequest> =
+    requests.orEmpty().filter { it.status == "SUBMITTED" }.sortedWith(compareBy({ it.date }, { it.nurseId }))
+
+/** A preferred day off the draft does not keep: the nurse is placed on that date. */
+data class UnmetOff(val request: OffRequest, val slot: DraftSlot)
+
+/** Computed from the draft as it is (the placement engine is not asked). A confirmed one is listed first. */
+fun unmetOffRequests(requests: List<OffRequest>?, roster: DraftRoster?): List<UnmetOff> {
+    val slots = roster?.slots.orEmpty()
+    return requests.orEmpty().filter { it.holdsDate }.mapNotNull { r ->
+        slots.firstOrNull { it.date == r.date && it.assignment?.nurseId == r.nurseId }?.let { UnmetOff(r, it) }
+    }.sortedWith(compareBy<UnmetOff>({ if (it.request.status == "CONFIRMED") 0 else 1 }, { it.request.date }, { it.slot.slotId }))
+}
+
+/** One date's placed/required count per shift code, day → evening → night. */
+data class DayTotal(val code: String, val assigned: Int, val required: Int)
+private val kindRank = mapOf("DAY" to 0, "EVENING" to 1, "NIGHT" to 2)
+fun dayTotals(slots: List<DraftSlot>, date: String): List<DayTotal> =
+    slots.filter { it.date == date }.groupBy { it.shiftCode }.entries
+        .sortedWith(compareBy({ kindRank[it.value.first().shiftKind] ?: 3 }, { it.key }))
+        .map { (code, list) -> DayTotal(code, list.count { it.assignment != null }, list.size) }

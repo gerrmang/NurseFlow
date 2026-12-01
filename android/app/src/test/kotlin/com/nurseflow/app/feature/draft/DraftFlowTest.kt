@@ -49,6 +49,25 @@ class DraftFlowTest {
         assertNull(slotForViolation(affected, rule.copy(affectedDate = null)))
     }
 
+    private fun off(id: String, nurse: String, date: String, status: String) = OffRequest(id, nurse, date, status, "NURSE", "2027-01-01T00:00:00Z", afterDeadline = false)
+
+    @Test fun preferredDaysOffAgainstTheDraft() {
+        val r = roster(slot("s1", "2027-01-03", assigned = true), slot("s2", "2027-01-04"))
+        val offs = listOf(off("kept", "n-1", "2027-01-02", "SUBMITTED"), off("broken", "n-1", "2027-01-03", "SUBMITTED"),
+            off("rejected", "n-1", "2027-01-03", "REJECTED"), off("empty", "n-1", "2027-01-04", "SUBMITTED"), off("hard", "n-1", "2027-01-03", "CONFIRMED"))
+        assertEquals(listOf("hard", "broken"), unmetOffRequests(offs, r).map { it.request.requestId })
+        assertEquals(listOf("kept", "broken", "empty"), pendingOffRequests(offs).map { it.requestId })
+        assertTrue(unmetOffRequests(null, r).isEmpty())
+    }
+
+    @Test fun dayTotalsPerShiftInDayEveningNightOrder() {
+        val n = slot("n", "2027-01-03", assigned = true).copy(shiftCode = "N", shiftKind = "NIGHT")
+        val d1 = slot("d1", "2027-01-03", assigned = true)
+        val d2 = slot("d2", "2027-01-03")
+        assertEquals(listOf(DayTotal("D", 1, 2), DayTotal("N", 1, 1)), dayTotals(listOf(n, d1, d2), "2027-01-03"))
+        assertTrue(dayTotals(listOf(n), "2027-01-09").isEmpty())
+    }
+
     @Test fun nextProblemWrapsAndStopsWhenNothingElseIsLeft() {
         val problems = draftProblems(check(general = listOf(item("a", "2027-01-01", "UNFILLED_SLOT"), item("b", "2027-01-02", "UNFILLED_SLOT"))), null)
         assertEquals("b", nextProblemSlot(problems, "a"))
