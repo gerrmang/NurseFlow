@@ -34,12 +34,12 @@ export interface ReviewHost {
 }
 
 const confirmMessages: Record<string, string> = {
-  CONFIRM_ACK_MISMATCH: '확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 서버 계산과 달라요. 최신 확인 항목을 다시 불러왔으니 바뀐 항목을 확인해 주세요.',
+  CONFIRM_ACK_MISMATCH: '확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 달라졌어요. 최신 확인 항목을 다시 불러왔으니 바뀐 항목을 확인해 주세요.',
   UNFILLED_ACK_REQUIRED: '미충원 칸을 모두 확인해야 확정할 수 있어요. 최신 확인 항목을 다시 불러왔어요.',
   HOUR_SHORTFALL_ACK_REQUIRED: '목표시간이 부족한 간호사를 모두 확인해야 확정할 수 있어요. 최신 확인 항목을 다시 불러왔어요.',
   RULE_VIOLATION: '필수 근무 규칙 위반이 있어 확정할 수 없어요. 아래 사유를 고친 뒤 다시 확인해 주세요.',
-  ROSTER_REQUIREMENTS_REQUIRED: '근무 칸이 없어 확정할 수 없어요. 근무 설정에서 필요 인원을 먼저 정해 주세요.',
-  IDEMPOTENCY_KEY_REUSED: '같은 확정 요청이 다른 내용으로 처리됐어요. 최신 상태를 확인해 주세요.',
+  ROSTER_REQUIREMENTS_REQUIRED: '근무 칸이 없어 확정할 수 없어요. 필요 인원을 먼저 채워 주세요.',
+  IDEMPOTENCY_KEY_REUSED: '확정 요청이 겹쳤어요. 최신 상태를 확인해 주세요.',
 }
 const recheckCodes = ['CONFIRM_ACK_MISMATCH', 'UNFILLED_ACK_REQUIRED', 'HOUR_SHORTFALL_ACK_REQUIRED', 'RULE_VIOLATION']
 const hostCodes = ['STALE_ROSTER_REVISION', 'NOT_DRAFT', 'ROSTER_NOT_FOUND']
@@ -169,7 +169,7 @@ export class DraftReviewStore {
     try {
       const { value } = await this.api.confirm(request.rosterId, request.acknowledgements, request.etag, request.key)
       if (this.disposed) return false
-      const notice = `${value.month} 근무표를 확정해 간호사에게 공개했어요 (공개 revision ${value.revision}).`
+      const notice = `${value.month} 근무표를 공개했어요. 간호사 달력에 바로 보여요.`
       this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, precheck: null, night: null, loadedFor: null, loadedRevision: null, ackedSlots: [], ackedHours: [] })
       this.host.hold(false)
       await this.host.published(notice)
@@ -178,7 +178,7 @@ export class DraftReviewStore {
       if (this.disposed) return false
       const e = asApiError(error)
       if (uncertainError(e)) {
-        this.patch({ confirming: false, error: true, notice: '확정 결과가 불명확해요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. "같은 확정 요청으로 확인"을 눌러 결과를 확인해 주세요.' })
+        this.patch({ confirming: false, error: true, notice: '확정 결과가 불명확해요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. "확정 결과 다시 확인"을 눌러 주세요.' })
         return false
       }
       // A definite answer: the server did not publish with this request.

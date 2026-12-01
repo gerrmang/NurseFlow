@@ -1,6 +1,6 @@
 import { json } from './fakeAuthServer'
 import { WARD_1 } from './fakeInvitationBackend'
-import type { ConfirmAcknowledgements, Diagnostic, GenerationJob, ReadinessItem, Roster, Slot } from '../draft/draftApi'
+import type { ConfirmAcknowledgements, Diagnostic, GenerationJob, HolidayDay, ReadinessItem, Requirement, Roster, ShiftType, Slot } from '../draft/draftApi'
 
 /** Fictional nurses and an in-memory draft backend for B10b-1 tests. No real staff or leave data. */
 export const NURSES = [
@@ -29,6 +29,16 @@ export class FakeDraftServer {
     { key: 'PENDING_OFF_REQUESTS', status: 'WARNING', blocking: false, message: '확정하지 않은 희망 오프가 1건 있어요.', missing: [] },
   ]
   confirmReplays = new Map<string, { status: number; body: unknown; etag: string }>()
+  /** Fictional D/E/N shift types and ward holidays for the requirement template. */
+  shiftTypes: ShiftType[] = [
+    { shiftTypeId: 't-d', code: 'D', displayName: '데이', kind: 'DAY', startTime: '07:00', endTime: '15:00', spansMidnight: false, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, durationMinutes: 480, active: true },
+    { shiftTypeId: 't-e', code: 'E', displayName: '이브닝', kind: 'EVENING', startTime: '15:00', endTime: '23:00', spansMidnight: false, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, durationMinutes: 480, active: true },
+    { shiftTypeId: 't-n', code: 'N', displayName: '나이트', kind: 'NIGHT', startTime: '23:00', endTime: '07:00', spansMidnight: true, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, durationMinutes: 480, active: true },
+  ]
+  wardHolidays: HolidayDay[] = []
+  publicHolidays: HolidayDay[] = []
+  teams = [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }]
+  savedRequirements: Requirement[] | null = null
 
   constructor(month: string) { this.month = month }
 
@@ -52,7 +62,7 @@ export class FakeDraftServer {
 
   handle = async (input: string, init: RequestInit = {}): Promise<Response | null> => {
     const url = new URL(input, 'http://local'), path = url.pathname.replace('/api/v1', ''), method = init.method ?? 'GET'
-    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$|\/setup-readiness$/.test(path)) return null
+    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
     this.requests.push({ method, path, headers, body })
@@ -60,7 +70,9 @@ export class FakeDraftServer {
     if (failure >= 0) { const [f] = this.failures.splice(failure, 1); return json(f!.status, f!.body) }
     if (!this.admin) return json(403, { code: 'WARD_ADMIN_REQUIRED' })
     const stale = () => headers['if-match'] !== this.etag() ? json(412, { code: 'STALE_ROSTER_REVISION', currentRevision: this.roster!.revision }) : null
-    if (path.endsWith('/teams')) return json(200, { items: [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }] })
+    if (path.endsWith('/teams')) return json(200, { items: this.teams })
+    if (path.endsWith('/shift-types')) return json(200, { items: this.shiftTypes })
+    if (path.endsWith('/holiday-calendar')) return json(200, { wardId: WARD_1.wardId, month: url.searchParams.get('month'), days: this.wardHolidays, publicHolidays: this.publicHolidays })
     if (path.endsWith('/setup-readiness')) return json(200, { wardId: WARD_1.wardId, ready: true, completedCount: 1, totalCount: this.readinessItems.length, items: this.readinessItems })
     if (path.endsWith('/roster-eligibility')) return json(200, { demoMode: false, policyRevision: 1, items: NURSES })
     if (path.endsWith('/rosters') && method === 'GET') {
@@ -79,6 +91,20 @@ export class FakeDraftServer {
     const r = this.roster
     if (!r) return json(404, { code: 'ROSTER_NOT_FOUND' })
     if (path === `/rosters/${r.rosterId}` && method === 'GET') return this.tagged(200, r)
+    if (path.endsWith('/requirements') && method === 'PUT') {
+      const s = stale(); if (s) return s
+      if (r.slots.some(x => x.assignment)) return json(409, { code: 'ASSIGNMENTS_EXIST' })
+      const items = (body as { items: Requirement[] }).items
+      this.savedRequirements = items
+      const shift = (id: string) => this.shiftTypes.find(t => t.shiftTypeId === id)!
+      r.slots = items.flatMap(item => Array.from({ length: item.requiredCount }, (_, i): Slot => ({
+        slotId: `s-${item.date}-${item.shiftTypeId}-${item.teamId ?? 'all'}-${i}`, date: item.date, shiftTypeId: item.shiftTypeId, shiftCode: shift(item.shiftTypeId).code, shiftKind: shift(item.shiftTypeId).kind,
+        startAt: `${item.date}T00:00:00Z`, endAt: `${item.date}T08:00:00Z`, teamId: item.teamId ?? null, seniorRequired: false, status: 'UNFILLED', assignment: null,
+      })))
+      this.bump()
+      const { slots: _slots, ...summary } = r; void _slots
+      return this.tagged(200, summary)
+    }
     if (path.endsWith('/generation-precheck')) return json(200, {
       rosterId: r.rosterId, wardId: r.wardId, month: r.month, revision: r.revision, ready: true, items: this.readinessItems, maxShiftsPerNurse: 22,
       seniorCoverage: [{ teamId: 't-a', teamName: '가상 A팀', shiftKind: 'NIGHT', requiredSeniorSlots: 31, availableSeniors: 1, seniorShiftCapacity: 22, requiredSeniorDays: 31, shortage: true, reasons: ['MONTHLY_CAPACITY'], firstShortDate: null }],

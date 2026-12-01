@@ -18,6 +18,9 @@ export type ConfirmationCheck = S['ConfirmationCheck']
 export type ConfirmAcknowledgements = S['ConfirmAcknowledgements']
 export type NightDiagnostics = S['RosterNightDiagnostics']
 export type NurseNightDiagnosis = S['NurseNightDiagnosis']
+export type Requirement = S['StaffingRequirement']
+export type ShiftType = S['ShiftType']
+export type HolidayDay = S['HolidayCalendarDay']
 export interface Tagged<T> { value: T; etag: string }
 
 /** An API error that also keeps the server's safe rule diagnostics (422 RULE_VIOLATION, SETUP_INCOMPLETE). */
@@ -75,6 +78,10 @@ const nightItem = (v: unknown) => object(v) && text(v.nurseId, 64) && text(v.dis
 const night = (v: unknown) => object(v) && text(v.rosterId, 64) && count(v.revision) && object(v.policy) && object(v.dedicatedHeadcount) && count(v.dedicatedHeadcount.required) && count(v.dedicatedHeadcount.assigned) &&
   ['SHORTAGE', 'MET', 'EXCESS'].includes(String(v.dedicatedHeadcount.status)) && Array.isArray(v.items) && v.items.every(nightItem)
 
+const shiftType = (v: unknown) => object(v) && text(v.shiftTypeId, 64) && text(v.code, 64) && ['DAY', 'EVENING', 'NIGHT', 'OTHER'].includes(String(v.kind)) && typeof v.active === 'boolean'
+const holidayDay = (v: unknown) => object(v) && date(v.date) && ['PUBLIC_HOLIDAY', 'SUBSTITUTE_HOLIDAY', 'WARD_REST_DAY', 'WARD_WORKDAY'].includes(String(v.kind))
+const holidays = (v: unknown, m: string) => object(v) && v.month === m && Array.isArray(v.days) && v.days.every(holidayDay) && Array.isArray(v.publicHolidays) && v.publicHolidays.every(holidayDay)
+
 async function problem(response: Response): Promise<never> {
   let code = `HTTP_${response.status}`, violations: Diagnostic[] = [], current: number | null = null
   try {
@@ -129,6 +136,12 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
       checked<Validation>(await fetch(`${roster$(id)}/assignments/validate`, init('POST', { slotId, nurseId }, etag)), validation),
     assign: async (id: string, slotId: string, nurseId: string, locked: boolean, etag: string, key: string) =>
       tagged<Roster>(await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('PUT', { nurseId, locked }, etag, key)), roster),
+    /** Active and inactive shift types; the requirement template uses the active D/E/N ones. */
+    shiftTypes: async () => (await checked<{ items: ShiftType[] }>(await fetch(`${ward}/shift-types`), v => object(v) && Array.isArray(v.items) && v.items.every(shiftType))).items,
+    /** The month's ward and public holidays, to tell weekday from weekend/holiday demand. */
+    holidays: async (m: string) => checked<{ month: string; days: HolidayDay[]; publicHolidays: HolidayDay[] }>(await fetch(`${ward}/holiday-calendar?${new URLSearchParams({ month: m })}`), v => holidays(v, m)),
+    /** Replaces the whole month's demand. The server refuses it once any slot is assigned. */
+    requirements: async (id: string, items: Requirement[], etag: string) => checked<RosterSummary>(await fetch(`${roster$(id)}/requirements`, init('PUT', { items }, etag)), summary),
     /** A18 ward readiness, used before a draft exists. */
     readiness: async () => checked<WardSetupReadiness>(await fetch(`${ward}/setup-readiness`), readiness),
     precheck: async (id: string) => checked<GenerationPrecheck>(await fetch(`${roster$(id)}/generation-precheck`), precheck),
