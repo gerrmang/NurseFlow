@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { dayTotals, pendingOffRequests, unmetOffRequests } from './offRequests'
+import type { OffRequest } from '../api/offRequestApi'
+import { awaitingException, dayTotals, pendingOffRequests, unmetOffRequests } from './offRequests'
 
 const req = (requestId: string, nurseId: string, date: string, status: string) => ({ requestId, nurseId, date, status, source: 'NURSE', submittedAt: '2027-01-01T00:00:00Z', afterDeadline: false, decidedAt: null }) as never
 const slot = (slotId: string, date: string, code: string, kind: string, nurseId: string | null) =>
@@ -23,4 +24,13 @@ describe('preferred days off against the draft', () => {
     expect(dayTotals(slots, '2027-01-03')).toEqual([{ code: 'D', assigned: 1, required: 2 }, { code: 'E', assigned: 1, required: 1 }, { code: 'N', assigned: 1, required: 1 }])
     expect(dayTotals(slots, '2027-01-09')).toEqual([])
   })
+})
+
+it('leaves a nurse\'s late request out until confirmed, but not an admin\'s late entry', () => {
+  const slot = { slotId: 's', date: '2027-01-02', assignment: { nurseId: 'n', displayName: '가상', locked: false } } as never
+  const late: OffRequest = { ...(req('a', 'n', '2027-01-02', 'SUBMITTED') as OffRequest), afterDeadline: true }
+  expect(unmetOffRequests([late], [slot])).toHaveLength(0)
+  expect(unmetOffRequests([{ ...late, source: 'ADMIN' }], [slot])).toHaveLength(1)
+  expect(unmetOffRequests([{ ...late, status: 'CONFIRMED' }], [slot])).toHaveLength(1)
+  expect(awaitingException(late)).toBe(true)
 })

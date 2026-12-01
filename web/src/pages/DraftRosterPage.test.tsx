@@ -275,6 +275,36 @@ it('settles undecided preferred days off in the readiness step before placing', 
   expect(app.draft.requests.filter(r => r.path.endsWith('/generation-precheck')).length).toBeGreaterThan(1)
 })
 
+it('locks placing, publishing and the month until a decision is saved and the draft read again', async () => {
+  const app = setup(); const user = userEvent.setup()
+  app.draft.offRequests = [offRequest('o-1', 'n-1', `${app.draft.month}-03`)]
+  let release!: () => void
+  app.draft.decisionGate = new Promise(resolve => { release = resolve })
+  const card = await screen.findByRole('region', { name: '검토할 희망 오프' })
+  const start = within(screen.getByRole('region', { name: '자동배치' })).getByRole('button', { name: '자동배치 시작' })
+  expect(start).toBeEnabled()
+  await user.click(within(card).getByRole('button', { name: `가상 간호사 하나 ${dayLabel(`${app.draft.month}-03`)} 희망 오프 확정` }))
+  // The decision is still on its way: nothing can start from the undecided request.
+  expect(within(screen.getByRole('region', { name: '자동배치' })).getByRole('button', { name: '자동배치 시작' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '다음 달' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '새로고침' })).toBeDisabled()
+  release()
+  await waitFor(() => expect(screen.queryByRole('region', { name: '검토할 희망 오프' })).toBeNull())
+  await waitFor(() => expect(within(screen.getByRole('region', { name: '자동배치' })).getByRole('button', { name: '자동배치 시작' })).toBeEnabled())
+  expect(app.draft.requests.some(r => r.path.endsWith('/generation-jobs') && r.method === 'POST')).toBe(false)
+})
+
+it('does not list a nurse\'s late request awaiting approval as a day off the placement missed', async () => {
+  const app = setup()
+  const r = app.draft.roster!
+  r.slots[0]!.assignment = { nurseId: 'n-1', displayName: '가상 간호사 하나', locked: false }; r.slots[0]!.status = 'FILLED'
+  r.slots[1]!.assignment = { nurseId: 'n-2', displayName: '가상 간호사 둘', locked: false }; r.slots[1]!.status = 'FILLED'; app.draft.bump()
+  app.draft.offRequests = [{ ...offRequest('o-1', 'n-1', r.slots[0]!.date), afterDeadline: true }, offRequest('o-2', 'n-2', r.slots[1]!.date)]
+  const card = await screen.findByRole('region', { name: '반영하지 못한 희망 오프' })
+  expect(card).toHaveTextContent('반영하지 못한 희망 오프 1건')
+  expect(card).not.toHaveTextContent('가상 간호사 하나')
+})
+
 it('lists preferred days off the placement could not keep and opens the slot', async () => {
   const app = setup(); const user = userEvent.setup()
   const r = app.draft.roster!

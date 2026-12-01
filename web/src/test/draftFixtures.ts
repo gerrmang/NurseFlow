@@ -25,6 +25,8 @@ export class FakeDraftServer {
   blocking: Diagnostic[] = []
   /** Fictional preferred days off for the month (B10 off-request cards). */
   offRequests: OffRequest[] = []
+  /** When set, an off-request decision answers only after this resolves. */
+  decisionGate: Promise<void> | null = null
   /** Placed slots the server names as breaking a hard rule, as GET /rosters/{id}/changes reports them. */
   ruleSlots: Record<string, Diagnostic[]> = {}
   hourShortfalls = [{ nurseId: 'n-2', displayName: '가상 간호사 둘', targetMinutes: 9600, creditMinutes: 9120, shortfallMinutes: 480, reason: 'BELOW_MONTHLY_TARGET' as const, message: '이 달 목표시간보다 8시간 적어요.' }]
@@ -86,6 +88,7 @@ export class FakeDraftServer {
     if (path.endsWith('/off-requests') && method === 'GET') return json(200, { items: this.offRequests.filter(o => o.date.startsWith(`${url.searchParams.get('month')}-`)), deadline: '2026-11-15T15:00:00Z', monthlyLimit: 4 })
     const decision = /\/off-requests\/([^/]+)\/(confirm|reject)$/.exec(path)
     if (decision && method === 'POST') {
+      if (this.decisionGate) await this.decisionGate
       const item = this.offRequests.find(o => o.requestId === decision[1])
       if (!item || item.status !== 'SUBMITTED') return json(409, { code: 'OFF_REQUEST_NOT_PENDING' })
       item.status = decision[2] === 'confirm' ? 'CONFIRMED' : 'REJECTED'; item.decidedAt = '2026-11-20T00:00:00Z'

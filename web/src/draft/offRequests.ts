@@ -9,6 +9,11 @@ export function pendingOffRequests(requests: readonly OffRequest[]): OffRequest[
   return requests.filter(r => r.status === 'SUBMITTED').sort((a, b) => a.date.localeCompare(b.date) || a.nurseId.localeCompare(b.nurseId))
 }
 
+/** A nurse's request filed after the deadline: it has no effect until an admin confirms it. */
+export function awaitingException(request: OffRequest): boolean {
+  return request.status === 'SUBMITTED' && request.afterDeadline && request.source === 'NURSE'
+}
+
 /**
  * Requests the draft places a nurse against, computed from the draft as it is: the placement engine is not asked.
  * Submitted ones are preferences the auto placement could not keep; a confirmed one should never appear because the
@@ -18,6 +23,8 @@ export function unmetOffRequests(requests: readonly OffRequest[], slots: readonl
   const out: UnmetOffRequest[] = []
   for (const request of requests) {
     if (request.status !== 'SUBMITTED' && request.status !== 'CONFIRMED') continue
+    // Like the server, a nurse's late (after-deadline) request waits for the admin and is not a preference placing honors.
+    if (awaitingException(request)) continue
     const slot = slots.find(s => s.date === request.date && s.assignment?.nurseId === request.nurseId)
     if (slot) out.push({ request, slot })
   }

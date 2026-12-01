@@ -30,7 +30,18 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   // Bumped by the page's refresh so cards that load their own data (the requirement template) load again.
   const [reloadTick, setReloadTick] = useState(0)
   const [offApi] = useState(() => createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId))
-  const off = useDraftOffRequests(offApi, state.month, reloadTick)
+  const offRequests = useDraftOffRequests(offApi, state.month, reloadTick)
+  // A decision changes what placing honors, so placing, editing, publishing and the month wait until it is saved
+  // and the draft has been read again.
+  const [offSettling, setOffSettling] = useState(false)
+  const off = { ...offRequests, decide: async (requestId: string, action: 'confirm' | 'reject') => {
+    setOffSettling(true)
+    try {
+      const ok = await offRequests.decide(requestId, action)
+      if (ok) await refresh()
+      return ok
+    } finally { setOffSettling(false) }
+  } }
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   useEffect(() => { review.activate(); return () => review.dispose() }, [review])
   // Review sections follow the loaded revision: any edit, generation result or conflict reload re-reads them.
@@ -52,8 +63,8 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const awaitingRecovery = !!reviewState.pendingConfirm && !reviewState.confirming
   const confirming = !!rosterId && confirmFor === rosterId && !awaitingRecovery
   const running = store.running
-  const locked = store.locked
-  const monthLocked = state.busy || state.uncertain || state.held || running
+  const locked = store.locked || offSettling
+  const monthLocked = state.busy || state.uncertain || state.held || running || offSettling
   // The published banner belongs to the month it was published for; another month starts from its own state.
   const publishedHere = reviewState.published?.month === state.month ? reviewState.published : null
   const step = currentStep({ roster: state.roster?.value ?? null, running, confirming, published: !!publishedHere && !state.roster })
@@ -74,7 +85,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
           <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
           <label className="off-month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
           <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
-          <button type="button" className="secondary" disabled={state.busy || state.loading || running} onClick={() => void refresh()}>새로고침</button>
+          <button type="button" className="secondary" disabled={state.busy || state.loading || running || offSettling} onClick={() => void refresh()}>새로고침</button>
           <button type="button" className="link" onClick={() => void manager.logout()}>로그아웃</button>
         </div>
       </header>
@@ -110,11 +121,11 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
 
       {showPrepare && !publishedHere && <PrepareCard state={reviewState} wardId={wardId} month={state.month} revising={state.publishedExists}
         disabled={locked || state.conflict || review.holding} onCreate={() => void store.createDraft()} />}
-      {showPrepare && !publishedHere && <PendingOffRequestsCard off={off} wardId={wardId} month={state.month} disabled={locked} onDecided={() => void refresh()} />}
+      {showPrepare && !publishedHere && <PendingOffRequestsCard off={off} wardId={wardId} month={state.month} disabled={locked} />}
       {state.roster && state.roster.value.slots.length === 0 && <RequirementTemplateCard key={`template-${state.roster.value.rosterId}`} reloadTick={reloadTick} api={api} wardId={wardId} month={state.roster.value.month} teams={state.teams}
         disabled={locked || state.conflict} onSave={items => void store.saveRequirements(items)} />}
       {state.roster && state.roster.value.slots.length > 0 && <DraftContent key={`content-${state.roster.value.rosterId}`} wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
-        off={off} onOffDecided={() => void refresh()}
+        off={off}
         onConfirm={() => setConfirmFor(state.roster!.value.rosterId)} confirmDisabled={(locked && !state.held) || state.conflict || reviewState.loading || !reviewState.check || reviewState.loadedFor !== `${state.roster.value.rosterId}:${state.roster.etag}`} month={month} />}
       {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks key={`details-${state.roster.value.rosterId}`} state={reviewState} wardId={wardId} month={state.month} />}
       {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)}
@@ -141,9 +152,9 @@ function Diagnostics({ title, intro, items }: { title: string; intro?: string; i
 const slotLabel = (slot: Slot, team: string | null) =>
   `${dayLabel(slot.date)} ${team ? `${team} ` : ''}${slot.shiftCode} ${slot.assignment ? slot.assignment.displayName : '빈 칸'}${slot.seniorRequired ? ' 선임 필요' : ''}${slot.assignment?.locked ? ' 고정' : ''}`
 
-function DraftContent({ wardId, state, store, review, locked, running, onConfirm, confirmDisabled, month, off, onOffDecided }: {
+function DraftContent({ wardId, state, store, review, locked, running, onConfirm, confirmDisabled, month, off }: {
   wardId: string; state: DraftState; store: DraftRosterStore; review: ReviewState; locked: boolean; running: boolean; onConfirm: () => void; confirmDisabled: boolean; month: number
-  off: DraftOffRequests; onOffDecided: () => void
+  off: DraftOffRequests
 }) {
   const roster = state.roster!.value
   const [onlyProblems, setOnlyProblems] = useState(false)
@@ -160,7 +171,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
   const unfilled = roster.staffing.unfilled
   return <>
     {/* Readiness for placing: undecided preferred days off are settled before the first auto placement. */}
-    {!placed && !running && <PendingOffRequestsCard off={off} wardId={wardId} month={roster.month} disabled={locked} onDecided={onOffDecided} />}
+    {!placed && !running && <PendingOffRequestsCard off={off} wardId={wardId} month={roster.month} disabled={locked} />}
     <GenerationCard wardId={wardId} state={state} store={store} review={review} locked={locked} running={running} placed={placed} />
     {state.review.length > 0 && <Diagnostics title="자동배치 결과에서 확인할 내용" intro="배치는 끝났어요. 공개하기 전에 아래 날짜를 한 번 살펴봐 주세요." items={state.review} />}
     <>

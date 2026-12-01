@@ -55,8 +55,8 @@ export function useDraftOffRequests(api: OffRequestApi, month: string, reloadTic
 const nameOf = (names: Record<string, string>, nurseId: string) => names[nurseId] ?? '편성 대상이 아닌 간호사'
 
 /** Readiness step: undecided preferred days off, confirmed or rejected right here before placing. */
-export function PendingOffRequestsCard({ off, wardId, month, disabled, onDecided }: {
-  off: DraftOffRequests; wardId: string; month: string; disabled: boolean; onDecided: () => void
+export function PendingOffRequestsCard({ off, wardId, month, disabled }: {
+  off: DraftOffRequests; wardId: string; month: string; disabled: boolean
 }) {
   const pending = off.requests ? pendingOffRequests(off.requests) : []
   if (off.failed) return <section className="card" aria-label="검토할 희망 오프">
@@ -64,7 +64,7 @@ export function PendingOffRequestsCard({ off, wardId, month, disabled, onDecided
     <button type="button" className="secondary" onClick={off.retry}>다시 불러오기</button>
   </section>
   if (pending.length === 0) return null
-  const act = async (id: string, action: 'confirm' | 'reject') => { if (await off.decide(id, action)) onDecided() }
+  const act = (id: string, action: 'confirm' | 'reject') => off.decide(id, action)
   return <section className="card draft-off-pending" aria-label="검토할 희망 오프">
     <h2>검토할 희망 오프 {pending.length}건</h2>
     <p className="notice">확정한 날은 배치하지 않고, 확정하지 않은 희망은 가능한 만큼만 지켜요. 자동배치 전에 정해 두면 결과가 더 정확해요.</p>
