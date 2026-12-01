@@ -1,11 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { createOffRequestApi } from '../api/offRequestApi'
 import { createPublishedRosterApi, type WardCalendar } from '../api/publishedRosterApi'
 import { errorMessage } from '../messages'
 import { koreanDay, koreanMonth, localDate, monthDates, nextShift, shiftTime } from '../roster/calendar'
 import { moveMonth, PublishedRosterStore, validMonth, type RosterResult } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
+import { MyOffRequestsCard } from './MyOffRequests'
 import sidebarMark from '../assets/sidebar-mark.svg'
 import rosterIcon from '../assets/nav-roster.svg'
 
@@ -15,6 +17,7 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
   const [params] = useSearchParams()
   const [store] = useState(() => new PublishedRosterStore(wardId, createPublishedRosterApi((path, init) => manager.authorizedFetch(path, init)), manager.api, new Date(), params.get('month')))
   const state = useSyncExternalStore(store.subscribe, store.getState)
+  const [offApi] = useState(() => createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId))
   const [selectedDates, setSelectedDates] = useState<Record<string, string>>({})
   useEffect(() => { void store.load(); return store.stop }, [store])
   return (
@@ -53,6 +56,8 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         </div>
       </section>}
       {state.result && <RosterContent result={state.result} selected={selectedDates[state.month] ?? `${state.month}-01`} onSelect={date => setSelectedDates(current => ({ ...current, [state.month]: date }))} />}
+      {/* A nurse sees their own preferred days off for this month, published or not; admins review them on the off-request page. */}
+      {state.ward && state.ward.roles.includes('WARD_MEMBER') && !state.ward.roles.includes('WARD_ADMIN') && <MyOffRequestsCard api={offApi} wardId={wardId} month={state.month} />}
       </div>
     </main>
   )

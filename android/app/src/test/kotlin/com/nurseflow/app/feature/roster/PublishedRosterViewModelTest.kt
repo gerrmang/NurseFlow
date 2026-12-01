@@ -211,4 +211,47 @@ class PublishedRosterViewModelTest {
         // Logout clears the session store: the late result must not reach a state anyone sees.
         assertEquals(RosterContent.Loading, m.state.value.content)
     }
+
+    private fun off(id: String, date: String, status: String) = OffRequest(id, "n1", date, status, "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+
+    @Test fun nurseSeesOwnPreferredDaysOffForTheMonthOnScreen() {
+        val api = FakeApi()
+        val offApi = com.nurseflow.app.feature.offrequest.FakeOffApi()
+        offApi.rows = listOf(off("r3", "2026-11-20", "REJECTED"), off("r1", "2026-11-05", "CONFIRMED"),
+            off("r2", "2026-11-12", "SUBMITTED"), off("r4", "2026-11-25", "WITHDRAWN"), off("r5", "2026-12-02", "CONFIRMED"))
+        val model = PublishedRosterViewModel(api, wardId, true, scope(), YearMonth.of(2026, 11), offApi)
+        val loaded = model.state.value.myOff as MyOffState.Loaded
+        assertEquals(YearMonth.of(2026, 11), loaded.month)
+        assertEquals(listOf("CONFIRMED", "SUBMITTED", "REJECTED"), loaded.items.map { it.status })
+        assertEquals("확정 1 · 검토 중 1 · 반려 1", myOffSummary(loaded.items))
+        model.changeMonth(1)
+        assertEquals(listOf("2026-12-02"), (model.state.value.myOff as MyOffState.Loaded).items.map { it.date.toString() })
+    }
+
+    @Test fun ownPreferredDaysOffFailureOffersRetryAndAdminsSeeNone() {
+        val api = FakeApi()
+        val offApi = com.nurseflow.app.feature.offrequest.FakeOffApi()
+        offApi.listRead = { throw java.io.IOException("lost") }
+        val model = PublishedRosterViewModel(api, wardId, true, scope(), YearMonth.of(2026, 11), offApi)
+        assertEquals(MyOffState.Failed, model.state.value.myOff)
+        offApi.listRead = {}; offApi.rows = listOf(off("r1", "2026-11-05", "SUBMITTED"))
+        model.retryOff()
+        assertEquals(1, (model.state.value.myOff as MyOffState.Loaded).items.size)
+        // Without an off-request API (an admin) the card is hidden and nothing is read.
+        assertEquals(MyOffState.Hidden, vm(FakeApi()).state.value.myOff)
+    }
+
+    @Test fun aLateOffAnswerForAnotherMonthNeverShows() {
+        val api = FakeApi()
+        val offApi = com.nurseflow.app.feature.offrequest.FakeOffApi()
+        val gate = CompletableDeferred<Unit>()
+        offApi.listRead = { m -> if (m == "2026-11") gate.await() }
+        offApi.rows = listOf(off("r1", "2026-11-05", "CONFIRMED"))
+        val model = PublishedRosterViewModel(api, wardId, true, scope(), YearMonth.of(2026, 11), offApi)
+        model.changeMonth(1)
+        gate.complete(Unit)
+        val loaded = model.state.value.myOff as MyOffState.Loaded
+        assertEquals(YearMonth.of(2026, 12), loaded.month)
+        assertTrue(loaded.items.isEmpty())
+    }
 }
