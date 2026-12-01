@@ -28,6 +28,9 @@ export function MyOffRequestsCard({ api, wardId, month, reloadKey = 0 }: { api: 
   }, [api, month, attempt, reloadKey])
   // A list loaded for another month never shows here.
   const items = loaded?.month === month ? myOffRequests(loaded.items) : null
+  // The server answers an admin with the whole ward: more than one nurse means the role changed after the page
+  // loaded, so nothing is shown as the nurse's own.
+  if (loaded?.month === month && new Set(loaded.items.map(item => item.nurseId)).size > 1) return null
   const m = Number(month.slice(5))
   return <section className="card roster-my-off" aria-label="내 희망 오프">
     <h2>{m}월 내 희망 오프</h2>

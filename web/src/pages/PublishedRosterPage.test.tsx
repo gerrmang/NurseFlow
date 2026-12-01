@@ -7,7 +7,7 @@ import type { OffRequest } from '../api/offRequestApi'
 import { OFF_ITEM } from '../test/offRequestFixtures'
 
 const path = `/wards/${WARD_1.wardId}/published-roster`
-function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean; at?: string; offs?: Pick<OffRequest, 'requestId' | 'date' | 'status'>[]; offFailure?: boolean } = {}) {
+function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean; at?: string; offs?: (Pick<OffRequest, 'requestId' | 'date' | 'status'> & Partial<Pick<OffRequest, 'nurseId'>>)[]; offFailure?: boolean } = {}) {
   const requests: string[] = []
   let failure = options.code
   let offFailure = !!options.offFailure
@@ -243,6 +243,15 @@ describe('own preferred days off', () => {
     await userEvent.click(within(card).getByRole('button', { name: '다시 불러오기' }))
     expect(await within(card).findByText('반려됨')).toBeInTheDocument()
     expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
+  })
+  it('shows nothing as the nurse\'s own when the answer spans the whole ward after a role change', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await within(card).findByText('확정됨')
+    // Made an admin meanwhile: the server now answers with every nurse's requests.
+    app.setOffs([{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }, { requestId: 'r9', date: '2031-07-09', status: 'SUBMITTED', nurseId: 'another-nurse' }])
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '내 희망 오프' })).not.toBeInTheDocument())
   })
   it('is not shown to an admin, who reviews requests on the off-request page', async () => {
     const app = setup({ admin: true, at: `${path}?month=2031-07` })

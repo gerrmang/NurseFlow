@@ -256,7 +256,8 @@ fun NurseFlowRoot(container: AppContainer) {
                                 )
                                 else -> {
                                     BackHandler { selectedWardId = null }
-                                    val roster = viewModel(key = "roster-${ward.wardId}") {
+                                    // Keyed by role too: a nurse who became an admin (or the reverse) gets a fresh screen, not one built for the old role.
+                                    val roster = viewModel(key = "roster-${ward.wardId}-${ward.isAdmin}-${"WARD_MEMBER" in ward.roles}") {
                                         PublishedRosterViewModel(container.api, ward.wardId, ward.canViewWardCalendar,
                                             // A nurse member sees their own preferred days off; admins review them on the off-request screen.
                                             offApi = if (!ward.isAdmin && "WARD_MEMBER" in ward.roles) container.offRequestApi() else null)

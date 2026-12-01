@@ -273,4 +273,16 @@ class PublishedRosterViewModelTest {
         model.enter(1)
         assertEquals(reads + 1, offApi.reads)
     }
+
+    @Test fun aWardWideAnswerAfterARoleChangeIsNeverShownAsOwn() {
+        val api = FakeApi()
+        val offApi = com.nurseflow.app.feature.offrequest.FakeOffApi()
+        offApi.rows = listOf(off("r1", "2026-11-05", "CONFIRMED"))
+        val model = PublishedRosterViewModel(api, wardId, true, scope(), YearMonth.of(2026, 11), offApi)
+        assertEquals(1, (model.state.value.myOff as MyOffState.Loaded).items.size)
+        // Made an admin meanwhile: the server now answers with every nurse's requests.
+        offApi.rows = listOf(off("r1", "2026-11-05", "CONFIRMED"), off("r9", "2026-11-09", "SUBMITTED").copy(nurseId = "another-nurse"))
+        model.retryOff()
+        assertEquals(MyOffState.Hidden, model.state.value.myOff)
+    }
 }

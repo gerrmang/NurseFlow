@@ -106,7 +106,11 @@ class PublishedRosterViewModel(
         mutable.value = mutable.value.copy(myOff = MyOffState.Loading)
         offRequest = scope.launch {
             val result = try {
-                MyOffState.Loaded(month, myOffRequests(apiCall { off.list(wardId, month.toString()) }.items.filter { it.date.startsWith("$month-") }))
+                val items = apiCall { off.list(wardId, month.toString()) }.items
+                // The server answers an admin with the whole ward. More than one nurse means the role changed since
+                // this screen was built, so nothing is shown as the nurse's own.
+                if (items.map { it.nurseId }.distinct().size > 1) MyOffState.Hidden
+                else MyOffState.Loaded(month, myOffRequests(items.filter { it.date.startsWith("$month-") }))
             } catch (e: CancellationException) { throw e } catch (_: Exception) { MyOffState.Failed }
             // A newer month owns the card; a late answer for another month never shows.
             if (mine == offTicket) mutable.value = mutable.value.copy(myOff = result)
