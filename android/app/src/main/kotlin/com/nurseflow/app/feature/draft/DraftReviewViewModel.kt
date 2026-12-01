@@ -34,8 +34,11 @@ data class DraftReviewState(
     val confirmFailure: ConfirmFailure? = null,
 ) {
     val running: Boolean get() = job != null && !job.terminal
-    /** Editing waits for any unknown result, conflict acknowledgement or running generation. */
-    val locked: Boolean get() = loading || busy || uncertain || conflict || forbidden || pendingStart != null || pendingConfirm != null || running
+    /**
+     * Editing waits for any unknown result, conflict acknowledgement or running generation, and for a preferred day off
+     * decision until the draft has been read again with it.
+     */
+    val locked: Boolean get() = loading || busy || uncertain || conflict || forbidden || pendingStart != null || pendingConfirm != null || running || offBusy != null
     val selectedSlot: DraftSlot? get() = roster?.slots?.firstOrNull { it.slotId == selectedSlotId }
     /** Every listed item is acknowledged and the server reported no blocking violation for this revision. */
     val confirmReady: Boolean get() {
@@ -161,6 +164,8 @@ class DraftReviewViewModel(
             tagged?.first?.let { r -> if (r.status != "DRAFT" || r.month != month || r.slots.map { it.slotId }.toSet().size != r.slots.size) throw DraftException(0, "INVALID_RESPONSE") }
             val (precheck, check, affected) = tagged?.let { (r, _) -> reviewChecks(r.rosterId, r.revision) } ?: Triple(null, null, null)
             val offRequests = try { draftCall { api.offRequests(wardId, month) }.checked(YearMonth.parse(month)).items } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null } catch (_: IllegalArgumentException) { null }
+                // A malformed date in the answer fails only the preferred days off, never the draft.
+                catch (_: java.time.DateTimeException) { null }
             if (e != epoch || !usable()) return false
             val roster = tagged?.first
             val selected = state.value.selectedSlotId?.takeIf { id -> roster?.slots?.any { it.slotId == id } == true }
@@ -505,8 +510,9 @@ class DraftReviewViewModel(
         scope.launch {
             try {
                 val value = draftCall { if (confirm) api.confirmOff(wardId, requestId) else api.rejectOff(wardId, requestId) }
-                patch { st -> st.copy(offBusy = null, offRequests = st.offRequests?.map { if (it.requestId == requestId) value else it }) }
-                load(keep = true)
+                // offBusy stays set (everything locked) until the draft and readiness are read again with the decision.
+                patch { st -> st.copy(offRequests = st.offRequests?.map { if (it.requestId == requestId) value else it }) }
+                try { load(keep = true) } finally { patch { it.copy(offBusy = null) } }
             } catch (ex: CancellationException) { throw ex }
             catch (ex: DraftException) {
                 if (ex.denied) { denied(ex); return@launch }

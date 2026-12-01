@@ -68,7 +68,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, enabled = canLeave) { Text("‹ 내 병동") }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = model::reload, enabled = !s.busy && !s.loading && !s.running) { Text("새로고침") }
+            TextButton(onClick = model::reload, enabled = !s.busy && !s.loading && !s.running && s.offBusy == null) { Text("새로고침") }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${draftMonthLabel(s.month)} 근무표 검토", style = TitleStyle, modifier = Modifier.weight(1f, fill = false).semantics { heading() })

@@ -46,7 +46,9 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
     }
     fun adminRevoked() = error(403, "WARD_ADMIN_REQUIRED")
     fun problem(status: Int, code: String) = error(status, code)
-    private fun before(name: String) { if (!failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; throw it.second } }
+    /** A call named here waits until its deferred completes. */
+    val holds = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
+    private suspend fun before(name: String) { holds.remove(name)?.await(); if (!failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; throw it.second } }
     private fun after(name: String) { if (failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; failAfterApply = false; throw it.second } }
     private fun stale(etag: String) { if (etag != etag()) throw error(412, "STALE_ROSTER_REVISION") }
     fun completeJob() {
@@ -414,6 +416,50 @@ class DraftReviewViewModelTest {
         model.decideOff("o-1", confirm = true)
         assertTrue(model.s.error)
         assertNull(model.s.offBusy)
+    }
+
+    @Test fun aPreferredDayOffDecisionLocksPlacingAndTheMonthUntilTheDraftIsReadAgain() {
+        val (api, model) = setup()
+        api.offs += OffRequest("o-1", "n-1", "${api.month}-03", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        model.reload()
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.holds["decide"] = answer
+        model.decideOff("o-1", confirm = true)
+        assertTrue(model.s.locked)
+        // Placing and moving month wait: the request is still undecided on the server.
+        val month = model.s.month
+        model.startGeneration(preserveLocked = false)
+        model.selectMonth(moveDraftMonth(month, 1))
+        assertTrue(api.writes.none { it.first == "start" })
+        assertEquals(month, model.s.month)
+        // The answer arrives and the draft is read again with it before anything unlocks.
+        val reloadGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.holds["offs"] = reloadGate
+        answer.complete(Unit)
+        assertTrue(model.s.locked)
+        reloadGate.complete(Unit)
+        assertFalse(model.s.locked)
+        assertEquals("CONFIRMED", model.s.offRequests?.single()?.status)
+    }
+
+    @Test fun aMalformedPreferredDayOffDateFailsOnlyThatList() {
+        val (api, model) = setup()
+        api.offs += OffRequest("o-1", "n-1", "${api.month}-3x", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        model.reload()
+        assertFalse(model.s.loading)
+        assertEquals(2, model.s.roster?.slots?.size)
+        assertTrue(model.s.offFailed)
+        assertNull(model.s.offRequests)
+    }
+
+    @Test fun aNursesLateRequestAwaitingTheAdminIsNotUnmet() {
+        val (api, model) = setup()
+        val placed = model.s.roster!!.let { r -> r.copy(slots = r.slots.mapIndexed { i, x -> if (i == 0) x.copy(assignment = SlotAssignmentDto("n-1", "가상 간호사 하나", false)) else x }) }
+        val late = OffRequest("o-1", "n-1", "${api.month}-01", "SUBMITTED", "NURSE", "2026-11-20T00:00:00Z", afterDeadline = true)
+        assertTrue(unmetOffRequests(listOf(late), placed).isEmpty())
+        // An admin's own late entry and a confirmed one still count.
+        assertEquals(1, unmetOffRequests(listOf(late.copy(source = "ADMIN")), placed).size)
+        assertEquals(1, unmetOffRequests(listOf(late.copy(status = "CONFIRMED")), placed).size)
     }
 
     @Test fun blockingViolationKeepsConfirmDisabled() {

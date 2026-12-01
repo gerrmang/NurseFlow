@@ -78,10 +78,13 @@ fun pendingOffRequests(requests: List<OffRequest>?): List<OffRequest> =
 /** A preferred day off the draft does not keep: the nurse is placed on that date. */
 data class UnmetOff(val request: OffRequest, val slot: DraftSlot)
 
-/** Computed from the draft as it is (the placement engine is not asked). A confirmed one is listed first. */
+/**
+ * Computed from the draft as it is (the placement engine is not asked). A confirmed one is listed first; a nurse's late
+ * request still awaiting the admin is left out, as placing does not honor it.
+ */
 fun unmetOffRequests(requests: List<OffRequest>?, roster: DraftRoster?): List<UnmetOff> {
     val slots = roster?.slots.orEmpty()
-    return requests.orEmpty().filter { it.holdsDate }.mapNotNull { r ->
+    return requests.orEmpty().filter { it.holdsDate && !it.awaitingException }.mapNotNull { r ->
         slots.firstOrNull { it.date == r.date && it.assignment?.nurseId == r.nurseId }?.let { UnmetOff(r, it) }
     }.sortedWith(compareBy<UnmetOff>({ if (it.request.status == "CONFIRMED") 0 else 1 }, { it.request.date }, { it.slot.slotId }))
 }
