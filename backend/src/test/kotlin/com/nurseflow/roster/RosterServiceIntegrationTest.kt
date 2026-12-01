@@ -1232,6 +1232,21 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `confirming a draft opened before A17 numbers it above every revision of the month`() {
+        val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val publishedRevision = service.getRoster(first.rosterId, admin).revision
+        // A draft opened before revision drafts started above the published one: one below it.
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        jdbc.update("UPDATE rosters SET revision=?,base_roster_id=NULL WHERE roster_id=?", publishedRevision - 1, draft.rosterId)
+        val legacy = service.getRoster(draft.rosterId, admin)
+        service.confirm(legacy.rosterId, tag(legacy), UUID.randomUUID(), acknowledgeAll(legacy.rosterId), admin)
+        val revisions = service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision }
+        assertEquals(listOf(publishedRevision + 1, publishedRevision), revisions)
+        assertEquals(publishedRevision, service.publishedWardChanges(wardId, "2026-11", admin).previousRevision)
+    }
+
+    @Test
     fun `published comparisons need a published roster and the ward view, and draft changes need an admin`() {
         val none = assertThrows(BusinessException::class.java) { service.publishedWardChanges(wardId, "2026-11", admin) }
         assertEquals("PUBLISHED_ROSTER_NOT_FOUND", none.errorCode.name)

@@ -83,9 +83,16 @@ class RosterJdbcRepository(
         jdbc.update("UPDATE rosters SET active=FALSE WHERE ward_id=? AND roster_month=? AND active=TRUE", wardId, month)
     }
 
+    /**
+     * Publishes the draft above every revision its ward's month has had (its own included), so a draft opened before
+     * revision drafts started above the published roster (A17) cannot repeat a publication number. The caller holds
+     * the ward lock.
+     */
     fun publishRoster(rosterId: UUID, publishedAt: Instant, confirmedBy: String) {
         jdbc.update(
-            "UPDATE rosters SET status='PUBLISHED',active=TRUE,needs_revalidation=FALSE,revision=revision+1,published_at=?,confirmed_by=? WHERE roster_id=?",
+            """UPDATE rosters SET status='PUBLISHED',active=TRUE,needs_revalidation=FALSE,
+                    revision=(SELECT MAX(o.revision) FROM rosters o WHERE o.ward_id=rosters.ward_id AND o.roster_month=rosters.roster_month)+1,
+                    published_at=?,confirmed_by=? WHERE roster_id=?""",
             publishedAt.toString(), confirmedBy, rosterId,
         )
     }
