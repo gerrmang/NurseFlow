@@ -114,6 +114,7 @@ export class DraftReviewStore {
     // A refused read means admin access was revoked: drop every review section and the draft, not just this section.
     const denied = [precheck, check, night, changes].map(r => r.status === 'rejected' ? r.reason : null).find(e => e instanceof ApiError && access(e)) as ApiError | undefined
     if (denied) {
+      ++this.ticket
       this.patch({ loading: false, loadedFor: null, loadedRevision: null, precheck: null, check: null, affected: null, night: null, failed: [], ackedSlots: [], ackedHours: [] })
       this.host.accessLost(denied)
       return
@@ -197,7 +198,7 @@ export class DraftReviewStore {
       // A definite answer: the server did not publish with this request.
       this.patch({ confirming: false, pendingConfirm: null })
       this.host.hold(false)
-      if (access(e)) { this.patch({ check: null, affected: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); this.host.accessLost(e); return false }
+      if (access(e)) { ++this.ticket; this.patch({ check: null, affected: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); this.host.accessLost(e); return false }
       if (hostCodes.includes(e.code)) {
         this.patch({ loadedFor: null, notice: null })
         await this.host.conflictFrom(e)

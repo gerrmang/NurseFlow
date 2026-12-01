@@ -143,8 +143,10 @@ export class DraftRosterStore {
   hold(held: boolean) { if (held !== this.state.held) this.patch({ held }) }
   /** The server refused admin access while reading review data: the admin-only draft leaves the screen. */
   accessLost(e: ApiError) {
+    // Reads already on the way (draft reload, candidates, job progress) belong to the revoked access: their late answers are dropped.
+    ++this.ticket; ++this.candidateTicket; ++this.pollTicket
     this.stopPolling()
-    this.patch({ roster: null, job: null, pendingStart: null, ward: null, nurses: [], noDraft: false, selectedSlotId: null, candidates: null, held: false,
+    this.patch({ roster: null, job: null, pendingStart: null, ward: null, nurses: [], noDraft: false, selectedSlotId: null, candidates: null, candidatesLoading: false, loading: false, held: false,
       error: true, notice: e.code === 'WARD_ADMIN_REQUIRED' ? '초안 편집은 병동 관리자만 할 수 있어요.' : ACCESS })
   }
   /** A confirm was refused because the roster changed (412) or is no longer a draft: reload and wait for acknowledgement, as for edits. */
