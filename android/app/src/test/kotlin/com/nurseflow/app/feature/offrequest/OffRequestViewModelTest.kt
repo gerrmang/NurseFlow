@@ -70,6 +70,21 @@ class OffRequestViewModelTest {
     }, { valid }, { expired++; onExpired() }, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), YearMonth.of(2026, 12), scope)
     private fun open(admin: Boolean = false): OffRequestViewModel = model(admin).also { it.activate(); assertTrue(it.state.value.editable) }
 
+    @Test fun reenteringOpensTheMonthItWasOpenedForNotTheOnePickedLastTime() {
+        val vm = open()
+        vm.enter(1, YearMonth.of(2026, 12))
+        vm.changeMonth(1)
+        assertEquals(YearMonth.of(2027, 1), vm.state.value.month)
+        vm.deactivate()
+        // Back from the December roster: the reused screen opens on December again.
+        vm.enter(2, YearMonth.of(2026, 12)); vm.activate()
+        assertEquals(YearMonth.of(2026, 12), vm.state.value.month)
+        // A recreation of the same entry keeps what the nurse picked.
+        vm.changeMonth(1)
+        vm.enter(2, YearMonth.of(2026, 12))
+        assertEquals(YearMonth.of(2027, 1), vm.state.value.month)
+    }
+
     @Test fun nurseEntryUsesOwnListAndSubmitsWithoutTarget() {
         val vm = open(); assertNull(vm.state.value.data!!.policy)
         vm.submit("2026-12-10")
