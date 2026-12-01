@@ -13,23 +13,25 @@ interface Loaded { shifts: ShiftType[]; ward: HolidayDay[]; national: HolidayDay
  * Step 1 with an empty draft: the admin fills one small table (team × weekday/weekend × D/E/N)
  * instead of entering every date, and it is expanded into the month's demand on save.
  */
-export function RequirementTemplateCard({ api, wardId, month, teams, disabled, onSave }: {
-  api: DraftApi; wardId: string; month: string; teams: Record<string, string>; disabled: boolean; onSave: (items: ReturnType<typeof expandTemplate>) => void
+export function RequirementTemplateCard({ api, wardId, month, teams, disabled, onSave, reloadTick = 0 }: {
+  reloadTick?: number; api: DraftApi; wardId: string; month: string; teams: Record<string, string>; disabled: boolean; onSave: (items: ReturnType<typeof expandTemplate>) => void
 }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [failed, setFailed] = useState(false)
+  // A retry from this card or the page's refresh loads again; counts already entered stay as they are.
+  const [attempt, setAttempt] = useState(0)
   const teamIds = useMemo(() => Object.keys(teams), [teams])
   // Counts by team ('' for a ward without teams); rows follow the current team list.
   const [counts, setCounts] = useState<Record<string, TemplateRow['counts']>>({})
   const rows: TemplateRow[] = (teamIds.length ? teamIds : [null]).map(teamId => ({ teamId, counts: counts[teamId ?? ''] ?? emptyCounts() }))
-  // The card is keyed by draft, so it loads once per month.
+  // Keyed by draft; loads again on a retry or the page refresh.
   useEffect(() => {
     let live = true
     Promise.all([api.shiftTypes(), api.holidays(month)])
-      .then(([shifts, calendar]) => { if (live) setLoaded({ shifts, ward: calendar.days, national: calendar.publicHolidays }) })
+      .then(([shifts, calendar]) => { if (live) { setLoaded({ shifts, ward: calendar.days, national: calendar.publicHolidays }); setFailed(false) } })
       .catch(() => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [api, month])
+  }, [api, month, reloadTick, attempt])
 
   const shifts = loaded ? shiftForKind(loaded.shifts) : {}
   const off = loaded ? offDays(month, loaded.ward, loaded.national) : new Set<string>()
@@ -44,7 +46,7 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
   return <section className="card draft-step-card" aria-label="필요 인원">
     <h2>근무마다 몇 명이 필요한지 정해 주세요</h2>
     <p className="draft-lead">평일과 주말·공휴일 기준만 정하면 {monthLabel(month)} {days.length}일에 모두 적용돼요. 특정 날짜는 근무 설정에서 따로 고칠 수 있어요.</p>
-    {failed && <p role="alert" className="error">근무 유형과 휴일 달력을 불러오지 못했어요. 새로고침해 주세요.</p>}
+    {failed && <div role="alert" className="error"><p>근무 유형과 휴일 달력을 불러오지 못했어요. 입력한 숫자는 그대로 두고 다시 불러올게요.</p><button type="button" className="secondary" onClick={() => setAttempt(a => a + 1)}>다시 불러오기</button></div>}
     {!loaded && !failed && <p role="status">근무 유형과 휴일 달력을 불러오고 있어요…</p>}
     {loaded && missingKinds.length === KINDS.length && <p role="alert" className="error">사용 중인 데이·이브닝·나이트 근무 유형이 없어요. <Link to={settings} state={fromDraft(month)}>근무 유형 설정하기</Link></p>}
     {loaded && missingKinds.length > 0 && missingKinds.length < KINDS.length && <p className="notice">{missingKinds.map(k => kindLabel[k]).join('·')} 근무 유형이 없어 해당 칸은 비워 둬요. <Link to={settings} state={fromDraft(month)}>근무 유형 설정하기</Link></p>}

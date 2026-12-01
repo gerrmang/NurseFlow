@@ -40,6 +40,11 @@ it('derives the step from the roster and orders senior gaps first on each date',
   expect(currentStep({ roster: { slots: [slot(true)] } as never, running: false, confirming: true, published: false })).toBe(4)
   expect(currentStep({ roster: null, running: false, confirming: false, published: true })).toBe(5)
   const item = (slotId: string, date: string) => ({ slotId, date, shiftTypeId: 't', shiftCode: 'D', teamId: null, reason: 'UNFILLED_SLOT' as const, message: '' })
-  const check = { generalUnfilled: { count: 2, items: [item('g1', '2027-01-02'), item('g2', '2027-01-01')] }, seniorUnfilled: { count: 1, items: [item('s1', '2027-01-02')] } }
+  const check = { blockingViolations: [] as unknown[], generalUnfilled: { count: 2, items: [item('g1', '2027-01-02'), item('g2', '2027-01-01')] }, seniorUnfilled: { count: 1, items: [item('s1', '2027-01-02')] } }
   expect(problemSlots(check as never).map(p => p.slotId)).toEqual(['g2', 's1', 'g1'])
+  // A rule violation names only the date; every placed slot that day is listed first.
+  const placed = { slotId: 'p1', date: '2027-01-03', shiftCode: 'N', teamId: null, assignment: { nurseId: 'n', displayName: '가상 간호사', locked: false } }
+  const empty = { ...placed, slotId: 'e1', assignment: null }
+  const withRule = { ...check, blockingViolations: [{ code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '연차와 겹쳐요.', affectedDate: '2027-01-03' }] }
+  expect(problemSlots(withRule as never, [placed, empty] as never).map(p => `${p.kind}:${p.slotId}`)).toEqual(['rule:p1', 'general:g2', 'senior:s1', 'general:g1'])
 })

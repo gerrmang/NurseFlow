@@ -130,33 +130,39 @@ function NightCard({ state }: { state: ReviewState }) {
   </div>
 }
 
-/** Problem slots in date order: the admin works down this list before publishing. */
-export function ProblemList({ problems, violations, teams, selectedSlotId, disabled, onSelect, onDate }: {
-  problems: Problem[]; violations: Diagnostic[]; teams: Record<string, string>; selectedSlotId: string | null; disabled: boolean; onSelect: (slotId: string) => void; onDate: (date: string) => void
+const problemKind = { rule: '규칙 위반', senior: '선임 필요', general: '빈 칸' } as const
+
+/**
+ * Problems in working order: placed slots on a date with a hard rule violation first (they block publishing),
+ * then empty slots by date. Each one opens its slot.
+ */
+export function ProblemList({ problems, violations, teams, selectedSlotId, disabled, onSelect }: {
+  problems: Problem[]; violations: Diagnostic[]; teams: Record<string, string>; selectedSlotId: string | null; disabled: boolean; onSelect: (slotId: string) => void
 }) {
-  // Hard rule violations block publishing, so they come first, before any empty slot.
-  const rules = violations.length > 0 && <div role="alert" className="draft-problem-rules">
-    <h3>꼭 고쳐야 할 규칙 위반 {violations.length}건</h3>
-    <p className="notice">고치기 전에는 공개할 수 없어요.</p>
-    <ol className="draft-problem-list" aria-label="규칙 위반">{violations.map((d, i) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`}>
-      {d.affectedDate ? <button type="button" className="draft-problem draft-problem-rule" disabled={disabled} onClick={() => onDate(d.affectedDate!)}>
-        <span>{dayLabel(d.affectedDate)} · {d.message}</span><span className="draft-problem-kind">규칙</span>
-      </button> : <p className="draft-reason">{d.message}</p>}
-    </li>)}</ol>
-  </div>
-  if (problems.length === 0 && violations.length > 0) return <section className="card draft-problems" aria-label="문제 칸">{rules}</section>
-  if (problems.length === 0) return <section className="card draft-problems" aria-label="문제 칸"><h2>문제 칸</h2><p>비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.</p></section>
-  const senior = problems.filter(p => p.kind === 'senior').length
+  const rules = problems.filter(p => p.kind === 'rule'), empty = problems.filter(p => p.kind !== 'rule')
+  const senior = empty.filter(p => p.kind === 'senior').length
+  const row = (p: Problem) => <li key={`${p.kind}-${p.slotId}`}>
+    <button type="button" className={`draft-problem draft-problem-${p.kind}`} aria-pressed={p.slotId === selectedSlotId} disabled={disabled} onClick={() => onSelect(p.slotId)}>
+      <span>{dayLabel(p.date)}{p.teamId ? ` · ${teams[p.teamId] ?? '삭제된 팀'}` : ''} · {p.shiftCode}{p.nurse ? ` · ${p.nurse}` : ''}</span>
+      <span className="draft-problem-kind">{problemKind[p.kind]}</span>
+    </button>
+  </li>
+  // A violation without a date cannot point at a slot; it is still shown so nothing blocking goes unseen.
+  const undated = violations.filter(v => !v.affectedDate)
   return <section className="card draft-problems" aria-label="문제 칸">
-    {rules}
-    <h2>문제 칸 {problems.length}개</h2>
-    <p className="notice">{senior > 0 ? `선임이 필요한 빈 칸 ${senior}개를 먼저 채워 주세요.` : '빈 칸을 채우거나, 비워 둔 채 공개할 수도 있어요.'}</p>
-    <ol className="draft-problem-list">{problems.map(p => <li key={p.slotId}>
-      <button type="button" className={`draft-problem${p.kind === 'senior' ? ' draft-problem-senior' : ''}`} aria-pressed={p.slotId === selectedSlotId} disabled={disabled} onClick={() => onSelect(p.slotId)}>
-        <span>{dayLabel(p.date)}{p.teamId ? ` · ${teams[p.teamId] ?? '삭제된 팀'}` : ''} · {p.shiftCode}</span>
-        <span className="draft-problem-kind">{p.kind === 'senior' ? '선임 필요' : '빈 칸'}</span>
-      </button>
-    </li>)}</ol>
+    {(rules.length > 0 || violations.length > 0) && <div role="alert" className="draft-problem-rules">
+      <h3>꼭 고쳐야 할 규칙 위반 {violations.length}건</h3>
+      <ul className="draft-rule-reasons">{violations.map((v, i) => <li key={`${v.code}-${i}`}>{v.affectedDate ? `${dayLabel(v.affectedDate)} · ` : ''}{v.message}</li>)}</ul>
+      <p className="notice">{rules.length > 0 ? '아래 칸의 배치를 바꾸거나 해제해야 공개할 수 있어요.' : '고치기 전에는 공개할 수 없어요.'}</p>
+      {rules.length > 0 && <ol className="draft-problem-list" aria-label="규칙 위반 칸">{rules.map(row)}</ol>}
+      {undated.length > 0 && rules.length === 0 && <p className="notice">날짜가 없는 위반이에요. 새로고침한 뒤에도 남으면 근무 설정을 확인해 주세요.</p>}
+    </div>}
+    {empty.length === 0 && violations.length === 0 && <><h2>문제 칸</h2><p>비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.</p></>}
+    {empty.length > 0 && <>
+      <h2>문제 칸 {empty.length}개</h2>
+      <p className="notice">{senior > 0 ? `선임이 필요한 빈 칸 ${senior}개를 먼저 채워 주세요.` : '빈 칸을 채우거나, 비워 둔 채 공개할 수도 있어요.'}</p>
+      <ol className="draft-problem-list" aria-label="빈 칸">{empty.map(row)}</ol>
+    </>}
   </section>
 }
 
@@ -164,12 +170,19 @@ export function ProblemList({ problems, violations, teams, selectedSlotId, disab
  * Step 4: what the admin is agreeing to leave as it is, then publishing. Refusals stay inside the
  * dialog with a way back to the problem slots.
  */
-export function ConfirmDialog({ roster, review, state, teams, editLocked, onClose }: {
-  roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean; onClose: () => void
+export function ConfirmDialog({ roster, review, state, teams, editLocked, onClose, onGoToDate }: {
+  roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean; onClose: () => void; onGoToDate: (date: string) => void
 }) {
+  const reason = (d: Diagnostic, i: number) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`}>
+    {d.affectedDate && <time dateTime={d.affectedDate}>{dayLabel(d.affectedDate)} </time>}{d.message}
+    {d.affectedDate && <button type="button" className="link" onClick={() => onGoToDate(d.affectedDate!)}>{dayLabel(d.affectedDate)} 칸 고치러 가기</button>}
+  </li>
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus() }, [])
   const check = state.check
+  // A refusal that repeats a violation already listed above is not shown twice.
+  const same = (a: Diagnostic, b: Diagnostic) => a.code === b.code && a.affectedDate === b.affectedDate && a.message === b.message
+  const refusals = state.violations.filter(v => !check?.blockingViolations.some(b => same(b, v)))
   const disabled = editLocked || review.holding
   const month = Number(roster.value.month.slice(5, 7))
   const fresh = check && check.revision === roster.value.revision
@@ -182,7 +195,7 @@ export function ConfirmDialog({ roster, review, state, teams, editLocked, onClos
       {state.failed.includes('check') && <p role="alert" className="error">확인 항목을 불러오지 못해 공개할 수 없어요. 새로고침해 주세요.</p>}
       {check && <>
         {check.blockingViolations.length > 0 && <div role="alert" className="error"><p>지켜야 하는 근무 규칙을 어긴 곳이 {check.blockingViolations.length}곳 있어 공개할 수 없어요.</p>
-          <ul>{check.blockingViolations.map((d, i) => <li key={`${d.code}-${i}`}>{d.affectedDate && <time dateTime={d.affectedDate}>{dayLabel(d.affectedDate)} </time>}{d.message}</li>)}</ul></div>}
+          <ul>{check.blockingViolations.map(reason)}</ul></div>}
         {!check.confirmable && check.blockingViolations.length === 0 && <p className="error">지금은 공개할 수 없어요. 근무 칸이 있는 초안인지 확인해 주세요.</p>}
         <SlotGroup title="선임 빈 칸" group="senior" items={check.seniorUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} />
         <SlotGroup title="빈 칸" group="general" items={check.generalUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} />
@@ -199,7 +212,7 @@ export function ConfirmDialog({ roster, review, state, teams, editLocked, onClos
       </>}
       {state.notice && !state.pendingConfirm && <div role={state.error ? 'alert' : 'status'} className={state.error ? 'error draft-dialog-failure' : 'notice'}>
         <p>{state.error ? `공개하지 못했어요. ${state.notice}` : state.notice}</p>
-        {state.violations.length > 0 && <ul aria-label="공개하지 못한 이유">{state.violations.map((d, i) => <li key={`${d.code}-${i}`}>{d.affectedDate && `${dayLabel(d.affectedDate)} `}{d.message}</li>)}</ul>}
+        {refusals.length > 0 && <ul aria-label="공개하지 못한 이유">{refusals.map(reason)}</ul>}
       </div>}
       {!review.ready && !state.pendingConfirm && check?.confirmable && fresh && <p className="notice">모든 항목을 확인하면 공개할 수 있어요.</p>}
       <div className="actions draft-dialog-actions">

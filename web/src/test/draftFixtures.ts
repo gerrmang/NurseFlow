@@ -39,6 +39,10 @@ export class FakeDraftServer {
   publicHolidays: HolidayDay[] = []
   teams = [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }]
   savedRequirements: Requirement[] | null = null
+  /** While true, the shift-type list fails, to exercise retries. */
+  shiftTypesDown = false
+  /** The month the last confirm published. */
+  publishedMonth: string | null = null
 
   constructor(month: string) { this.month = month }
 
@@ -71,14 +75,14 @@ export class FakeDraftServer {
     if (!this.admin) return json(403, { code: 'WARD_ADMIN_REQUIRED' })
     const stale = () => headers['if-match'] !== this.etag() ? json(412, { code: 'STALE_ROSTER_REVISION', currentRevision: this.roster!.revision }) : null
     if (path.endsWith('/teams')) return json(200, { items: this.teams })
-    if (path.endsWith('/shift-types')) return json(200, { items: this.shiftTypes })
+    if (path.endsWith('/shift-types')) return this.shiftTypesDown ? json(500, { code: 'INTERNAL_ERROR' }) : json(200, { items: this.shiftTypes })
     if (path.endsWith('/holiday-calendar')) return json(200, { wardId: WARD_1.wardId, month: url.searchParams.get('month'), days: this.wardHolidays, publicHolidays: this.publicHolidays })
     if (path.endsWith('/setup-readiness')) return json(200, { wardId: WARD_1.wardId, ready: true, completedCount: 1, totalCount: this.readinessItems.length, items: this.readinessItems })
     if (path.endsWith('/roster-eligibility')) return json(200, { demoMode: false, policyRevision: 1, items: NURSES })
     if (path.endsWith('/rosters') && method === 'GET') {
       const summaries: unknown[] = []
       if (this.roster) { const { slots: _slots, ...summary } = this.roster; void _slots; summaries.push(summary) }
-      if (this.published) summaries.push({ rosterId: 'p-1', wardId: WARD_1.wardId, month: this.month, status: 'PUBLISHED', revision: 3, timeZone: 'Asia/Seoul', staffing: { required: 0, assigned: 0, unfilled: 0, hardRuleViolations: 0 } })
+      if (this.published && (this.publishedMonth ?? this.month) === (url.searchParams.get('month') ?? this.month)) summaries.push({ rosterId: 'p-1', wardId: WARD_1.wardId, month: this.publishedMonth ?? this.month, status: 'PUBLISHED', revision: 3, timeZone: 'Asia/Seoul', staffing: { required: 0, assigned: 0, unfilled: 0, hardRuleViolations: 0 } })
       return json(200, { items: summaries })
     }
     if (path.endsWith('/rosters') && method === 'POST') {
@@ -135,7 +139,7 @@ export class FakeDraftServer {
       const { slots: _slots, ...summary } = r; void _slots
       const etag = this.etag()
       this.confirmReplays.set(headers['idempotency-key'] ?? '', { status: 200, body: summary, etag })
-      this.published = true; this.roster = null
+      this.published = true; this.publishedMonth = r.month; this.roster = null
       const res = json(200, summary); res.headers.set('ETag', etag); return res
     }
     if (path.endsWith('/assignments/validate')) {

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router'
 import { createDraftApi, type Diagnostic, type Slot } from '../draft/draftApi'
 import { DraftReviewStore, type ReviewState } from '../draft/DraftReviewStore'
 import { DraftRosterStore, slotOrder, type DraftState } from '../draft/DraftRosterStore'
-import { STEPS, currentStep, dayLabel, monthLabel, problemSlots, type Problem } from '../draft/flow'
+import { STEPS, currentStep, dayLabel, monthLabel, problemSlots, slotOnDate, type Problem } from '../draft/flow'
 import { monthDates, shiftTime } from '../roster/calendar'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
@@ -24,6 +24,8 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const reviewState = useSyncExternalStore(review.subscribe, review.getSnapshot)
   // The roster the confirm dialog was opened for: a published or replaced draft closes it by itself.
   const [confirmFor, setConfirmFor] = useState<string | null>(null)
+  // Bumped by the page's refresh so cards that load their own data (the requirement template) load again.
+  const [reloadTick, setReloadTick] = useState(0)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   useEffect(() => { review.activate(); return () => review.dispose() }, [review])
   // Review sections follow the loaded revision: any edit, generation result or conflict reload re-reads them.
@@ -31,6 +33,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const showPrepare = !!state.ward && !state.loading && state.noDraft
   // Refresh re-reads the review sections too, even for an unchanged revision (e.g. after a failed check).
   const refresh = async () => {
+    setReloadTick(t => t + 1)
     await store.reload()
     const s = store.getSnapshot(), r = s.roster
     if (r) void review.load(r.value.rosterId, r.etag, r.value.revision, true)
@@ -46,8 +49,10 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const running = store.running
   const locked = store.locked
   const monthLocked = state.busy || state.uncertain || state.held || running
-  const step = currentStep({ roster: state.roster?.value ?? null, running, confirming, published: !!reviewState.published && !state.roster })
-  const badge = reviewState.published && !state.roster ? '공개됨' : state.roster ? (state.publishedExists ? '수정 초안 작성 중' : '작성 중') : state.noDraft ? (state.publishedExists ? '공개됨' : '초안 없음') : null
+  // The published banner belongs to the month it was published for; another month starts from its own state.
+  const publishedHere = reviewState.published?.month === state.month ? reviewState.published : null
+  const step = currentStep({ roster: state.roster?.value ?? null, running, confirming, published: !!publishedHere && !state.roster })
+  const badge = publishedHere && !state.roster ? '공개됨' : state.roster ? (state.publishedExists ? '수정 초안 작성 중' : '작성 중') : state.noDraft ? (state.publishedExists ? '공개됨' : '초안 없음') : null
   const month = Number(state.month.slice(5, 7))
 
   return <main className="page off-page off-page-admin draft-page">
@@ -92,20 +97,21 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <p>응답을 받지 못해 편집과 월 이동을 잠시 막아 두었어요. 아래 버튼을 누르면 처음 요청의 결과를 다시 받아요. 두 번 공개되지 않아요.</p>
         <button type="button" disabled={reviewState.confirming} onClick={() => void review.recoverConfirm()}>확정 결과 다시 확인</button>
       </section>}
-      {reviewState.published && <section className="card draft-published" aria-label="공개 완료">
-        <h2>{monthLabel(reviewState.published.month)} 근무표를 공개했어요</h2>
+      {publishedHere && <section className="card draft-published" aria-label="공개 완료">
+        <h2>{monthLabel(publishedHere.month)} 근무표를 공개했어요</h2>
         <p>간호사 달력에 바로 보여요. 고칠 일이 생기면 수정 초안을 만들어 다시 공개하면 돼요.</p>
-        <div className="actions"><Link className="button" to={`/wards/${encodeURIComponent(wardId)}/published-roster?${new URLSearchParams({ month: reviewState.published.month })}`}>공개 근무표 보기</Link><button type="button" className="secondary" onClick={() => review.clearPublished()}>닫기</button></div>
+        <div className="actions"><button type="button" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))}>{Number(moveMonth(state.month, 1).slice(5, 7))}월 근무표 만들기</button><Link className="button secondary" to={`/wards/${encodeURIComponent(wardId)}/published-roster?${new URLSearchParams({ month: publishedHere.month })}`}>공개 근무표 보기</Link><button type="button" className="link" onClick={() => review.clearPublished()}>닫기</button></div>
       </section>}
 
-      {showPrepare && !reviewState.published && <PrepareCard state={reviewState} wardId={wardId} month={state.month} revising={state.publishedExists}
+      {showPrepare && !publishedHere && <PrepareCard state={reviewState} wardId={wardId} month={state.month} revising={state.publishedExists}
         disabled={locked || state.conflict || review.holding} onCreate={() => void store.createDraft()} />}
-      {state.roster && state.roster.value.slots.length === 0 && <RequirementTemplateCard key={state.roster.value.rosterId} api={api} wardId={wardId} month={state.roster.value.month} teams={state.teams}
+      {state.roster && state.roster.value.slots.length === 0 && <RequirementTemplateCard key={`template-${state.roster.value.rosterId}`} reloadTick={reloadTick} api={api} wardId={wardId} month={state.roster.value.month} teams={state.teams}
         disabled={locked || state.conflict} onSave={items => void store.saveRequirements(items)} />}
-      {state.roster && state.roster.value.slots.length > 0 && <DraftContent wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
+      {state.roster && state.roster.value.slots.length > 0 && <DraftContent key={`content-${state.roster.value.rosterId}`} wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
         onConfirm={() => setConfirmFor(state.roster!.value.rosterId)} confirmDisabled={(locked && !state.held) || state.conflict || reviewState.loading || !reviewState.check || reviewState.loadedFor !== `${state.roster.value.rosterId}:${state.roster.etag}`} month={month} />}
-      {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks state={reviewState} wardId={wardId} month={state.month} />}
-      {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)} />}
+      {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks key={`details-${state.roster.value.rosterId}`} state={reviewState} wardId={wardId} month={state.month} />}
+      {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)}
+        onGoToDate={date => { setConfirmFor(null); const slot = slotOnDate(state.roster!.value.slots, date); if (slot) store.selectSlot(slot.slotId) }} />}
     </div>
   </main>
 }
@@ -136,7 +142,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
   const slots = useMemo(() => [...roster.slots].sort(slotOrder), [roster.slots])
   const placed = slots.some(s => s.assignment)
   const fresh = review.loadedFor === `${roster.rosterId}:${state.roster!.etag}`
-  const problems = useMemo(() => fresh ? problemSlots(review.check) : [], [fresh, review.check])
+  const problems = useMemo(() => fresh ? problemSlots(review.check, slots) : [], [fresh, review.check, slots])
   const problemIds = new Set(problems.map(p => p.slotId))
   const visible = onlyProblems ? slots.filter(s => problemIds.has(s.slotId) || !s.assignment) : slots
   const byDate = new Map<string, Slot[]>()
@@ -147,7 +153,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
   return <>
     <GenerationCard wardId={wardId} state={state} store={store} review={review} locked={locked} running={running} placed={placed} />
     {state.review.length > 0 && <Diagnostics title="자동배치 결과에서 확인할 내용" intro="배치는 끝났어요. 공개하기 전에 아래 날짜를 한 번 살펴봐 주세요." items={state.review} />}
-    {placed && <>
+    <>
       <section className="card draft-summary" aria-label="초안 요약">
         <ul className="draft-chips">
           <li>필요 <strong>{roster.staffing.required}</strong></li>
@@ -176,10 +182,10 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
         </div>
         <aside className="draft-panel">
           {selected && <SlotPanel key={selected.slotId} slot={selected} team={teamName(selected)} state={state} store={store} locked={locked} timeZone={roster.timeZone} problems={problems} />}
-          <ProblemList problems={problems} violations={fresh ? review.check?.blockingViolations ?? [] : []} teams={state.teams} selectedSlotId={state.selectedSlotId} disabled={running} onSelect={id => store.selectSlot(id)} onDate={date => { const first = slots.find(s => s.date === date); if (first) store.selectSlot(first.slotId) }} />
+          <ProblemList problems={problems} violations={fresh ? review.check?.blockingViolations ?? [] : []} teams={state.teams} selectedSlotId={state.selectedSlotId} disabled={running} onSelect={id => store.selectSlot(id)} />
         </aside>
       </div>
-    </>}
+    </>
   </>
 }
 
@@ -207,6 +213,7 @@ function GenerationCard({ wardId, state, store, review, locked, running, placed 
     {!placed && <>
       <h2>필요 인원 {state.roster!.value.staffing.required}칸을 자동으로 채워요</h2>
       <p className="draft-lead">근무 규칙, 승인된 휴가와 희망 오프를 지키며 배치해요. 결과는 공개 전까지 관리자에게만 보여요.</p>
+      <p className="notice">자동배치 대신 아래 달력에서 칸을 골라 직접 배치할 수도 있어요.</p>
     </>}
     {must.length > 0 && <div role="alert" className="error"><p>자동배치 전에 설정할 항목이 있어요.</p><ReadinessList items={precheck!.items} wardId={wardId} month={state.roster!.value.month} /></div>}
     {!asking ? <div className="draft-primary-row">
@@ -232,6 +239,7 @@ function SlotPanel({ slot, team, state, store, locked, timeZone, problems }: { s
   return <section ref={panel} tabIndex={-1} className="card draft-slot-panel" aria-label="선택한 근무 칸">
     <h2>{dayLabel(slot.date)} <ShiftChip code={slot.shiftCode} />{team && <span className="draft-team">{team}</span>}</h2>
     <p>{shiftTime(slot.startAt, slot.endAt, timeZone)}{slot.seniorRequired && ' · 선임 필요'}</p>
+    {problems.filter(p => p.kind === 'rule' && p.slotId === slot.slotId).map((p, i) => <p key={i} role="alert" className="error">이 날짜에 공개를 막는 규칙 위반이 있어요: {p.message} 배치를 바꾸거나 해제해 주세요.</p>)}
     {slot.assignment ? <div className="draft-current">
       <p>지금 배치: <strong>{slot.assignment.displayName}</strong>{slot.assignment.locked && ' · 고정'}</p>
       <div className="actions">

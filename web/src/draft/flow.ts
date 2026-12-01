@@ -1,4 +1,4 @@
-import type { ConfirmationCheck, Roster } from './draftApi'
+import type { ConfirmationCheck, Roster, Slot } from './draftApi'
 
 export const STEPS = ['대상 월', '준비 확인', '자동배치', '문제 칸 수정', '확정·공개'] as const
 
@@ -32,14 +32,32 @@ export const readinessTitle: Partial<Record<string, string>> = {
   TARGET_HOURS: '목표 시간', REQUIREMENTS: '필요 인원', HOLIDAY_CALENDAR: '휴일 달력', PENDING_OFF_REQUESTS: '검토할 희망 오프', NIGHT_POLICY: 'Night 정책', NIGHT_DEDICATED: 'Night 전담',
 }
 
-export interface Problem { slotId: string; date: string; shiftCode: string; teamId: string | null; kind: 'senior' | 'general'; message: string }
+export interface Problem { slotId: string; date: string; shiftCode: string; teamId: string | null; kind: 'rule' | 'senior' | 'general'; message: string; nurse?: string }
 
-/** Slots the admin should look at before publishing, senior gaps first, each date in order. */
-export function problemSlots(check: ConfirmationCheck | null): Problem[] {
+const kindOrder = { rule: 0, senior: 1, general: 2 } as const
+
+/**
+ * What the admin should look at before publishing. Hard rule violations come first: the server names only
+ * the date, so every placed slot on that date is listed for checking. Then empty slots by date, senior first.
+ */
+export function problemSlots(check: ConfirmationCheck | null, slots: readonly Slot[] = []): Problem[] {
   if (!check) return []
+  const rules: Problem[] = []
+  for (const v of check.blockingViolations) {
+    if (!v.affectedDate) continue
+    for (const s of slots) if (s.date === v.affectedDate && s.assignment && !rules.some(r => r.slotId === s.slotId))
+      rules.push({ slotId: s.slotId, date: s.date, shiftCode: s.shiftCode, teamId: s.teamId ?? null, kind: 'rule', message: v.message, nurse: s.assignment.displayName })
+  }
   const senior = check.seniorUnfilled.items.map(i => ({ slotId: i.slotId, date: i.date, shiftCode: i.shiftCode, teamId: i.teamId ?? null, kind: 'senior' as const, message: i.message }))
   const general = check.generalUnfilled.items.map(i => ({ slotId: i.slotId, date: i.date, shiftCode: i.shiftCode, teamId: i.teamId ?? null, kind: 'general' as const, message: i.message }))
-  return [...senior, ...general].sort((a, b) => a.date.localeCompare(b.date) || Number(b.kind === 'senior') - Number(a.kind === 'senior'))
+  const byDate = (x: Problem, y: Problem) => x.date.localeCompare(y.date) || kindOrder[x.kind] - kindOrder[y.kind]
+  return [...rules.sort(byDate), ...[...senior, ...general].sort(byDate)]
+}
+
+/** The first slot on a date, placed ones first, to open when the admin follows a date-only reason. */
+export function slotOnDate(slots: readonly Slot[], date: string): Slot | null {
+  const day = slots.filter(s => s.date === date)
+  return day.find(s => s.assignment) ?? day[0] ?? null
 }
 
 const weekday = ['일', '월', '화', '수', '목', '금', '토']

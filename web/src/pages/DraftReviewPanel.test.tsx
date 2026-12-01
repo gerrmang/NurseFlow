@@ -170,14 +170,50 @@ it('re-reads a failed confirmation check on refresh even when the revision is un
   expect(within(dialog).getByRole('checkbox', { name: /^빈 칸 모두 확인/ })).toBeInTheDocument()
 })
 
-it('lists hard rule violations first among the problems and opens that date', async () => {
+it('lists the placed slots on a rule-violation date as problem slots, also under the filter', async () => {
   const app = setup(); const user = userEvent.setup()
-  app.draft.blocking = [{ code: 'REST_AFTER_NIGHT', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.', affectedDate: `${app.draft.month}-02` }]
+  // The placed slot is on day 2; an approved leave there makes the server block publishing.
+  app.draft.blocking = [{ code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '승인된 연차와 겹치는 배치예요.', affectedDate: `${app.draft.month}-02` }]
   const problems = await screen.findByRole('region', { name: '문제 칸' })
-  const rules = await within(problems).findByRole('list', { name: '규칙 위반' })
+  const rules = await within(problems).findByRole('list', { name: '규칙 위반 칸' })
   expect(problems).toHaveTextContent('꼭 고쳐야 할 규칙 위반 1건')
-  await user.click(within(rules).getByRole('button', { name: /Night 다음 날에는 휴식이 필요합니다/ }))
-  expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent(dayLabel(`${app.draft.month}-02`))
+  const row = within(rules).getByRole('button', { name: /가상 간호사 하나.*규칙 위반/ })
+  await user.click(screen.getByRole('checkbox', { name: '문제 칸만 보기' }))
+  expect(screen.getByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} D 가상 간호사 하나` })).toBeInTheDocument()
+  await user.click(row)
+  const panel = screen.getByRole('region', { name: '선택한 근무 칸' })
+  expect(panel).toHaveTextContent(dayLabel(`${app.draft.month}-02`))
+  expect(within(panel).getByRole('alert')).toHaveTextContent('승인된 연차와 겹치는 배치예요.')
+  expect(within(panel).getByRole('button', { name: '배치 해제' })).toBeInTheDocument()
+})
+
+it('goes from a refused publish straight to the slot to fix', async () => {
+  const app = setup(); const user = userEvent.setup()
+  const dialog = await openConfirm(user)
+  await ackAll(user, dialog)
+  app.draft.blocking = [{ code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '승인된 연차와 겹치는 배치예요.', affectedDate: `${app.draft.month}-02` }]
+  await user.click(within(dialog).getByRole('button', { name: /근무표 공개하기/ }))
+  const go = await within(screen.getByRole('dialog')).findByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} 칸 고치러 가기` })
+  await user.click(go)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent('지금 배치: 가상 간호사 하나')
+})
+
+it('shows the published state only for the month it was published, and leads on to the next month', async () => {
+  const app = setup(); const user = userEvent.setup()
+  const m = Number(app.draft.month.slice(5, 7))
+  const dialog = await openConfirm(user)
+  await ackAll(user, dialog)
+  await user.click(within(dialog).getByRole('button', { name: `${m}월 근무표 공개하기` }))
+  const done = await screen.findByRole('region', { name: '공개 완료' })
+  await user.click(within(done).getByRole('button', { name: `${m % 12 + 1}월 근무표 만들기` }))
+  expect(await screen.findByRole('region', { name: '준비 확인' })).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '공개 완료' })).toBeNull()
+  expect(screen.getByText('초안 없음')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /초안 만들기$/ })).toBeEnabled()
+  // Coming back to the published month still shows what happened there.
+  await user.click(screen.getByRole('button', { name: '이전 달' }))
+  expect(await screen.findByRole('region', { name: '공개 완료' })).toBeInTheDocument()
 })
 
 it('sends a readiness fix back to the same month of the roster flow', async () => {

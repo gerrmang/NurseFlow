@@ -162,3 +162,47 @@ it('shows team names on slots, the panel and accessible labels', async () => {
   await user.click(a)
   expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent('가상 A팀')
 })
+
+it('keeps the calendar and publish check when nobody is placed, so the first placement can be made by hand', async () => {
+  const app = setup(); const user = userEvent.setup()
+  const month = app.draft.month
+  expect(await screen.findByRole('region', { name: '자동배치' })).toHaveTextContent('직접 배치할 수도 있어요')
+  expect(screen.getByRole('button', { name: '공개 전 확인' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: `${dayLabel(`${month}-02`)} D 빈 칸` }))
+  const allowed = await within(screen.getByRole('region', { name: '선택한 근무 칸' })).findByRole('list', { name: '배치 가능한 간호사' })
+  await user.click(within(allowed).getByRole('button', { name: '배치' }))
+  expect(await screen.findByRole('button', { name: `${dayLabel(`${month}-02`)} D 가상 간호사 하나` })).toBeInTheDocument()
+  // Unassigning the last placement leaves the calendar where it is.
+  await user.click(screen.getByRole('button', { name: '배치 해제' }))
+  expect(await screen.findByRole('button', { name: `${dayLabel(`${month}-02`)} D 빈 칸` })).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: '문제 칸' })).toHaveTextContent('문제 칸 2개')
+})
+
+it('keeps the calendar after an auto placement that fills nobody', async () => {
+  const app = setup(); const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: '자동배치 시작' }))
+  await user.click(screen.getByRole('button', { name: '시작' }))
+  await screen.findByRole('progressbar', { name: '자동배치 진행률' })
+  const r = app.draft.roster!
+  r.revision += 1
+  app.draft.job = { ...app.draft.job!, status: 'PARTIAL', progressPercent: 100, resultRosterRevision: r.revision, staffing: r.staffing, finishedAt: '2026-11-30T00:00:10Z' }
+  expect(await screen.findByText(/채우지 못한 칸이 있어요/, undefined, { timeout: 5000 })).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: '문제 칸' })).toHaveTextContent('문제 칸 2개')
+  expect(screen.getByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} D 빈 칸` })).toBeEnabled()
+}, 10000)
+
+it('loads the requirement template again after a failure, keeping the numbers already entered', async () => {
+  const app = setup({ draft: false }); const user = userEvent.setup()
+  app.draft.shiftTypesDown = true
+  await user.click(await screen.findByRole('button', { name: /초안 만들기$/ }))
+  const card = await screen.findByRole('region', { name: '필요 인원' })
+  expect(await within(card).findByRole('alert')).toHaveTextContent('근무 유형과 휴일 달력을 불러오지 못했어요')
+  app.draft.shiftTypesDown = false
+  await user.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+  await user.type(await within(card).findByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' }), '3')
+  // The page refresh loads it again too, and what was typed stays.
+  const before = app.draft.requests.filter(r => r.path.endsWith('/shift-types')).length
+  await user.click(screen.getByRole('button', { name: '새로고침' }))
+  await waitFor(() => expect(app.draft.requests.filter(r => r.path.endsWith('/shift-types')).length).toBeGreaterThan(before))
+  expect(within(screen.getByRole('region', { name: '필요 인원' })).getByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' })).toHaveValue(3)
+})
