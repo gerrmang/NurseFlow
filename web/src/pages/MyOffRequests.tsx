@@ -31,10 +31,12 @@ export function MyOffRequestsCard({ api, wardId, month, reloadKey = 0 }: { api: 
   const m = Number(month.slice(5))
   return <section className="card roster-my-off" aria-label="내 희망 오프">
     <h2>{m}월 내 희망 오프</h2>
-    {failed === month && items === null ? <>
-      <p role="alert" className="error">희망 오프 상태를 불러오지 못했어요.</p>
+    {/* A failed reload is shown even with an earlier list on screen, which may no longer be current. */}
+    {failed === month && <>
+      <p role="alert" className="error">{items === null ? '희망 오프 상태를 불러오지 못했어요.' : '최신 희망 오프 상태를 불러오지 못했어요. 아래는 이전에 불러온 상태라 지금과 다를 수 있어요.'}</p>
       <button type="button" className="secondary" onClick={() => setAttempt(a => a + 1)}>다시 불러오기</button>
-    </> : items === null ? <p role="status">불러오고 있어요…</p>
+    </>}
+    {failed === month && items === null ? null : items === null ? <p role="status">불러오고 있어요…</p>
       : items.length === 0 ? <p>{m}월에 낸 희망 오프가 없어요.</p>
       : <ul className="roster-my-off-list">{items.map(item => <li key={item.requestId}>
         <span>{koreanDay(item.date)}</span>

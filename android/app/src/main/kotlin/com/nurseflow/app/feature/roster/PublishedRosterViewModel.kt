@@ -114,10 +114,20 @@ class PublishedRosterViewModel(
     }
 
     private var handledEntry: Int? = null
+    /** Set when the nurse leaves for the off-request screen, where they may submit or withdraw requests. */
+    private var offStale = false
+
+    /** The nurse is opening the off-request screen; their own status is read again when they come back. */
+    fun leavingForOffRequests() { offStale = true }
 
     /** Called once per user entry into this ward. The first entry is served by init; a re-entry refetches. */
     fun enter(token: Int) {
-        if (token == handledEntry) return // recomposition or Activity recreation of the same entry
+        if (token == handledEntry) {
+            // Recomposition or Activity recreation of the same entry, or coming back from the off-request screen.
+            if (offStale) { offStale = false; loadOff() }
+            return
+        }
+        offStale = false
         val first = handledEntry == null
         handledEntry = token
         if (!first) { load(); loadOff() }

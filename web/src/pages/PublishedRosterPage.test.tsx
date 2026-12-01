@@ -46,7 +46,7 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
       return base(input, init)
     })
   } })
-  return { ...app, requests, offReads, recoverOff: () => { offFailure = false }, setOffs: (next: typeof offs) => { offs = next }, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
+  return { ...app, requests, offReads, recoverOff: () => { offFailure = false }, failOff: () => { offFailure = true }, setOffs: (next: typeof offs) => { offs = next }, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
 }
 
 it('offers published roster entry for both nurses and admins on the ward list', async () => {
@@ -231,6 +231,18 @@ describe('own preferred days off', () => {
     await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
     expect(await within(screen.getByRole('region', { name: '내 희망 오프' })).findByText('확정됨')).toBeInTheDocument()
     expect(screen.queryByText('검토 중')).not.toBeInTheDocument()
+  })
+  it('says a failed reload happened instead of passing the earlier list off as current', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await within(card).findByText('확정됨')
+    app.failOff()
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    expect(await within(card).findByRole('alert')).toHaveTextContent('이전에 불러온 상태라 지금과 다를 수 있어요')
+    app.recoverOff(); app.setOffs([{ requestId: 'r1', date: '2031-07-05', status: 'REJECTED' }])
+    await userEvent.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+    expect(await within(card).findByText('반려됨')).toBeInTheDocument()
+    expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
   })
   it('is not shown to an admin, who reviews requests on the off-request page', async () => {
     const app = setup({ admin: true, at: `${path}?month=2031-07` })

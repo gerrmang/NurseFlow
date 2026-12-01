@@ -254,4 +254,23 @@ class PublishedRosterViewModelTest {
         assertEquals(YearMonth.of(2026, 12), loaded.month)
         assertTrue(loaded.items.isEmpty())
     }
+
+    @Test fun ownStatusIsReadAgainAfterComingBackFromTheOffRequestScreen() {
+        val api = FakeApi()
+        val offApi = com.nurseflow.app.feature.offrequest.FakeOffApi()
+        val model = PublishedRosterViewModel(api, wardId, true, scope(), YearMonth.of(2026, 11), offApi)
+        model.enter(1)
+        assertTrue((model.state.value.myOff as MyOffState.Loaded).items.isEmpty())
+        // A recomposition of the same entry reads nothing.
+        val reads = offApi.reads
+        model.enter(1)
+        assertEquals(reads, offApi.reads)
+        // The nurse submits a request on the off-request screen and comes back to the same entry.
+        model.leavingForOffRequests()
+        offApi.rows = listOf(off("r1", "2026-11-05", "SUBMITTED"))
+        model.enter(1)
+        assertEquals(listOf("SUBMITTED"), (model.state.value.myOff as MyOffState.Loaded).items.map { it.status })
+        model.enter(1)
+        assertEquals(reads + 1, offApi.reads)
+    }
 }

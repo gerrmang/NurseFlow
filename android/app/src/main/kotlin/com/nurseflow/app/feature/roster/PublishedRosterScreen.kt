@@ -95,7 +95,7 @@ fun PublishedRosterScreen(
         when (val content = state.content) {
             RosterContent.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "근무표 불러오는 중" })
             RosterContent.NotPublished -> Notice("${m}월 근무표가 아직 공개되지 않았어요", "관리자가 공개하면 여기에 바로 보여요.") {
-                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = { onOffRequests(state.month) }) { Text("희망 오프 내기") }
+                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = { viewModel.leavingForOffRequests(); onOffRequests(state.month) }) { Text("희망 오프 내기") }
                 OutlinedButton(onClick = { viewModel.changeMonth(-1) }) { Text("${state.month.minusMonths(1).monthValue}월 근무표 보기") }
             }
             RosterContent.NurseIdentityRequired -> Notice("내 근무를 찾지 못했어요", "계정이 이 병동의 간호사 정보와 연결되지 않았어요. 병동 관리자에게 연결을 요청해 주세요.") {
