@@ -18,6 +18,10 @@ interface DraftRosterApi {
     @DELETE("api/v1/rosters/{r}/slots/{s}/assignment") suspend fun unassign(@Path("r") roster: String, @Path("s") slot: String, @Header("If-Match") etag: String): Response<Unit>
     @GET("api/v1/rosters/{r}/generation-precheck") suspend fun precheck(@Path("r") roster: String): GenerationPrecheckDto
     @GET("api/v1/rosters/{r}/confirmation-check") suspend fun confirmationCheck(@Path("r") roster: String): ConfirmationCheckDto
+    /** The month's preferred days off, decided from the draft screen (admin). */
+    @GET("api/v1/wards/{w}/off-requests") suspend fun offRequests(@Path("w") ward: String, @Query("month") month: String): OffRequestList
+    @POST("api/v1/wards/{w}/off-requests/{id}/confirm") suspend fun confirmOff(@Path("w") ward: String, @Path("id") id: String): OffRequest
+    @POST("api/v1/wards/{w}/off-requests/{id}/reject") suspend fun rejectOff(@Path("w") ward: String, @Path("id") id: String): OffRequest
     /** A17: the draft's assignments that break a hard rule now, each with its own slot. */
     @GET("api/v1/rosters/{r}/changes") suspend fun changes(@Path("r") roster: String): DraftChangesDto
     @POST("api/v1/rosters/{r}/confirm") suspend fun confirm(@Path("r") roster: String, @Header("If-Match") etag: String, @Header("Idempotency-Key") key: String, @Body body: ConfirmInput): Response<RosterSummaryDto>
