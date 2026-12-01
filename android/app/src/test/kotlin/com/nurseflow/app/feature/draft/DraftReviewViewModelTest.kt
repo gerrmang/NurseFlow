@@ -387,6 +387,19 @@ class DraftReviewViewModelTest {
         assertEquals("s-2", slotForViolation(model.s.affected, rule))
     }
 
+    @Test fun failedPreferredDaysOffAreReportedNotTreatedAsNone() {
+        val (api, model) = setup()
+        api.offs += OffRequest("o-1", "n-1", "${api.month}-03", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        api.fail = "offs" to IOException("lost")
+        model.reload()
+        // The screen tells "could not load" apart from "nothing to show" after placement too.
+        assertTrue(model.s.offFailed)
+        assertNull(model.s.offRequests)
+        model.reload()
+        assertFalse(model.s.offFailed)
+        assertEquals(1, model.s.offRequests?.size)
+    }
+
     @Test fun decidesPreferredDaysOffAndReloads() {
         val (api, model) = setup()
         api.offs += OffRequest("o-1", "n-1", "${api.month}-03", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)

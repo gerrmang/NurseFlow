@@ -138,7 +138,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         } }
 
         ProblemCard(problems, s, ::teamOf) { id -> model.selectSlot(id) }
-        if (placed) UnmetOffCard(unmetOffRequests(s.offRequests, roster), s) { id -> model.selectSlot(id) }
+        if (placed) UnmetOffCard(unmetOffRequests(s.offRequests, roster), s, model::reload) { id -> model.selectSlot(id) }
         s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot.teamId), s, model, nextProblemSlot(problems, slot.slotId)) }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -205,7 +205,12 @@ private fun PendingOffCard(s: DraftReviewState, model: DraftReviewViewModel) {
 }
 
 @Composable
-private fun UnmetOffCard(unmet: List<UnmetOff>, s: DraftReviewState, onSelect: (String) -> Unit) {
+private fun UnmetOffCard(unmet: List<UnmetOff>, s: DraftReviewState, onRetry: () -> Unit, onSelect: (String) -> Unit) {
+    // Without the list nobody can tell whether every request was kept: say so instead of showing nothing.
+    if (s.offFailed && s.offRequests == null) {
+        NoticeCard("반영하지 못한 희망 오프", "희망 오프를 불러오지 못해 배치에 반영됐는지 확인할 수 없어요.") { OutlinedButton(onClick = onRetry, enabled = !s.loading) { Text("다시 불러오기") } }
+        return
+    }
     if (unmet.isEmpty()) return
     val names = s.nurses.associate { it.nurseId to it.displayName }
     val confirmed = unmet.count { it.request.status == "CONFIRMED" }
