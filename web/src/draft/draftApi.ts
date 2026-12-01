@@ -21,6 +21,7 @@ export type NurseNightDiagnosis = S['NurseNightDiagnosis']
 export type Requirement = S['StaffingRequirement']
 export type ShiftType = S['ShiftType']
 export type HolidayDay = S['HolidayCalendarDay']
+export type AffectedAssignment = S['AffectedAssignment']
 export interface Tagged<T> { value: T; etag: string }
 
 /** An API error that also keeps the server's safe rule diagnostics (422 RULE_VIOLATION, SETUP_INCOMPLETE). */
@@ -70,6 +71,8 @@ const unfilledGroup = (v: unknown) => object(v) && count(v.count) && Array.isArr
   v.items.every(i => object(i) && text(i.slotId, 64) && date(i.date) && text(i.shiftCode, 64) && (i.teamId == null || text(i.teamId, 64)) && text(i.message))
 const hourGroup = (v: unknown) => object(v) && count(v.count) && count(v.totalShortfallMinutes) && Array.isArray(v.items) && v.items.length === v.count &&
   v.items.every(i => object(i) && text(i.nurseId, 64) && text(i.displayName, 100) && count(i.targetMinutes) && count(i.creditMinutes) && count(i.shortfallMinutes) && Number(i.shortfallMinutes) > 0 && text(i.message))
+const affected = (v: unknown) => object(v) && text(v.slotId, 64) && date(v.date) && text(v.shiftCode, 64) && text(v.nurseId, 64) && Array.isArray(v.violations) && v.violations.every(diagnostic)
+const changes = (v: unknown) => object(v) && text(v.rosterId, 64) && count(v.revision) && Array.isArray(v.affectedAssignments) && v.affectedAssignments.every(affected)
 const confirmation = (v: unknown) => object(v) && text(v.rosterId, 64) && ['DRAFT', 'PUBLISHED'].includes(String(v.status)) && count(v.revision) && typeof v.confirmable === 'boolean' &&
   Array.isArray(v.blockingViolations) && v.blockingViolations.every(diagnostic) && unfilledGroup(v.generalUnfilled) && unfilledGroup(v.seniorUnfilled) && hourGroup(v.hourShortfalls)
 const nightItem = (v: unknown) => object(v) && text(v.nurseId, 64) && text(v.displayName, 100) && typeof v.rosterable === 'boolean' && count(v.nightCount) && count(v.sofDays) && typeof v.dedicated === 'boolean' &&
@@ -146,6 +149,8 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
     readiness: async () => checked<WardSetupReadiness>(await fetch(`${ward}/setup-readiness`), readiness),
     precheck: async (id: string) => checked<GenerationPrecheck>(await fetch(`${roster$(id)}/generation-precheck`), precheck),
     confirmationCheck: async (id: string) => checked<ConfirmationCheck>(await fetch(`${roster$(id)}/confirmation-check`), confirmation),
+    /** The draft's assignments that break a hard rule now, each with its own slot (A17). */
+    changes: async (id: string) => checked<{ rosterId: string; revision: number; affectedAssignments: AffectedAssignment[] }>(await fetch(`${roster$(id)}/changes`), changes),
     nightDiagnostics: async (id: string) => checked<NightDiagnostics>(await fetch(`${roster$(id)}/night-diagnostics`), night),
     /** A16. Publishes atomically; the server re-validates hard rules and compares every acknowledgement with its own recount. */
     confirm: async (id: string, acknowledgements: ConfirmAcknowledgements, etag: string, key: string) =>

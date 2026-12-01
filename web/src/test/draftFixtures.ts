@@ -22,6 +22,8 @@ export class FakeDraftServer {
   replays = new Map<string, GenerationJob>()
   /** B10b-2: hard violations that block confirming, fictional target-hour shortfalls and replayed confirm results. */
   blocking: Diagnostic[] = []
+  /** Placed slots the server names as breaking a hard rule, as GET /rosters/{id}/changes reports them. */
+  ruleSlots: Record<string, Diagnostic[]> = {}
   hourShortfalls = [{ nurseId: 'n-2', displayName: '가상 간호사 둘', targetMinutes: 9600, creditMinutes: 9120, shortfallMinutes: 480, reason: 'BELOW_MONTHLY_TARGET' as const, message: '이 달 목표시간보다 8시간 적어요.' }]
   readinessItems: ReadinessItem[] = [
     { key: 'SHIFT_TYPES', status: 'COMPLETE', blocking: false, message: 'D/E/N 근무 유형이 있어요.', missing: [] },
@@ -123,6 +125,12 @@ export class FakeDraftServer {
       ],
     })
     if (path.endsWith('/confirmation-check')) return json(200, this.confirmationCheck())
+    if (path.endsWith(`/rosters/${r.rosterId}/changes`)) return json(200, {
+      rosterId: r.rosterId, revision: r.revision, baseRevision: null, changedDates: [], affectedNurses: [], changes: [],
+      affectedAssignments: r.slots.filter(x => x.assignment && this.ruleSlots[x.slotId]).map(x => ({
+        slotId: x.slotId, date: x.date, shiftTypeId: x.shiftTypeId, shiftCode: x.shiftCode, nurseId: x.assignment!.nurseId, displayName: x.assignment!.displayName, violations: this.ruleSlots[x.slotId]!,
+      })),
+    })
     if (path.endsWith('/confirm') && method === 'POST') {
       const s = stale(); if (s) return s
       if (r.status !== 'DRAFT') return json(409, { code: 'NOT_DRAFT' })

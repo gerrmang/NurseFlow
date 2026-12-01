@@ -7,7 +7,7 @@ import { DAY_TYPES, KINDS, dayTypeLabel, datesOf, emptyCounts, expandTemplate, o
 
 const kindLabel: Record<Kind, string> = { DAY: '데이', EVENING: '이브닝', NIGHT: '나이트' }
 
-interface Loaded { shifts: ShiftType[]; ward: HolidayDay[]; national: HolidayDay[] }
+interface Loaded { shifts: ShiftType[]; ward: HolidayDay[]; national: HolidayDay[]; key: string }
 
 /**
  * Step 1 with an empty draft: the admin fills one small table (team × weekday/weekend × D/E/N)
@@ -25,13 +25,17 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
   const [counts, setCounts] = useState<Record<string, TemplateRow['counts']>>({})
   const rows: TemplateRow[] = (teamIds.length ? teamIds : [null]).map(teamId => ({ teamId, counts: counts[teamId ?? ''] ?? emptyCounts() }))
   // Keyed by draft; loads again on a retry or the page refresh.
+  const key = `${month}:${reloadTick}:${attempt}`
   useEffect(() => {
     let live = true
     Promise.all([api.shiftTypes(), api.holidays(month)])
-      .then(([shifts, calendar]) => { if (live) { setLoaded({ shifts, ward: calendar.days, national: calendar.publicHolidays }); setFailed(false) } })
+      .then(([shifts, calendar]) => { if (live) { setLoaded({ shifts, ward: calendar.days, national: calendar.publicHolidays, key }); setFailed(false) } })
       .catch(() => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [api, month, reloadTick, attempt])
+  }, [api, month, key])
+  // Saving expands the counts with the loaded holidays and shift types; until the latest load succeeds they may be
+  // stale (a weekday that became a ward holiday would get weekday counts), so the counts stay but saving waits.
+  const current = loaded?.key === key
 
   const shifts = loaded ? shiftForKind(loaded.shifts) : {}
   const off = loaded ? offDays(month, loaded.ward, loaded.national) : new Set<string>()
@@ -47,7 +51,7 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
     <h2>근무마다 몇 명이 필요한지 정해 주세요</h2>
     <p className="draft-lead">평일과 주말·공휴일 기준만 정하면 {monthLabel(month)} {days.length}일에 모두 적용돼요. 특정 날짜는 근무 설정에서 따로 고칠 수 있어요.</p>
     {failed && <div role="alert" className="error"><p>근무 유형과 휴일 달력을 불러오지 못했어요. 입력한 숫자는 그대로 두고 다시 불러올게요.</p><button type="button" className="secondary" onClick={() => setAttempt(a => a + 1)}>다시 불러오기</button></div>}
-    {!loaded && !failed && <p role="status">근무 유형과 휴일 달력을 불러오고 있어요…</p>}
+    {!current && !failed && <p role="status">근무 유형과 휴일 달력을 {loaded ? '다시 ' : ''}불러오고 있어요…</p>}
     {loaded && missingKinds.length === KINDS.length && <p role="alert" className="error">사용 중인 데이·이브닝·나이트 근무 유형이 없어요. <Link to={settings} state={fromDraft(month)}>근무 유형 설정하기</Link></p>}
     {loaded && missingKinds.length > 0 && missingKinds.length < KINDS.length && <p className="notice">{missingKinds.map(k => kindLabel[k]).join('·')} 근무 유형이 없어 해당 칸은 비워 둬요. <Link to={settings} state={fromDraft(month)}>근무 유형 설정하기</Link></p>}
     {loaded && <>
@@ -71,8 +75,9 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
       </div>
       <button type="button" className="link" disabled={disabled} onClick={copyWeekday}>주말·공휴일도 평일과 같게</button>
       <div className="draft-primary-row">
+        {!current && <p className="notice">최신 근무 유형과 휴일 달력을 불러온 뒤에 저장할 수 있어요.</p>}
         <p role="status" aria-label="필요 인원 합계">{total > 0 ? `이 달 필요 인원은 모두 ${total}칸이에요.` : '아직 필요 인원이 없어요.'}</p>
-        <button type="button" disabled={disabled || total === 0} onClick={() => onSave(items)}>필요 인원 저장</button>
+        <button type="button" disabled={disabled || total === 0 || !current} onClick={() => onSave(items)}>필요 인원 저장</button>
       </div>
     </>}
   </section>

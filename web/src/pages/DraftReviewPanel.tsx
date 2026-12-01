@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { ConfirmationCheck, Diagnostic, NightDiagnostics, ReadinessItem, Roster, SeniorCoverage, Tagged } from '../draft/draftApi'
 import { hourKey, type DraftReviewStore, type ReviewState } from '../draft/DraftReviewStore'
-import { dayLabel, monthLabel, readinessLinks, readinessTitle, type Problem } from '../draft/flow'
+import { dayLabel, monthLabel, readinessLinks, readinessTitle, slotForViolation, type Problem } from '../draft/flow'
 import { fromDraft } from '../ui/ReturnToDraft'
 
 const statusLabel: Record<ReadinessItem['status'], string> = { COMPLETE: '설정됨', DEFAULT: '기본값 사용', WARNING: '확인 필요', MISSING: '설정 필요' }
@@ -155,6 +155,7 @@ export function ProblemList({ problems, violations, teams, selectedSlotId, disab
       <ul className="draft-rule-reasons">{violations.map((v, i) => <li key={`${v.code}-${i}`}>{v.affectedDate ? `${dayLabel(v.affectedDate)} · ` : ''}{v.message}</li>)}</ul>
       <p className="notice">{rules.length > 0 ? '아래 칸의 배치를 바꾸거나 해제해야 공개할 수 있어요.' : '고치기 전에는 공개할 수 없어요.'}</p>
       {rules.length > 0 && <ol className="draft-problem-list" aria-label="규칙 위반 칸">{rules.map(row)}</ol>}
+      {rules.length === 0 && violations.length > undated.length && <p className="notice">어느 칸이 어긋났는지 불러오지 못했어요. 새로고침해 주세요.</p>}
       {undated.length > 0 && rules.length === 0 && <p className="notice">날짜가 없는 위반이에요. 새로고침한 뒤에도 남으면 근무 설정을 확인해 주세요.</p>}
     </div>}
     {empty.length === 0 && violations.length === 0 && <><h2>문제 칸</h2><p>비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.</p></>}
@@ -170,13 +171,17 @@ export function ProblemList({ problems, violations, teams, selectedSlotId, disab
  * Step 4: what the admin is agreeing to leave as it is, then publishing. Refusals stay inside the
  * dialog with a way back to the problem slots.
  */
-export function ConfirmDialog({ roster, review, state, teams, editLocked, onClose, onGoToDate }: {
-  roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean; onClose: () => void; onGoToDate: (date: string) => void
+export function ConfirmDialog({ roster, review, state, teams, editLocked, onClose, onGoToSlot }: {
+  roster: Tagged<Roster>; review: DraftReviewStore; state: ReviewState; teams: Record<string, string>; editLocked: boolean; onClose: () => void; onGoToSlot: (slotId: string) => void
 }) {
-  const reason = (d: Diagnostic, i: number) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`}>
-    {d.affectedDate && <time dateTime={d.affectedDate}>{dayLabel(d.affectedDate)} </time>}{d.message}
-    {d.affectedDate && <button type="button" className="link" onClick={() => onGoToDate(d.affectedDate!)}>{dayLabel(d.affectedDate)} 칸 고치러 가기</button>}
-  </li>
+  // Only a slot the server names for this rule on this date is offered; a date alone never picks a slot.
+  const reason = (d: Diagnostic, i: number) => {
+    const slotId = slotForViolation(state.affected, d)
+    return <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`}>
+      {d.affectedDate && <time dateTime={d.affectedDate}>{dayLabel(d.affectedDate)} </time>}{d.message}
+      {slotId && <button type="button" className="link" onClick={() => onGoToSlot(slotId)}>{dayLabel(d.affectedDate!)} 칸 고치러 가기</button>}
+    </li>
+  }
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus() }, [])
   const check = state.check

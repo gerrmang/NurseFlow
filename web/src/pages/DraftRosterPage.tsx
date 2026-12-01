@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router'
 import { createDraftApi, type Diagnostic, type Slot } from '../draft/draftApi'
 import { DraftReviewStore, type ReviewState } from '../draft/DraftReviewStore'
 import { DraftRosterStore, slotOrder, type DraftState } from '../draft/DraftRosterStore'
-import { STEPS, currentStep, dayLabel, monthLabel, problemSlots, slotOnDate, type Problem } from '../draft/flow'
+import { STEPS, currentStep, dayLabel, monthLabel, problemSlots, type Problem } from '../draft/flow'
 import { monthDates, shiftTime } from '../roster/calendar'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
@@ -111,7 +111,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         onConfirm={() => setConfirmFor(state.roster!.value.rosterId)} confirmDisabled={(locked && !state.held) || state.conflict || reviewState.loading || !reviewState.check || reviewState.loadedFor !== `${state.roster.value.rosterId}:${state.roster.etag}`} month={month} />}
       {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks key={`details-${state.roster.value.rosterId}`} state={reviewState} wardId={wardId} month={state.month} />}
       {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)}
-        onGoToDate={date => { setConfirmFor(null); const slot = slotOnDate(state.roster!.value.slots, date); if (slot) store.selectSlot(slot.slotId) }} />}
+        onGoToSlot={slotId => { setConfirmFor(null); store.selectSlot(slotId) }} />}
     </div>
   </main>
 }
@@ -142,7 +142,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
   const slots = useMemo(() => [...roster.slots].sort(slotOrder), [roster.slots])
   const placed = slots.some(s => s.assignment)
   const fresh = review.loadedFor === `${roster.rosterId}:${state.roster!.etag}`
-  const problems = useMemo(() => fresh ? problemSlots(review.check, slots) : [], [fresh, review.check, slots])
+  const problems = useMemo(() => fresh ? problemSlots(review.check, review.affected, slots) : [], [fresh, review.check, review.affected, slots])
   const problemIds = new Set(problems.map(p => p.slotId))
   const visible = onlyProblems ? slots.filter(s => problemIds.has(s.slotId) || !s.assignment) : slots
   const byDate = new Map<string, Slot[]>()
@@ -239,7 +239,7 @@ function SlotPanel({ slot, team, state, store, locked, timeZone, problems }: { s
   return <section ref={panel} tabIndex={-1} className="card draft-slot-panel" aria-label="선택한 근무 칸">
     <h2>{dayLabel(slot.date)} <ShiftChip code={slot.shiftCode} />{team && <span className="draft-team">{team}</span>}</h2>
     <p>{shiftTime(slot.startAt, slot.endAt, timeZone)}{slot.seniorRequired && ' · 선임 필요'}</p>
-    {problems.filter(p => p.kind === 'rule' && p.slotId === slot.slotId).map((p, i) => <p key={i} role="alert" className="error">이 날짜에 공개를 막는 규칙 위반이 있어요: {p.message} 배치를 바꾸거나 해제해 주세요.</p>)}
+    {problems.filter(p => p.kind === 'rule' && p.slotId === slot.slotId).map((p, i) => <p key={i} role="alert" className="error">이 칸의 배치가 공개를 막는 규칙에 어긋나요: {p.message} 배치를 바꾸거나 해제해 주세요.</p>)}
     {slot.assignment ? <div className="draft-current">
       <p>지금 배치: <strong>{slot.assignment.displayName}</strong>{slot.assignment.locked && ' · 고정'}</p>
       <div className="actions">

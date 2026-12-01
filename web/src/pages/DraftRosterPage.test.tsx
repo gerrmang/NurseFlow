@@ -206,3 +206,27 @@ it('loads the requirement template again after a failure, keeping the numbers al
   await waitFor(() => expect(app.draft.requests.filter(r => r.path.endsWith('/shift-types')).length).toBeGreaterThan(before))
   expect(within(screen.getByRole('region', { name: '필요 인원' })).getByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' })).toHaveValue(3)
 })
+
+it('locks saving after a failed reload so stale holidays never shape the demand, and keeps the numbers', async () => {
+  const app = setup({ draft: false }); const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /초안 만들기$/ }))
+  const card = await screen.findByRole('region', { name: '필요 인원' })
+  await user.type(await within(card).findByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' }), '3')
+  const save = within(card).getByRole('button', { name: '필요 인원 저장' })
+  expect(save).toBeEnabled()
+  // A weekday becomes a ward holiday, then the refresh fails: the old calendar would count it as a weekday.
+  app.draft.wardHolidays = [{ date: `${app.draft.month}-04`, kind: 'WARD_REST_DAY', name: '가상 병동 휴무' }]
+  app.draft.shiftTypesDown = true
+  await user.click(screen.getByRole('button', { name: '새로고침' }))
+  expect(await within(card).findByRole('alert')).toHaveTextContent('근무 유형과 휴일 달력을 불러오지 못했어요')
+  expect(within(card).getByRole('button', { name: '필요 인원 저장' })).toBeDisabled()
+  expect(card).toHaveTextContent('최신 근무 유형과 휴일 달력을 불러온 뒤에 저장할 수 있어요.')
+  expect(within(card).getByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' })).toHaveValue(3)
+  // After a successful reload the new holiday is used.
+  app.draft.shiftTypesDown = false
+  await user.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+  await waitFor(() => expect(within(card).getByRole('button', { name: '필요 인원 저장' })).toBeEnabled())
+  await user.click(within(card).getByRole('button', { name: '필요 인원 저장' }))
+  await waitFor(() => expect(app.draft.savedRequirements).not.toBeNull())
+  expect(app.draft.savedRequirements!.some(i => i.date === `${app.draft.month}-04` && i.requiredCount === 3)).toBe(false)
+})

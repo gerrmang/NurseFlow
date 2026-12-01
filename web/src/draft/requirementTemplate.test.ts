@@ -1,6 +1,6 @@
 import type { ShiftType } from './draftApi'
 import { emptyCounts, expandTemplate, offDays, shiftForKind } from './requirementTemplate'
-import { currentStep, problemSlots } from './flow'
+import { currentStep, problemSlots, slotForViolation } from './flow'
 
 const shift = (id: string, code: string, kind: ShiftType['kind'], start: string, active = true): ShiftType => ({
   shiftTypeId: id, code, displayName: code, kind, startTime: start, endTime: start, spansMidnight: false, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, durationMinutes: 480, active,
@@ -42,9 +42,17 @@ it('derives the step from the roster and orders senior gaps first on each date',
   const item = (slotId: string, date: string) => ({ slotId, date, shiftTypeId: 't', shiftCode: 'D', teamId: null, reason: 'UNFILLED_SLOT' as const, message: '' })
   const check = { blockingViolations: [] as unknown[], generalUnfilled: { count: 2, items: [item('g1', '2027-01-02'), item('g2', '2027-01-01')] }, seniorUnfilled: { count: 1, items: [item('s1', '2027-01-02')] } }
   expect(problemSlots(check as never).map(p => p.slotId)).toEqual(['g2', 's1', 'g1'])
-  // A rule violation names only the date; every placed slot that day is listed first.
-  const placed = { slotId: 'p1', date: '2027-01-03', shiftCode: 'N', teamId: null, assignment: { nurseId: 'n', displayName: '가상 간호사', locked: false } }
-  const empty = { ...placed, slotId: 'e1', assignment: null }
-  const withRule = { ...check, blockingViolations: [{ code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '연차와 겹쳐요.', affectedDate: '2027-01-03' }] }
-  expect(problemSlots(withRule as never, [placed, empty] as never).map(p => `${p.kind}:${p.slotId}`)).toEqual(['rule:p1', 'general:g2', 'senior:s1', 'general:g1'])
+  // Only the slot the server names breaks the rule; another placed slot on the same date is not marked.
+  const placed = { slotId: 'p1', date: '2027-01-03', shiftCode: 'N', teamId: 't-a', assignment: { nurseId: 'n', displayName: '가상 간호사', locked: false } }
+  const sibling = { ...placed, slotId: 'p2', shiftCode: 'D', assignment: { nurseId: 'm', displayName: '가상 둘', locked: false } }
+  const violation = { code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '연차와 겹쳐요.', affectedDate: '2027-01-03' }
+  const withRule = { ...check, blockingViolations: [violation] }
+  const affected = [{ slotId: 'p1', date: '2027-01-03', shiftTypeId: 't', shiftCode: 'N', nurseId: 'n', displayName: '가상 간호사', violations: [violation] }]
+  const list = problemSlots(withRule as never, affected as never, [placed, sibling] as never)
+  expect(list.map(p => `${p.kind}:${p.slotId}`)).toEqual(['rule:p1', 'general:g2', 'senior:s1', 'general:g1'])
+  expect(list[0]).toMatchObject({ teamId: 't-a', nurse: '가상 간호사', message: '연차와 겹쳐요.' })
+  expect(problemSlots(withRule as never, null, [placed, sibling] as never).some(p => p.kind === 'rule')).toBe(false)
+  expect(slotForViolation(affected as never, violation as never)).toBe('p1')
+  expect(slotForViolation(affected as never, { ...violation, code: 'OTHER' } as never)).toBeNull()
+  expect(slotForViolation(null, violation as never)).toBeNull()
 })

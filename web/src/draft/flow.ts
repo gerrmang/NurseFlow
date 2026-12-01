@@ -1,4 +1,4 @@
-import type { ConfirmationCheck, Roster, Slot } from './draftApi'
+import type { AffectedAssignment, ConfirmationCheck, Diagnostic, Roster, Slot } from './draftApi'
 
 export const STEPS = ['대상 월', '준비 확인', '자동배치', '문제 칸 수정', '확정·공개'] as const
 
@@ -37,27 +37,27 @@ export interface Problem { slotId: string; date: string; shiftCode: string; team
 const kindOrder = { rule: 0, senior: 1, general: 2 } as const
 
 /**
- * What the admin should look at before publishing. Hard rule violations come first: the server names only
- * the date, so every placed slot on that date is listed for checking. Then empty slots by date, senior first.
+ * What the admin should look at before publishing. Hard rule violations come first, one per placed slot the
+ * server names as breaking a rule ([affected], from the draft's changes); a date alone never marks a slot.
+ * Then empty slots by date, senior first.
  */
-export function problemSlots(check: ConfirmationCheck | null, slots: readonly Slot[] = []): Problem[] {
+export function problemSlots(check: ConfirmationCheck | null, affected: readonly AffectedAssignment[] | null = null, slots: readonly Slot[] = []): Problem[] {
   if (!check) return []
-  const rules: Problem[] = []
-  for (const v of check.blockingViolations) {
-    if (!v.affectedDate) continue
-    for (const s of slots) if (s.date === v.affectedDate && s.assignment && !rules.some(r => r.slotId === s.slotId))
-      rules.push({ slotId: s.slotId, date: s.date, shiftCode: s.shiftCode, teamId: s.teamId ?? null, kind: 'rule', message: v.message, nurse: s.assignment.displayName })
-  }
+  const teamOf = (slotId: string) => slots.find(s => s.slotId === slotId)?.teamId ?? null
+  const rules: Problem[] = (affected ?? []).map(a => ({
+    slotId: a.slotId, date: a.date, shiftCode: a.shiftCode, teamId: teamOf(a.slotId), kind: 'rule' as const,
+    message: a.violations.map(v => v.message).join(' '), nurse: a.displayName ?? undefined,
+  }))
   const senior = check.seniorUnfilled.items.map(i => ({ slotId: i.slotId, date: i.date, shiftCode: i.shiftCode, teamId: i.teamId ?? null, kind: 'senior' as const, message: i.message }))
   const general = check.generalUnfilled.items.map(i => ({ slotId: i.slotId, date: i.date, shiftCode: i.shiftCode, teamId: i.teamId ?? null, kind: 'general' as const, message: i.message }))
   const byDate = (x: Problem, y: Problem) => x.date.localeCompare(y.date) || kindOrder[x.kind] - kindOrder[y.kind]
   return [...rules.sort(byDate), ...[...senior, ...general].sort(byDate)]
 }
 
-/** The first slot on a date, placed ones first, to open when the admin follows a date-only reason. */
-export function slotOnDate(slots: readonly Slot[], date: string): Slot | null {
-  const day = slots.filter(s => s.date === date)
-  return day.find(s => s.assignment) ?? day[0] ?? null
+/** The placed slot the server names for a refused or blocking reason: same date and rule code. Null when none does. */
+export function slotForViolation(affected: readonly AffectedAssignment[] | null, v: Diagnostic): string | null {
+  if (!v.affectedDate) return null
+  return (affected ?? []).find(a => a.date === v.affectedDate && a.violations.some(x => x.code === v.code))?.slotId ?? null
 }
 
 const weekday = ['일', '월', '화', '수', '목', '금', '토']

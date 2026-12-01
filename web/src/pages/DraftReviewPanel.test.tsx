@@ -170,10 +170,11 @@ it('re-reads a failed confirmation check on refresh even when the revision is un
   expect(within(dialog).getByRole('checkbox', { name: /^빈 칸 모두 확인/ })).toBeInTheDocument()
 })
 
-it('lists the placed slots on a rule-violation date as problem slots, also under the filter', async () => {
+it('lists the slot the server names for a rule violation as a problem slot, also under the filter', async () => {
   const app = setup(); const user = userEvent.setup()
   // The placed slot is on day 2; an approved leave there makes the server block publishing.
   app.draft.blocking = [{ code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '승인된 연차와 겹치는 배치예요.', affectedDate: `${app.draft.month}-02` }]
+  app.draft.ruleSlots = { 's-placed': app.draft.blocking }
   const problems = await screen.findByRole('region', { name: '문제 칸' })
   const rules = await within(problems).findByRole('list', { name: '규칙 위반 칸' })
   expect(problems).toHaveTextContent('꼭 고쳐야 할 규칙 위반 1건')
@@ -192,6 +193,7 @@ it('goes from a refused publish straight to the slot to fix', async () => {
   const dialog = await openConfirm(user)
   await ackAll(user, dialog)
   app.draft.blocking = [{ code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '승인된 연차와 겹치는 배치예요.', affectedDate: `${app.draft.month}-02` }]
+  app.draft.ruleSlots = { 's-placed': app.draft.blocking }
   await user.click(within(dialog).getByRole('button', { name: /근무표 공개하기/ }))
   const go = await within(screen.getByRole('dialog')).findByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} 칸 고치러 가기` })
   await user.click(go)
@@ -227,4 +229,16 @@ it('sends a readiness fix back to the same month of the roster flow', async () =
   expect(back).toHaveAttribute('href', `/wards/${WARD_1.wardId}/draft-roster?month=${later}`)
   await user.click(back)
   await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
+})
+
+it('never marks a slot as breaking a rule from the date alone', async () => {
+  const app = setup(); const user = userEvent.setup()
+  // The server blocks publishing for day 2 but names no slot (e.g. a rule about the day, not one assignment).
+  app.draft.blocking = [{ code: 'REST_DAY_CONFLICT', severity: 'HARD', message: '승인된 연차와 겹치는 배치예요.', affectedDate: `${app.draft.month}-02` }]
+  const problems = await screen.findByRole('region', { name: '문제 칸' })
+  expect(await within(problems).findByText('꼭 고쳐야 할 규칙 위반 1건')).toBeInTheDocument()
+  expect(within(problems).queryByRole('list', { name: '규칙 위반 칸' })).toBeNull()
+  expect(problems).toHaveTextContent('어느 칸이 어긋났는지 불러오지 못했어요.')
+  const dialog = await openConfirm(user)
+  expect(within(dialog).queryByRole('button', { name: /칸 고치러 가기/ })).toBeNull()
 })

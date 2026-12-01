@@ -1,5 +1,5 @@
 import { ApiError, asApiError } from '../api/http'
-import { DraftApiError, type ConfirmAcknowledgements, type ConfirmationCheck, type Diagnostic, type DraftApi, type GenerationPrecheck, type NightDiagnostics, type WardSetupReadiness } from './draftApi'
+import { DraftApiError, type AffectedAssignment, type ConfirmAcknowledgements, type ConfirmationCheck, type Diagnostic, type DraftApi, type GenerationPrecheck, type NightDiagnostics, type WardSetupReadiness } from './draftApi'
 
 /** A confirm whose result is unknown: resent unchanged (same key, If-Match and body) so the server replays the first result. */
 export interface PendingConfirm { rosterId: string; month: string; etag: string; key: string; acknowledgements: ConfirmAcknowledgements }
@@ -12,9 +12,11 @@ export interface ReviewState {
   readiness: WardSetupReadiness | null
   precheck: GenerationPrecheck | null
   check: ConfirmationCheck | null
+  /** Placed slots that break a hard rule, by slot. Null when not loaded or computed for another revision. */
+  affected: AffectedAssignment[] | null
   night: NightDiagnostics | null
   /** Sections that failed to load. The check is required before confirming; the others are guidance. */
-  failed: ('readiness' | 'precheck' | 'check' | 'night')[]
+  failed: ('readiness' | 'precheck' | 'check' | 'night' | 'affected')[]
   /** Acknowledged slot ids (general and senior unfilled) and `nurseId:shortfallMinutes` for target-hour shortfalls. */
   ackedSlots: string[]
   ackedHours: string[]
@@ -55,7 +57,7 @@ const ackHours = (check: ConfirmationCheck) => check.hourShortfalls.items.map(i 
  */
 export class DraftReviewStore {
   private state: ReviewState = {
-    loadedFor: null, loadedRevision: null, loading: false, readiness: null, precheck: null, check: null, night: null, failed: [],
+    loadedFor: null, loadedRevision: null, loading: false, readiness: null, precheck: null, check: null, affected: null, night: null, failed: [],
     ackedSlots: [], ackedHours: [], confirming: false, pendingConfirm: null, published: null, notice: null, error: false, violations: [],
   }
   private ticket = 0
@@ -89,7 +91,7 @@ export class DraftReviewStore {
   async loadWard(): Promise<void> {
     if (this.disposed) return
     const ticket = ++this.ticket
-    this.patch({ loading: true, loadedFor: null, precheck: null, check: null, night: null, failed: [] })
+    this.patch({ loading: true, loadedFor: null, precheck: null, check: null, affected: null, night: null, failed: [] })
     try {
       const readiness = await this.api.readiness()
       if (ticket === this.ticket) this.patch({ readiness, loading: false })
@@ -104,14 +106,16 @@ export class DraftReviewStore {
     if (this.disposed || (!force && loadedFor === this.state.loadedFor)) return
     const ticket = ++this.ticket
     // The previous check is dropped at once so its acknowledgements cannot confirm the new revision while it loads.
-    this.patch({ loading: true, loadedFor, loadedRevision: revision, readiness: null, check: null })
-    const [precheck, check, night] = await Promise.allSettled([this.api.precheck(rosterId), this.api.confirmationCheck(rosterId), this.api.nightDiagnostics(rosterId)])
+    this.patch({ loading: true, loadedFor, loadedRevision: revision, readiness: null, check: null, affected: null })
+    const [precheck, check, night, changes] = await Promise.allSettled([this.api.precheck(rosterId), this.api.confirmationCheck(rosterId), this.api.nightDiagnostics(rosterId), this.api.changes(rosterId)])
     if (this.disposed || ticket !== this.ticket) return
     const value = <T,>(r: PromiseSettledResult<T>) => r.status === 'fulfilled' ? r.value : null
-    const failed = ([['precheck', precheck], ['check', check], ['night', night]] as const).filter(([, r]) => r.status === 'rejected').map(([name]) => name)
+    const failed = ([['precheck', precheck], ['check', check], ['night', night], ['affected', changes]] as const).filter(([, r]) => r.status === 'rejected').map(([name]) => name)
     const nextCheck = value(check)
     this.patch({
       loading: false, precheck: value(precheck), check: nextCheck, night: value(night), failed,
+      // Rule violations are linked to slots only from the server's per-slot answer for this same revision.
+      affected: value(changes)?.revision === revision ? value(changes)!.affectedAssignments : null,
       ackedSlots: nextCheck ? this.state.ackedSlots.filter(id => ackSlots(nextCheck).includes(id)) : [],
       ackedHours: nextCheck ? this.state.ackedHours.filter(id => ackHours(nextCheck).includes(id)) : [],
     })
@@ -170,7 +174,7 @@ export class DraftReviewStore {
       const { value } = await this.api.confirm(request.rosterId, request.acknowledgements, request.etag, request.key)
       if (this.disposed) return false
       const notice = `${value.month} 근무표를 공개했어요. 간호사 달력에 바로 보여요.`
-      this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, precheck: null, night: null, loadedFor: null, loadedRevision: null, ackedSlots: [], ackedHours: [] })
+      this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, affected: null, precheck: null, night: null, loadedFor: null, loadedRevision: null, ackedSlots: [], ackedHours: [] })
       this.host.hold(false)
       await this.host.published(notice)
       return true
@@ -184,7 +188,7 @@ export class DraftReviewStore {
       // A definite answer: the server did not publish with this request.
       this.patch({ confirming: false, pendingConfirm: null })
       this.host.hold(false)
-      if (access(e)) { this.patch({ check: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); return false }
+      if (access(e)) { this.patch({ check: null, affected: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); return false }
       if (hostCodes.includes(e.code)) {
         this.patch({ loadedFor: null, notice: null })
         await this.host.conflictFrom(e)
