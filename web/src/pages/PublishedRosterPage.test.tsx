@@ -37,9 +37,10 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
   return { ...app, requests, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
 }
 
-it('offers published roster entry for both nurses and admins on the ward list', async () => {
+it('enters the ward home and offers nurse roster navigation', async () => {
   const app = setup(); act(() => app.navigate('/wards'))
-  expect(await screen.findByRole('link', { name: '공개 근무표' })).toHaveAttribute('href', path)
+  await userEvent.setup().click(await screen.findByRole('link', { name: WARD_1.wardName }))
+  expect(await screen.findByRole('link', { name: '근무표' })).toHaveAttribute('href', path)
 })
 it('renders own night shift with ward timezone, selected date details and no inferred off', async () => {
   setup()

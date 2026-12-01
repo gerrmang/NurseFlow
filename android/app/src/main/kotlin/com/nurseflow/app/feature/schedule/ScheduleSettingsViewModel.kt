@@ -17,6 +17,8 @@ data class ScheduleData(
     val draft: ScheduleTagged<ScheduleRoster>?, val absences: List<ScheduleAbsence>,
 )
 data class ScheduleState(
+    val restDays: ScheduleTagged<ScheduleRestDays>? = null, val restDaysError: Boolean = false,
+    val demandCalendar: HolidayCalendar? = null, val demandCalendarError: String? = null,
     val month: String = YearMonth.now().toString(), val data: ScheduleData? = null,
     val loading: Boolean = false, val busy: Boolean = false, val stale: Boolean = true,
     val uncertain: Boolean = false, val forbidden: Boolean = false, val notice: String? = null,
@@ -84,7 +86,7 @@ class ScheduleSettingsViewModel(
         if (full && r.slots == null) invalid()
     }
     private suspend fun load(e: Int): Boolean {
-        mutable.value = state.value.copy(loading = true, stale = true, preview = null, pattern = null)
+        mutable.value = state.value.copy(loading = true, stale = true, preview = null, pattern = null, restDays = null, restDaysError = false, demandCalendar = null, demandCalendarError = null)
         previewInput = null
         return try {
             checkAdmin(e)
@@ -196,6 +198,51 @@ class ScheduleSettingsViewModel(
     }
     fun deactivateShift(id: String) { val data = state.value.data ?: return; run("비활성화") { tagged(api.deactivateShift(wardId, id, data.shifts.etag)) } }
     fun createDraft() { val month = state.value.month; if (state.value.data?.draft != null) return; run("초안 생성") { tagged(api.createRoster(wardId, UUID.randomUUID().toString(), ScheduleMonth(month))) } }
+    fun loadRestDays() {
+        val draft = state.value.data?.draft ?: return
+        if (!state.value.editable || !active || !sessionValid()) return
+        val e = epoch
+        scope.launch {
+            try {
+                checkAdmin(e)
+                val days = apiCall { tagged(api.restDays(draft.value.rosterId)) }
+                if (!current(e) || state.value.data?.draft?.etag != draft.etag) return@launch
+                if (days.etag != draft.etag || days.value.items.any { it.kind !in listOf("OF", "SOF") || java.time.LocalDate.parse(it.date).let { d -> YearMonth.from(d).toString() != draft.value.month } } || days.value.items.map { it.nurseId to it.date }.distinct().size != days.value.items.size) invalid()
+                mutable.value = state.value.copy(restDays = days, restDaysError = false)
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: Exception) {
+                if (current(e)) {
+                    failure(ex)
+                    mutable.value = state.value.copy(restDays = null, restDaysError = true)
+                }
+            }
+        }
+    }
+    fun loadDemandCalendar() {
+        if (!state.value.editable || !active || !sessionValid()) return
+        val e = epoch; val month = state.value.month
+        scope.launch {
+            try {
+                checkAdmin(e)
+                val calendar = apiCall { body(api.demandCalendar(wardId, month)) }
+                if (!current(e)) return@launch
+                if (calendar.month != month || (calendar.days + calendar.publicHolidays).any { day -> runCatching { YearMonth.from(java.time.LocalDate.parse(day.date)).toString() != month }.getOrDefault(true) }) invalid()
+                mutable.value = state.value.copy(demandCalendar = calendar, demandCalendarError = null)
+            } catch (ex: CancellationException) { throw ex }
+            catch (ex: Exception) {
+                if (current(e)) { failure(ex); if (current(e)) mutable.value = state.value.copy(demandCalendar = null, demandCalendarError = "휴일 달력을 확인하지 못해 기본값 적용을 잠갔어요.") }
+            }
+        }
+    }
+    fun setRestDay(nurseId: String, date: String, kind: String?) {
+        val current = state.value
+        val draft = current.data?.draft ?: return
+        val days = current.restDays ?: return
+        val parsed = runCatching { java.time.LocalDate.parse(date) }.getOrNull() ?: return
+        if (days.etag != draft.etag || YearMonth.from(parsed).toString() != draft.value.month || current.data.staff.none { it.nurseId == nurseId } || kind != null && kind !in listOf("OF", "SOF")) return
+        val items = days.value.items.filterNot { it.nurseId == nurseId && it.date == date } + if (kind != null) listOf(ScheduleRestDay(nurseId, date, kind)) else emptyList()
+        run("휴식일 저장") { tagged(api.replaceRestDays(draft.value.rosterId, draft.etag, ScheduleRestDays(items))) }
+    }
     fun replaceRequirements(items: List<ScheduleRequirement>) {
         val draft = state.value.data?.draft ?: return
         if (draft.value.staffing.assigned > 0 || draft.value.slots.orEmpty().any { it.status == "FILLED" }) { message("기존 배치를 먼저 해제해야 해요."); return }

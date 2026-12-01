@@ -24,6 +24,9 @@ class AppContainer(
     fun offRequestApi() = ApiFactory.offRequestApi(apiBaseUrl, session)
     fun scheduleSettingsApi() = ApiFactory.scheduleSettingsApi(apiBaseUrl, session)
     fun holidaySettingsApi() = ApiFactory.holidaySettingsApi(apiBaseUrl, session)
+    fun wardOverviewApi() = ApiFactory.wardOverviewApi(apiBaseUrl, session)
+    fun wardPolicyApi() = ApiFactory.wardPolicyApi(apiBaseUrl, session)
+    fun draftRosterApi() = ApiFactory.draftRosterApi(apiBaseUrl, session)
     /** Invitation link being handled; memory only, never persisted. */
     val invites = PendingInvitationStore()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

@@ -35,7 +35,7 @@ it('stages an override without writing, shows both origins, then confirms whole-
   expect(app.writes).not.toHaveBeenCalled()
   expect(screen.getByRole('button', { name: /2026-11-03 · 근무일 지정 · 병동 지정 · 국가 공휴일 가상 공휴일/ })).toBeInTheDocument()
   await app.user.click(screen.getByRole('button', { name: '달력 저장' }))
-  expect(screen.getByRole('region', { name: '휴일 설정 변경 확인' })).toHaveFocus()
+  expect(screen.getByRole('dialog', { name: '휴일 설정 변경 확인' })).toBeInTheDocument(); expect(screen.getByRole('button', { name: '취소' })).toHaveFocus()
   expect(app.writes).not.toHaveBeenCalled()
   await app.user.click(screen.getByRole('button', { name: '확인' }))
   await waitFor(() => expect(app.writes).toHaveBeenCalledTimes(1))

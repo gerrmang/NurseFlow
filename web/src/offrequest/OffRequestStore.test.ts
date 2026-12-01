@@ -12,6 +12,56 @@ function setup(admin = false) {
   const store = new OffRequestStore(OFF_ADMIN.wardId, api, wards, new Date(2031, 1, 1))
   return { api, wards, store }
 }
+it('submits selected dates in order and stops after a lost response without replaying', async () => {
+  const { store, api } = setup()
+  api.list.mockResolvedValue({ ...OFF_LIST, items: [], monthlyLimit: 4 })
+  await store.reload()
+  api.submit.mockResolvedValueOnce(OFF_ITEM).mockRejectedValueOnce(new ApiError(0, 'NETWORK'))
+  expect(await store.submitDates(['2031-03-03', '2031-03-01', '2031-03-02'])).toBe(false)
+  expect(api.submit.mock.calls.map(call => call[0])).toEqual(['2031-03-01', '2031-03-02'])
+  expect(store.getSnapshot().uncertain).toBe(true)
+  await store.submitDates(['2031-03-03'])
+  expect(api.submit).toHaveBeenCalledTimes(2)
+})
+it('rejects a multi-date selection beyond the nurse limit before sending any request', async () => {
+  const { store, api } = setup(); await store.reload()
+  expect(await store.submitDates(Array.from({ length: 31 }, (_, i) => `2031-03-${String(i + 1).padStart(2, '0')}`))).toBe(false)
+  expect(api.submit).not.toHaveBeenCalled()
+})
+it('confirms only the newly received proxy request before submitting the next date', async () => {
+  const { store, api } = setup(true); api.list.mockResolvedValue({ ...OFF_LIST, items: [] }); await store.reload()
+  const order: string[] = []
+  api.submit.mockImplementation(async date => { order.push(`submit:${date}`); return { ...OFF_ITEM, date, requestId: date, source: 'ADMIN' } })
+  api.decide.mockImplementation(async id => { order.push(`confirm:${id}`); return { ...OFF_ITEM, requestId: id, status: 'CONFIRMED' } })
+  expect(await store.submitDates(['2031-03-02', '2031-03-01'], OFF_ITEM.nurseId, true)).toBe(true)
+  expect(order).toEqual(['submit:2031-03-01', 'confirm:2031-03-01', 'submit:2031-03-02', 'confirm:2031-03-02'])
+  expect(store.getSnapshot().notice).toContain('접수 2건 · 확정 2건')
+})
+it('keeps a proxy submission when confirmation is unknown and stops without replaying', async () => {
+  const { store, api } = setup(true); api.list.mockResolvedValue({ ...OFF_LIST, items: [] }); await store.reload()
+  api.decide.mockRejectedValue(new ApiError(0, 'NETWORK'))
+  expect(await store.submitDates(['2031-03-01', '2031-03-02'], OFF_ITEM.nurseId, true)).toBe(false)
+  expect(api.submit).toHaveBeenCalledOnce(); expect(api.decide).toHaveBeenCalledWith(OFF_ITEM.requestId, 'confirm')
+  expect(store.getSnapshot().notice).toContain('접수 1건 · 확정 0건')
+  await store.submitDates(['2031-03-02'], OFF_ITEM.nurseId, true)
+  expect(api.submit).toHaveBeenCalledOnce()
+})
+it('rechecks admin membership between proxy submission and confirmation', async () => {
+  const { store, api, wards } = setup(true); api.list.mockResolvedValue({ ...OFF_LIST, items: [] }); await store.reload()
+  wards.getWards.mockResolvedValueOnce({ items: [OFF_ADMIN] }).mockResolvedValueOnce({ items: [] })
+  expect(await store.submitDates(['2031-03-01'], OFF_ITEM.nurseId, true)).toBe(false)
+  expect(api.submit).toHaveBeenCalledOnce(); expect(api.decide).not.toHaveBeenCalled()
+  expect(store.getSnapshot().data).toBeNull()
+})
+it('stops batch decisions on conflict and leaves the remaining requests untouched', async () => {
+  const { store, api } = setup(true)
+  api.list.mockResolvedValue({ ...OFF_LIST, items: [OFF_ITEM, { ...OFF_ITEM, requestId: 'virtual-second' }, { ...OFF_ITEM, requestId: 'virtual-third' }] })
+  await store.reload()
+  api.decide.mockResolvedValueOnce(OFF_ITEM).mockRejectedValueOnce(new ApiError(409, 'OFF_REQUEST_STATE_CONFLICT'))
+  expect(await store.decideMany([OFF_ITEM.requestId, 'virtual-second', 'virtual-third'], 'confirm')).toBe(false)
+  expect(api.decide.mock.calls.map(call => call[0])).toEqual([OFF_ITEM.requestId, 'virtual-second'])
+  expect(store.getSnapshot().notice).toContain('3건 중 1건')
+})
 it('only fetches own list for a nurse, and admin policy and targets for an admin', async () => {
   const member = setup(); await member.store.reload()
   expect(member.api.policy).not.toHaveBeenCalled(); expect(member.api.eligibility).not.toHaveBeenCalled()
@@ -151,7 +201,7 @@ it('discards a late snapshot retry after another month is selected', async () =>
 })
 it('preserves request inputs and filters on rejection and clears only inputs on success', async () => {
   const { store, api } = setup(true); await store.reload()
-  const draft = { date: OFF_ITEM.date, nurseId: OFF_ITEM.nurseId, filterNurse: OFF_ITEM.nurseId, filterStatus: 'SUBMITTED', exceptions: true }
+  const draft = { date: OFF_ITEM.date, dates: [], nurseId: OFF_ITEM.nurseId, filterNurse: OFF_ITEM.nurseId, filterStatus: 'SUBMITTED', exceptions: true }
   store.updateDraft(draft)
   api.submit.mockRejectedValueOnce(new ApiError(409, 'OFF_REQUEST_DUPLICATE'))
   await store.submit(draft.date, draft.nurseId)

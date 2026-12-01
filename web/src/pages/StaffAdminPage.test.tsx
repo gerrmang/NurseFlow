@@ -7,8 +7,8 @@ import { ADMIN, MEMBER, NURSE_A, NURSE_B, POLICY, TEAM_A, TEAM_B, WARD_1 } from 
 
 function open(roles: ('WARD_ADMIN' | 'WARD_MEMBER')[] = ['WARD_ADMIN']) {
   const app = setupApp(`/wards/${WARD_1.wardId}/staff`, { configure: ({ server, backend }) => { server.signInAs(USER_A); backend.addMember(WARD_1.wardId, USER_A.userId, roles) } })
-  const data = { staff: structuredClone([NURSE_A, NURSE_B]), teams: [TEAM_A, TEAM_B], members: [ADMIN, MEMBER], demoMode: false, eligibilityFails: false }
-  const writes = vi.fn().mockImplementation(async () => json(200, NURSE_A))
+  const data = { staff: structuredClone([NURSE_A, NURSE_B]), teams: [TEAM_A, TEAM_B], members: [ADMIN, MEMBER], demoMode: false, eligibilityFails: false, pattern: 'GENERAL' }
+  const writes = vi.fn().mockImplementation(async (path: string, init: RequestInit) => { if (path.endsWith('/work-pattern')) { data.pattern = JSON.parse(String(init.body)).workPattern; return json(200, { workPattern: data.pattern }) } return json(200, NURSE_A) })
   const base = app.backend.fetch
   vi.spyOn(app.backend, 'fetch').mockImplementation(async (url, init) => {
     if (url.startsWith(`/api/v1/wards/${WARD_1.wardId}/`)) {
@@ -20,12 +20,26 @@ function open(roles: ('WARD_ADMIN' | 'WARD_MEMBER')[] = ['WARD_ADMIN']) {
       if (path === '/career-policy') return json(200, POLICY)
       if (path === '/roster-eligibility') return data.eligibilityFails ? json(503, { code: 'UNAVAILABLE' }) : json(200, { demoMode: data.demoMode, policyRevision: 0, items: [] })
       if (path.endsWith('/adjustments')) return json(200, { items: [{ adjustmentId: 'fictional-change', kind: 'STAGE_OVERRIDE', before: '2', after: '4', actorName: '가상 관리자', actorUserId: USER_A.userId, at: '2026-11-16T03:00:00Z' }] })
+      if (path.endsWith('/work-pattern')) return json(200, { workPattern: data.pattern })
     }
     return base(url, init)
   })
   return { ...app, user: userEvent.setup(), writes, data }
 }
 const body = (app: ReturnType<typeof open>, index = 0) => JSON.parse(app.writes.mock.calls[index]![1].body)
+it('loads and saves the selected nurse work pattern from the detail screen after confirmation', async () => {
+  const app = open()
+  await app.user.click(await screen.findByRole('button', { name: NURSE_A.displayName }))
+  const section = await screen.findByRole('region', { name: '간호사 근무 형태' })
+  await waitFor(() => expect(within(section).getByRole('button', { name: '일반 3교대' })).toHaveAttribute('aria-pressed', 'true'))
+  await app.user.click(within(section).getByRole('button', { name: 'Night 전담' }))
+  await app.user.click(within(section).getByRole('button', { name: '근무 형태 저장' }))
+  expect(app.writes).not.toHaveBeenCalled()
+  await app.user.click(screen.getByRole('button', { name: '확인하고 실행' }))
+  await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
+  expect(body(app)).toEqual({ workPattern: 'NIGHT_ONLY' })
+  expect(app.writes.mock.calls[0]![0]).toBe(`/staff/${NURSE_A.nurseId}/work-pattern`)
+})
 it('describes team, order, stage, senior eligibility and account connection on staff rows', async () => {
   const app = open()
   app.data.staff[0]!.seniorEligible = true
@@ -128,7 +142,7 @@ it('keeps record name and qualifications when toggling activation after confirma
   await detail(app)
   await app.user.click(screen.getByRole('button', { name: '기록 비활성화' }))
   expect(app.writes).not.toHaveBeenCalled()
-  expect(screen.getByRole('region', { name: '변경 확인' })).toHaveTextContent('구성원 접근 상태는 별도로 유지')
+  expect(screen.getByRole('dialog', { name: '변경 확인' })).toHaveTextContent('구성원 접근 상태는 별도로 유지')
   await app.user.click(screen.getByRole('button', { name: '확인하고 실행' }))
   await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
   expect(body(app)).toEqual({ displayName: NURSE_A.displayName, qualifications: NURSE_A.qualifications, active: false })
@@ -160,9 +174,9 @@ it('sends teamId null when unassigning a nurse', async () => {
 it('explains member reactivation independently of nurse record reactivation', async () => {
   const app = open()
   app.data.members = [ADMIN, { ...MEMBER, active: false }]
-  await app.user.click(await screen.findByRole('button', { name: '구성원' }))
+  await app.user.click(await screen.findByRole('button', { name: '권한' }))
   await app.user.click(screen.getByRole('button', { name: '접근 재활성화' }))
-  expect(screen.getByRole('region', { name: '변경 확인' })).toHaveTextContent('병동 접근만 복구')
+  expect(screen.getByRole('dialog', { name: '변경 확인' })).toHaveTextContent('병동 접근만 복구')
   await app.user.click(screen.getByRole('button', { name: '확인하고 실행' }))
   await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
   expect(body(app)).toEqual({ active: true })
@@ -171,9 +185,9 @@ it('explains member reactivation independently of nurse record reactivation', as
 it('removes all management controls after the caller relinquishes admin rights', async () => {
   const app = open()
   app.writes.mockImplementationOnce(async () => { app.backend.addMember(WARD_1.wardId, USER_A.userId, ['WARD_MEMBER']); return json(200, { ...ADMIN, roles: ['WARD_MEMBER'] }) })
-  await app.user.click(await screen.findByRole('button', { name: '구성원' }))
+  await app.user.click(await screen.findByRole('button', { name: '권한' }))
   await app.user.click(screen.getByRole('button', { name: '관리자 해제' }))
-  expect(screen.getByRole('region', { name: '변경 확인' })).toHaveTextContent('본인의 관리 권한을 잃으면')
+  expect(screen.getByRole('dialog', { name: '변경 확인' })).toHaveTextContent('본인의 관리 권한을 잃으면')
   await app.user.click(screen.getByRole('button', { name: '확인하고 실행' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('관리 권한이 없거나')
   expect(screen.queryByRole('region', { name: '구성원 목록' })).not.toBeInTheDocument()

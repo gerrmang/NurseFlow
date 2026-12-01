@@ -15,6 +15,9 @@ private fun nurse(id: String = "n1") = AdminStaff(id, "가상 간호사 $id", em
     AdminCareerProfile("MISSING"), team, 1, false)
 
 private class FakeStaffApi : StaffAdminApi {
+    var pattern = "GENERAL"
+    override suspend fun workPattern(ward: String, id: String) = SchedulePattern(pattern)
+    override suspend fun saveWorkPattern(ward: String, id: String, input: SchedulePattern): SchedulePattern { mutate(); pattern = input.workPattern; return input }
     var nurses = listOf(nurse(), nurse("n2"))
     var teamRows = listOf(team)
     var write: suspend () -> Unit = {}
@@ -55,6 +58,19 @@ class StaffAdminViewModelTest {
     private var expired = 0
     private val vm = StaffAdminViewModel(api, "w1", { if (admin) listOf(MembershipDto("w1", "가상 병동", listOf("WARD_ADMIN"), true)) else emptyList() }, { valid }, { expired++ }, scope)
     private fun open() { vm.activate(); assertTrue(vm.state.value.editable) }
+    @Test fun workPatternSaveRequiresReadAndUsesCurrentNurse() {
+        open()
+        vm.savePattern("n1", "NIGHT_ONLY")
+        assertEquals(0, api.writes)
+        vm.loadPattern("n1")
+        assertEquals("GENERAL", vm.state.value.workPattern)
+        vm.savePattern("n2", "NIGHT_ONLY")
+        assertEquals(0, api.writes)
+        vm.savePattern("n1", "NIGHT_ONLY")
+        assertEquals(1, api.writes)
+        vm.loadPattern("n1")
+        assertEquals("NIGHT_ONLY", vm.state.value.workPattern)
+    }
 
     private fun withModeApi(test: suspend (StaffAdminViewModel, MockWebServer, suspend () -> Unit) -> Unit) = runBlocking {
         MockWebServer().use { server ->

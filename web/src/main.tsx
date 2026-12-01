@@ -11,6 +11,7 @@ import { CALLBACK_PATH, SessionManager } from './session/SessionManager'
 import { createSessionLock } from './session/sessionLock'
 import { createLogoutChannel } from './session/logoutChannel'
 import './styles.css'
+import './ui/figma-tokens.css'
 
 const manager = new SessionManager({
   auth: createAuthApi(browserFetch),

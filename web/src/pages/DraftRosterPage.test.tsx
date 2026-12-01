@@ -21,9 +21,12 @@ function setup(options: { admin?: boolean; draft?: boolean } = {}) {
   return { ...app, draft }
 }
 
-it('links admins to the draft page from the ward list', async () => {
+it('enters a ward home before offering the administrator roster navigation', async () => {
   const app = setup(); act(() => app.navigate('/wards'))
-  expect(await screen.findByRole('link', { name: '근무표 초안' })).toHaveAttribute('href', path)
+  const ward = await screen.findByRole('link', { name: WARD_1.wardName })
+  expect(screen.queryByRole('link', { name: '근무표 초안' })).not.toBeInTheDocument()
+  await userEvent.setup().click(ward)
+  expect(await screen.findByRole('link', { name: '근무표' })).toHaveAttribute('href', path)
 })
 
 it('creates a draft when the month has none', async () => {

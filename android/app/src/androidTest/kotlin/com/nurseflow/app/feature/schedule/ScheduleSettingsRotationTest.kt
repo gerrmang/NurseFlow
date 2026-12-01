@@ -48,16 +48,19 @@ class ScheduleSettingsRotationTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 rule.waitUntil(15_000) { rule.onAllNodesWithText("근무 설정").fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithText("근무 설정", substring = false).performScrollTo().performClick()
+                rule.onNodeWithText("근무 유형 추가").performScrollTo().performClick()
                 rule.waitUntil(10_000) { rule.onAllNodesWithText("표시 이름").fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithText("표시 이름").performScrollTo().performTextReplacement("가상 회전 유형")
                 val readsBefore = shiftsRead.get()
                 scenario.recreate()
                 rule.onNodeWithText("표시 이름").performScrollTo().assertTextContains("가상 회전 유형")
                 assertEquals(readsBefore, shiftsRead.get())
+                rule.onNodeWithContentDescription("편집 닫기").performClick()
                 rule.onNodeWithText("뒤로", substring = false).performScrollTo().performClick()
                 rule.waitUntil(10_000) { rule.onAllNodesWithText("근무 설정", substring = false).fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithText("근무 설정", substring = false).performScrollTo().performClick()
                 rule.waitUntil(10_000) { shiftsRead.get() > readsBefore }
+                rule.onNodeWithText("근무 유형 추가").performScrollTo().performClick()
                 rule.waitUntil(10_000) { rule.onAllNodesWithText("표시 이름").fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithText("표시 이름").performScrollTo().assertTextContains("표시 이름")
                 assertTrue(rule.onAllNodesWithText("가상 회전 유형", substring = false).fetchSemanticsNodes().isEmpty())

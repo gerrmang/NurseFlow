@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '../api/http'
 import { LOGIN_RETURN_KEY } from '../invite/pendingInvite'
@@ -74,7 +74,7 @@ describe('joining', () => {
     const token = w.backend.seedInvitation({ role: 'WARD_MEMBER' })
     const app = openSignedIn(w, token)
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText(/병원 입사 연월/), '2021-03')
+    fireEvent.change(await screen.findByLabelText(/병원 입사 연월/), { target: { value: '2021-03' } })
     await user.click(await joinButton())
 
     expect(await screen.findByText(`${WARD_1.wardName} 병동에 가입했어요.`)).toBeInTheDocument()
@@ -102,14 +102,14 @@ describe('joining', () => {
   it.each([
     ['', '병원 입사 연월을 입력해 주세요.'],
     ['1949-12', '병원 입사 연월이 올바르지 않아요. 미래 연월은 입력할 수 없어요.'],
-    ['2021-13', '병원 입사 연월이 올바르지 않아요. 미래 연월은 입력할 수 없어요.'],
+    ['2021-13', '병원 입사 연월을 입력해 주세요.'],
   ])('checks the join month "%s" before sending', async (value, message) => {
     const w = world()
     const token = w.backend.seedInvitation({})
     const app = openSignedIn(w, token)
     const user = userEvent.setup()
     const input = await screen.findByLabelText(/병원 입사 연월/)
-    if (value) await user.type(input, value)
+    if (value) fireEvent.change(input, { target: { value } })
     await user.click(await joinButton())
     expect(await screen.findByRole('alert')).toHaveTextContent(message)
     expect(app.backend.count('redeem')).toBe(0)
@@ -121,7 +121,7 @@ describe('joining', () => {
     const app = openSignedIn(w, token)
     app.backend.failWith('redeem', 400, 'INVALID_HOSPITAL_JOIN_MONTH')
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText(/병원 입사 연월/), '2021-03')
+    fireEvent.change(await screen.findByLabelText(/병원 입사 연월/), { target: { value: '2021-03' } })
     await user.click(await joinButton())
     expect(await screen.findByRole('alert')).toHaveTextContent('병원 입사 연월이 올바르지 않아요')
     // The form stays usable for a correction.
@@ -617,7 +617,7 @@ describe('PR review regressions', () => {
     const w = world()
     const token = w.backend.seedInvitation({ role: 'WARD_MEMBER' })
     const app = openSignedIn(w, token)
-    await userEvent.setup().type(await screen.findByLabelText(/병원 입사 연월/), '2999-01')
+    fireEvent.change(await screen.findByLabelText(/병원 입사 연월/), { target: { value: '2999-01' } })
     await userEvent.setup().click(await joinButton())
     expect(await screen.findByRole('alert')).toHaveTextContent('미래 연월은 입력할 수 없어요')
     expect(app.backend.count('redeem')).toBe(1)

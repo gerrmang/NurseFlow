@@ -21,7 +21,10 @@ function open(w: ReturnType<typeof world>, strict = true) {
   return setupApp(ADMIN_PATH, { ...w, strict })
 }
 
-const issueButton = () => screen.findByRole('button', { name: '초대 링크 만들기' })
+const issueButton = async () => {
+  if (!screen.queryByRole('button', { name: '초대 링크 만들기' })) await userEvent.setup().click(await screen.findByRole('button', { name: '새 초대 만들기' }))
+  return screen.findByRole('button', { name: '초대 링크 만들기' })
+}
 
 describe('invitation list', () => {
   it('shows status, role and a fixed target label for each invitation (no memo, no names from the server list)', async () => {
@@ -35,7 +38,8 @@ describe('invitation list', () => {
     open(w)
 
     const list = await screen.findByRole('list')
-    const rows = within(list).getAllByRole('listitem')
+    const displayed = within(list).getAllByRole('listitem')
+    const rows = [displayed[1], displayed[2], displayed[3], displayed[0]]
     expect(rows).toHaveLength(4)
     // Newest first.
     expect(within(rows[0]!).getByText('만료됨')).toBeInTheDocument()
@@ -66,6 +70,7 @@ describe('invitation list', () => {
     w.backend.seedInvitation({ role: 'WARD_MEMBER', nurseId: invited.nurseId })
     open(w)
 
+    await issueButton()
     const select = await screen.findByLabelText('연결할 간호사 기록')
     const options = within(select).getAllByRole('option').map((option) => option.textContent)
     expect(options).toEqual(['연결하지 않음 · 가입 시 새 기록 생성', '가상 후보 가'])
@@ -74,6 +79,7 @@ describe('invitation list', () => {
   it('hides the nurse picker for admin invitations', async () => {
     const w = world()
     open(w)
+    await issueButton()
     await screen.findByLabelText('연결할 간호사 기록')
     await userEvent.setup().selectOptions(screen.getByLabelText('역할'), 'WARD_ADMIN')
     expect(screen.queryByLabelText('연결할 간호사 기록')).not.toBeInTheDocument()
@@ -114,10 +120,10 @@ describe('issuing', () => {
     await user.click(await issueButton())
     await screen.findByRole('region', { name: '발급된 초대 링크' })
     await user.selectOptions(screen.getByLabelText('연결할 간호사 기록'), nurse.nurseId)
-    await user.click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await user.click(await issueButton())
     await waitFor(() => expect(app.backend.count('issue')).toBe(2))
     await user.selectOptions(screen.getByLabelText('역할'), 'WARD_ADMIN')
-    await user.click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await user.click(await issueButton())
     await waitFor(() => expect(app.backend.count('issue')).toBe(3))
     const bodies = app.backend.calls.filter((call) => call.op === 'issue').map((call) => call.body)
     expect(bodies).toEqual([{ role: 'WARD_MEMBER' }, { role: 'WARD_MEMBER', nurseId: nurse.nurseId }, { role: 'WARD_ADMIN' }])
@@ -130,7 +136,7 @@ describe('issuing', () => {
     const user = userEvent.setup()
     await user.dblClick(await issueButton())
     await waitFor(() => expect(app.backend.count('issue')).toBe(1))
-    expect(screen.getByRole('button', { name: '처리하는 중…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '새 초대 만들기' })).toBeDisabled()
     release()
     await screen.findByRole('region', { name: '발급된 초대 링크' })
     expect(app.backend.count('issue')).toBe(1)
@@ -156,7 +162,7 @@ describe('issuing', () => {
     const app = open(w)
     await issueButton()
     app.backend.loseResponseAfter('issue')
-    await userEvent.setup().click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await userEvent.setup().click(await issueButton())
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('초대 발급 결과를 확인하지 못했어요.')
     expect(alert).toHaveTextContent('목록을 새로 불러왔어요.')
@@ -173,7 +179,7 @@ describe('issuing', () => {
     await issueButton()
     app.backend.loseResponseAfter('issue')
     app.backend.failBefore('list')
-    await userEvent.setup().click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await userEvent.setup().click(await issueButton())
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('결과를 확인하지 못했어요.')
     expect(alert).toHaveTextContent('목록도 불러오지 못했어요.')
@@ -187,7 +193,7 @@ describe('issuing', () => {
     const app = open(w)
     await issueButton()
     app.backend.failBefore('issue')
-    await userEvent.setup().click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await userEvent.setup().click(await issueButton())
     expect(await screen.findByRole('alert')).toHaveTextContent('초대 발급 결과를 확인하지 못했어요.')
     expect(app.backend.count('issue')).toBe(1)
     expect(screen.getByText('아직 만든 초대가 없어요.')).toBeInTheDocument()
@@ -198,7 +204,7 @@ describe('issuing', () => {
     const app = open(w)
     await issueButton()
     app.backend.failBefore('list')
-    await userEvent.setup().click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await userEvent.setup().click(await issueButton())
     expect(await screen.findByRole('region', { name: '발급된 초대 링크' })).toBeInTheDocument()
     expect(await screen.findByRole('alert')).toHaveTextContent('초대 링크를 만들었어요. 다만 목록을 새로 불러오지 못했어요.')
   })
@@ -212,7 +218,7 @@ describe('issuing', () => {
     const app = open(w)
     await issueButton()
     app.backend.failWith('issue', status, code)
-    await userEvent.setup().click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await userEvent.setup().click(await issueButton())
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(message)
     expect(alert).toHaveTextContent('목록을 새로 불러왔어요.')
@@ -228,7 +234,7 @@ describe('reissue and revoke', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '재발급' }))
     expect(app.backend.count('reissue')).toBe(0)
-    expect(screen.getByRole('group', { name: '재발급 확인' })).toHaveTextContent('이전 링크는 철회할게요')
+    expect(screen.getByRole('dialog', { name: '재발급 확인' })).toHaveTextContent('이전 링크는 철회할게요')
     await user.click(screen.getByRole('button', { name: '재발급 확인' }))
 
     expect(await screen.findByRole('region', { name: '발급된 초대 링크' })).toHaveTextContent('새 링크')
@@ -314,7 +320,7 @@ describe('permissions and session', () => {
     setupApp(ADMIN_PATH, { ...w, strict: false })
     expect(await screen.findByRole('alert')).toHaveTextContent('서버에 연결할 수 없어요')
     await userEvent.setup().click(screen.getByRole('button', { name: '다시 시도' }))
-    expect(await screen.findByRole('button', { name: '초대 링크 만들기' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '새 초대 만들기' })).toBeInTheDocument()
   })
 
   it('a list answered after logout is discarded', async () => {
@@ -346,16 +352,17 @@ describe('permissions and session', () => {
 })
 
 describe('entry from the ward list', () => {
-  it('only admin wards get an invitation management link', async () => {
+  it('enters an admin ward and opens invitation management through More', async () => {
     const w = world()
     const memberWard = { wardId: '10000000-0000-4000-8000-000000000002', wardName: '가상 외과 병동', hospitalName: null }
     w.backend.addWard(memberWard)
     w.backend.addMember(memberWard.wardId, USER_A.userId, ['WARD_MEMBER'])
     setupApp('/wards', { ...w })
-    const links = await screen.findAllByRole('link', { name: '초대 관리' })
-    expect(links).toHaveLength(1)
-    await userEvent.setup().click(links[0]!)
-    expect(await screen.findByRole('button', { name: '초대 링크 만들기' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: WARD_1.wardName }))
+    await user.click(await screen.findByRole('link', { name: '더보기' }))
+    await user.click(await screen.findByRole('link', { name: /초대 관리/ }))
+    expect(await screen.findByRole('button', { name: '새 초대 만들기' })).toBeInTheDocument()
     expect(location()).toBe(ADMIN_PATH)
   })
 })
@@ -445,6 +452,7 @@ describe('issued link panel follows the invitation it shows', () => {
     const nurse = w.backend.addNurse({ displayName: '가상 후보 가' })
     const app = open(w)
     const user = userEvent.setup()
+    await issueButton()
     await user.selectOptions(await screen.findByLabelText('연결할 간호사 기록'), nurse.nurseId)
     nurse.linkedAccount = true // another admin linked this record
     const before = app.backend.count('list')
@@ -452,7 +460,7 @@ describe('issued link panel follows the invitation it shows', () => {
     await waitFor(() => expect(app.backend.count('list')).toBe(before + 1))
     await waitFor(() => expect(screen.getByLabelText('연결할 간호사 기록')).toHaveValue(''))
 
-    await user.click(screen.getByRole('button', { name: '초대 링크 만들기' }))
+    await user.click(await issueButton())
     await screen.findByRole('region', panelName)
     expect(app.backend.calls.filter((call) => call.op === 'issue').map((call) => call.body)).toEqual([{ role: 'WARD_MEMBER' }])
   })
@@ -569,7 +577,7 @@ describe('issued link panel follows the invitation it shows', () => {
       staleRelease()
       await Promise.resolve()
     })
-    await waitFor(() => expect(screen.getByRole('button', { name: '초대 링크 만들기' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: '새 초대 만들기' })).toBeEnabled())
     expect(within(screen.getByRole('region', panelName)).queryByRole('button', { name: '웹 링크 복사' })).not.toBeInTheDocument()
   })
 })

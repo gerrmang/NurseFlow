@@ -32,6 +32,7 @@ class ScheduleSettingsViewModelTest {
     private var pauseWrite = false
     private var captured: Any? = null
     private var draftWard = "w1"
+    private var restDays = listOf(ScheduleRestDay("other", "2026-11-02", "SOF"))
     private fun roster() = ScheduleRoster("r1", draftWard, "2026-11", "DRAFT", revision, "Asia/Seoul", ScheduleStaffing(1, assigned, 1 - assigned, 0, 1), listOf(ScheduleSlot("slot", "2026-11-01", "s1", "D", if (assigned == 0) "UNFILLED" else "FILLED", "t1", true)))
     private fun <T> tagged(value: T) = Response.success(value, Headers.headersOf(*if (noTag) emptyArray() else arrayOf("ETag", "\"$revision\"")))
     private val api = Proxy.newProxyInstance(ScheduleSettingsApi::class.java.classLoader, arrayOf(ScheduleSettingsApi::class.java)) { _, method, args ->
@@ -43,6 +44,7 @@ class ScheduleSettingsViewModelTest {
                 "rosters" -> Response.success(Items(if (drafts) listOf(roster()) else emptyList()))
                 "roster" -> { rosterReads++; if (shiftedSnapshot && rosterReads % 2 == 0) revision++; tagged(roster()) }
                 "absences" -> Response.success(Items<ScheduleAbsence>(emptyList()))
+                "restDays" -> tagged(ScheduleRestDays(restDays))
                 "pattern" -> { if (patternFailure) throw ApiException(503, "UNAVAILABLE", "일시 오류"); Response.success(SchedulePattern(pattern)) }
                 "preview" -> Response.success(SchedulePreview(shift, 1, true, true, listOf(ScheduleAffectedDraft("2026-11", 1, 0)), 0))
                 else -> {
@@ -57,6 +59,7 @@ class ScheduleSettingsViewModelTest {
                         when (method.name) {
                             "createShift", "updateShift", "deactivateShift" -> tagged(shift)
                             "createRoster", "requirements" -> { drafts = true; tagged(roster()) }
+                            "replaceRestDays" -> { restDays = (captured as ScheduleRestDays).items; tagged(ScheduleRestDays(restDays)) }
                             "savePattern" -> { pattern = (captured as SchedulePattern).workPattern; Response.success(SchedulePattern(pattern)) }
                             "createAbsence", "updateAbsence" -> { val i = captured as ScheduleAbsenceInput; tagged(ScheduleAbsence("a1", i.nurseId, i.kind, i.startsAt, i.endsAt)) }
                             "deleteAbsence" -> Response.success<Unit>(204, null)
@@ -74,6 +77,22 @@ class ScheduleSettingsViewModelTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val model = ScheduleSettingsViewModel(api, "w1", { if (admin) listOf(MembershipDto("w1", "가상 병동", listOf("WARD_ADMIN"), true)) else emptyList() }, { valid }, { expired++ }, scope)
     private fun open() { model.setMonth("2026-11"); model.activate(); assertTrue(model.state.value.editable) }
+    @Test fun restDayEditPreservesOtherNursesAndRequiresCurrentSnapshot() {
+        open()
+        model.setRestDay("n1", "2026-11-01", "OF")
+        assertEquals(0, writes)
+        model.loadRestDays()
+        model.setRestDay("n1", "2026-11-01", "OF")
+        assertEquals(1, writes)
+        assertTrue(restDays.contains(ScheduleRestDay("other", "2026-11-02", "SOF")))
+        assertTrue(restDays.contains(ScheduleRestDay("n1", "2026-11-01", "OF")))
+        // A write invalidates the rest-day snapshot. It must be fetched again before another edit.
+        model.setRestDay("n1", "2026-11-01", null)
+        assertEquals(1, writes)
+        model.loadRestDays()
+        model.setRestDay("n1", "2026-11-01", null)
+        assertEquals(listOf(ScheduleRestDay("other", "2026-11-02", "SOF")), restDays)
+    }
     @Test fun loadsCoherentDraftAndPolicyWithSeniorFields() {
         open(); assertEquals("\"1\"", model.state.value.data!!.draft!!.etag); assertEquals(2, rosterReads)
         assertTrue(model.state.value.data!!.draft!!.value.slots!!.single().seniorRequired)

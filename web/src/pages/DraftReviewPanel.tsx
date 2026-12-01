@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import type { ConfirmationCheck, NightDiagnostics, ReadinessItem, Roster, SeniorCoverage, Tagged } from '../draft/draftApi'
 import { hourKey, type DraftReviewStore, type ReviewState } from '../draft/DraftReviewStore'
 
@@ -100,12 +101,13 @@ function ConfirmCard({ roster, review, state, teams, editLocked }: { roster: Tag
   const check = state.check
   if (state.failed.includes('check')) return <section className="card draft-review" aria-label="확정 전 확인"><p role="alert" className="error">확정 전 확인 항목을 불러오지 못해 확정할 수 없어요. 새로고침해 주세요.</p></section>
   if (!check) return null
-  const disabled = editLocked || review.holding
+  const disabled = editLocked || review.holding || check.blockingViolations.length > 0
   return <section className="card draft-review draft-confirm-card" aria-label="확정 전 확인">
     <h2>확정 전 확인</h2>
     {check.blockingViolations.length > 0 && <div role="alert" className="error"><p>필수 근무 규칙 위반 {check.blockingViolations.length}건이 있어 확인해도 확정할 수 없어요.</p>
       <ul>{check.blockingViolations.map((d, i) => <li key={`${d.code}-${i}`}>{d.affectedDate && <time dateTime={d.affectedDate}>{d.affectedDate} </time>}{d.message}</li>)}</ul></div>}
     {!check.confirmable && check.blockingViolations.length === 0 && <p className="error">지금은 확정할 수 없어요. 근무 칸이 있는 초안인지 확인해 주세요.</p>}
+    {check.blockingViolations.length === 0 && <>
     <SlotGroup title="일반 미충원" group="general" items={check.generalUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} />
     <SlotGroup title="선임 미충원" group="senior" items={check.seniorUnfilled.items} review={review} state={state} teams={teams} disabled={disabled} />
     {check.hourShortfalls.count > 0 && <fieldset className="draft-ack-group">
@@ -115,14 +117,15 @@ function ConfirmCard({ roster, review, state, teams, editLocked }: { roster: Tag
         <input type="checkbox" disabled={disabled} checked={state.ackedHours.includes(hourKey(i.nurseId, i.shortfallMinutes))} onChange={() => review.toggleHour(i.nurseId, i.shortfallMinutes)} />
         <span><strong>{i.displayName}</strong> 목표 {hours(i.targetMinutes)} · 환산 {hours(i.creditMinutes)} · {hours(i.shortfallMinutes)} 부족</span>
       </label></li>)}</ul>
-    </fieldset>}
+    </fieldset>}</>}
     {check.generalUnfilled.count + check.seniorUnfilled.count + check.hourShortfalls.count === 0 && check.blockingViolations.length === 0 && <p>확인할 미충원이나 목표시간 미달이 없어요.</p>}
     {state.notice && !state.pendingConfirm && <p role={state.error ? 'alert' : 'status'} className={state.error ? 'error' : 'notice'}>{state.notice}</p>}
     {state.violations.length > 0 && <ul aria-label="확정 거부 사유">{state.violations.map((d, i) => <li key={`${d.code}-${i}`} className="draft-reason">{d.affectedDate && `${d.affectedDate} `}{d.message}</li>)}</ul>}
-    {state.pendingConfirm ? null : !asking ? <button type="button" disabled={disabled || !review.ready} onClick={() => setAsking(true)}>확정하고 공개</button> : <div className="draft-confirm" role="group" aria-label="확정 확인">
+    {!state.pendingConfirm && <button type="button" disabled={disabled || !review.ready} onClick={() => setAsking(true)}>확정하고 공개</button>}
+    {asking && !state.pendingConfirm && <ConfirmDialog title="확정 확인" confirmLabel="확정" confirmDisabled={disabled || !review.ready} onClose={() => setAsking(false)} onConfirm={() => { setAsking(false); void review.confirm(roster.value.rosterId, roster.value.month, roster.etag, roster.value.revision) }}>
       <p>{roster.value.month} 근무표를 확정하면 간호사 달력에 바로 공개돼요. 서버가 필수 규칙과 확인 항목을 다시 계산해 다르면 거부해요.</p>
-      <div className="actions"><button type="button" disabled={disabled || !review.ready} onClick={() => { setAsking(false); void review.confirm(roster.value.rosterId, roster.value.month, roster.etag, roster.value.revision) }}>확정</button><button type="button" className="secondary" onClick={() => setAsking(false)}>취소</button></div>
-    </div>}
+      <p>일반 미충원 {check.generalUnfilled.count}칸 · 선임 미충원 {check.seniorUnfilled.count}칸 · 목표시간 미달 {check.hourShortfalls.count}명</p>
+    </ConfirmDialog>}
     {check.revision !== roster.value.revision && <p role="alert" className="error">확인 항목이 지금 근무표(revision {roster.value.revision})와 다른 revision {check.revision} 기준이라 확정할 수 없어요. 새로고침해 주세요.</p>}
     {!review.ready && !state.pendingConfirm && check.confirmable && check.revision === roster.value.revision && <p className="notice">모든 항목을 확인하면 확정할 수 있어요.</p>}
   </section>

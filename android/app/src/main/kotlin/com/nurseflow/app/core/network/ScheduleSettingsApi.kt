@@ -6,6 +6,9 @@ import retrofit2.http.*
 
 /** A8/A9/A10 and existing draft/absence contracts. Header values are opaque server ETags. */
 interface ScheduleSettingsApi {
+    @GET("api/v1/wards/{w}/holiday-calendar") suspend fun demandCalendar(@Path("w") ward: String, @Query("month") month: String): Response<HolidayCalendar>
+    @GET("api/v1/rosters/{id}/rest-days") suspend fun restDays(@Path("id") id: String): Response<ScheduleRestDays>
+    @PUT("api/v1/rosters/{id}/rest-days") suspend fun replaceRestDays(@Path("id") id: String, @Header("If-Match") tag: String, @Body input: ScheduleRestDays): Response<ScheduleRestDays>
     @GET("api/v1/wards/{w}/shift-types?includeInactive=true") suspend fun shifts(@Path("w") ward: String): Response<ScheduleShifts>
     @POST("api/v1/wards/{w}/shift-types") suspend fun createShift(@Path("w") ward: String, @Header("If-Match") tag: String, @Header("Idempotency-Key") key: String, @Body input: ScheduleShiftInput): Response<ScheduleShift>
     @PUT("api/v1/wards/{w}/shift-types/{id}") suspend fun updateShift(@Path("w") ward: String, @Path("id") id: String, @Header("If-Match") tag: String, @Body input: ScheduleShiftInput): Response<ScheduleShift>
@@ -24,6 +27,9 @@ interface ScheduleSettingsApi {
     @GET("api/v1/wards/{w}/staff/{id}/work-pattern") suspend fun pattern(@Path("w") ward: String, @Path("id") id: String): Response<SchedulePattern>
     @PUT("api/v1/wards/{w}/staff/{id}/work-pattern") suspend fun savePattern(@Path("w") ward: String, @Path("id") id: String, @Body input: SchedulePattern): Response<SchedulePattern>
 }
+
+@Serializable data class ScheduleRestDay(val nurseId: String, val date: String, val kind: String)
+@Serializable data class ScheduleRestDays(val items: List<ScheduleRestDay>)
 
 @Serializable data class ScheduleShifts(val items: List<ScheduleShift>, val policyRevision: Int)
 @Serializable data class ScheduleShift(

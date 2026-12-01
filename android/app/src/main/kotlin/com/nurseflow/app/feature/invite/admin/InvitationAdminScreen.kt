@@ -10,6 +10,8 @@ import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,12 +24,14 @@ import com.nurseflow.app.core.network.InvitationRoles
 import com.nurseflow.app.core.ui.NfError
 import com.nurseflow.app.feature.invite.formatInstant
 import com.nurseflow.app.feature.invite.roleLabel
+import com.nurseflow.app.feature.invite.InvitationStatus
 
 private sealed interface Confirm {
     data class Reissue(val row: InvitationRow) : Confirm
     data class Revoke(val row: InvitationRow) : Confirm
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InvitationAdminScreen(
     wardName: String,
@@ -75,8 +79,11 @@ fun InvitationAdminScreen(
                 }
                 item { Text("초대 목록", style = MaterialTheme.typography.titleMedium) }
                 if (state.rows.isEmpty()) item { Text("발급한 초대가 없어요.") }
-                items(state.rows, key = { it.invitation.invitationId }) { row ->
-                    Card(Modifier.fillMaxWidth()) {
+                listOf(true, false).forEach { pending ->
+                val rows = state.rows.filter { (it.status == InvitationStatus.PENDING) == pending }
+                item { Text(if (pending) "대기 중 ${rows.size}" else "지난 초대", style = MaterialTheme.typography.bodySmall) }
+                items(rows, key = { it.invitation.invitationId }) { row ->
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("${row.status.label} · ${roleLabel(row.invitation.role)} ${row.shortId}", style = MaterialTheme.typography.titleSmall)
                             Text(row.target)
@@ -87,6 +94,7 @@ fun InvitationAdminScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -119,35 +127,44 @@ fun InvitationAdminScreen(
     }
     state.link?.let { link ->
         val context = LocalContext.current
-        AlertDialog(
-            onDismissRequest = {}, // closed only by the explicit button so the one-time link is not lost by accident
-            title = { Text("초대 링크") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("이 링크는 지금만 표시돼요. 1회용이며 ${formatInstant(link.expiresAt)}까지 유효해요.")
-                    Text("한 사람에게만 보내 주세요. 여러 명이 같은 링크로 가입할 수 없어요.")
-                    Text(link.url, style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { copyLink(context, link.url) }) { Text("복사") }
-                        OutlinedButton(onClick = { shareLink(context, link.url) }) { Text("공유") }
+        ModalBottomSheet(onDismissRequest = {}, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 650.dp).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("초대 링크가 준비됐어요", style = MaterialTheme.typography.titleLarge)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.nurseflow.app.R.drawable.invite_link), null, Modifier.size(20.dp))
+                            Text("초대 링크 · ••••", style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text("만료 · ${formatInstant(link.expiresAt)}")
+                        Text("1회용 · 만든 직후에만 공유할 수 있어요.")
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = viewModel::dismissLink) { Text("닫기") } },
-        )
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("받는 사람 화면 미리보기", style = MaterialTheme.typography.titleMedium)
+                        Text("$wardName 에서 초대했어요.")
+                        Text("로그인 후 병동과 역할을 확인하고 가입해 주세요.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text("한 사람에게만 보내 주세요. 잘못 보냈다면 초대 목록에서 철회해 주세요.", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { shareLink(context, link.url) }, modifier = Modifier.fillMaxWidth()) { Text("공유") }
+                OutlinedButton(onClick = { copyLink(context, link.url) }, modifier = Modifier.fillMaxWidth()) { Text("복사") }
+                TextButton(onClick = viewModel::dismissLink, modifier = Modifier.fillMaxWidth()) { Text("닫기") }
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IssueDialog(state: InvitationAdminState, onDismiss: () -> Unit, onIssue: (String, String?) -> Unit) {
     var role by remember { mutableStateOf(InvitationRoles.MEMBER) }
     var nurseId by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("새 초대 발급") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("역할")
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 650.dp).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("새 초대 발급", style = MaterialTheme.typography.titleLarge)
+                Text("누구를 초대하나요?", style = MaterialTheme.typography.titleMedium)
                 listOf(InvitationRoles.MEMBER, InvitationRoles.ADMIN).forEach { option ->
                     Row(
                         Modifier.fillMaxWidth().selectable(role == option, onClick = {
@@ -160,6 +177,7 @@ private fun IssueDialog(state: InvitationAdminState, onDismiss: () -> Unit, onIs
                         Text(roleLabel(option))
                     }
                 }
+                Text("관리자는 근무표를 만들고 확정할 수 있어요. 역할을 확인해 주세요.", style = MaterialTheme.typography.bodySmall)
                 if (role == InvitationRoles.MEMBER) {
                     Text("연결할 간호사 기록 (선택)")
                     Row(Modifier.fillMaxWidth().selectable(nurseId == null, onClick = { nurseId = null }), verticalAlignment = Alignment.CenterVertically) {
@@ -173,13 +191,14 @@ private fun IssueDialog(state: InvitationAdminState, onDismiss: () -> Unit, onIs
                         }
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.nurseflow.app.R.drawable.invite_clock), null, Modifier.size(18.dp))
+                    Text("링크는 만든 뒤 24시간 동안, 한 사람만 쓸 수 있어요.", style = MaterialTheme.typography.bodySmall)
+                }
+                Button(onClick = { onIssue(role, if (role == InvitationRoles.MEMBER) nurseId else null) }, enabled = state.canIssue && !state.busy && !state.loading, modifier = Modifier.fillMaxWidth()) { Text("발급") }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("취소") }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onIssue(role, if (role == InvitationRoles.MEMBER) nurseId else null) }) { Text("발급") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
-    )
+    }
 }
 
 private fun copyLink(context: Context, url: String) {

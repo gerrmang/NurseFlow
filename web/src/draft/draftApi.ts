@@ -1,6 +1,7 @@
 import { ApiError, ClientErrorCode, readJson } from '../api/http'
 import type { AuthorizedFetch } from '../api/nurseflowApi'
 import type { components } from '../api/schema.gen'
+import { compareInstants } from '../schedule/timeZone'
 
 type S = components['schemas']
 export type Roster = S['Roster']
@@ -18,6 +19,8 @@ export type ConfirmationCheck = S['ConfirmationCheck']
 export type ConfirmAcknowledgements = S['ConfirmAcknowledgements']
 export type NightDiagnostics = S['RosterNightDiagnostics']
 export type NurseNightDiagnosis = S['NurseNightDiagnosis']
+export type RestDay = S['RosterRestDay']
+export type Absence = S['ApprovedAbsence']
 export interface Tagged<T> { value: T; etag: string }
 
 /** An API error that also keeps the server's safe rule diagnostics (422 RULE_VIOLATION, SETUP_INCOMPLETE). */
@@ -41,6 +44,7 @@ const count = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0
 const text = (v: unknown, max = 500) => typeof v === 'string' && v.length <= max
 const instant = (v: unknown) => typeof v === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v))
 const date = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+const restDays = (v: unknown) => object(v) && Array.isArray(v.items) && v.items.every(i => object(i) && text(i.nurseId, 64) && date(i.date) && ['OF', 'SOF'].includes(String(i.kind))) && new Set(v.items.map(i => `${i.nurseId}:${i.date}`)).size === v.items.length
 const month = (v: unknown) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v)
 function zone(v: unknown): boolean {
   if (typeof v !== 'string') return false
@@ -53,7 +57,8 @@ const summary = (v: unknown) => object(v) && text(v.rosterId, 64) && text(v.ward
 const assignment = (v: unknown) => v == null || (object(v) && text(v.nurseId, 64) && text(v.displayName, 100) && typeof v.locked === 'boolean')
 const slot = (v: unknown) => object(v) && text(v.slotId, 64) && date(v.date) && text(v.shiftTypeId, 64) && text(v.shiftCode, 64) && ['DAY', 'EVENING', 'NIGHT', 'OTHER'].includes(String(v.shiftKind)) && instant(v.startAt) && instant(v.endAt) && ['FILLED', 'UNFILLED'].includes(String(v.status)) && assignment(v.assignment) && (v.status === 'FILLED') === (v.assignment != null)
 const roster = (v: unknown) => summary(v) && object(v) && Array.isArray(v.slots) && v.slots.every(slot) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
-const job = (v: unknown) => object(v) && text(v.jobId, 64) && text(v.rosterId, 64) && ['QUEUED', 'RUNNING', ...TERMINAL_JOB].includes(String(v.status)) && count(v.sourceRosterRevision) && instant(v.createdAt) && (v.progressPercent == null || (count(v.progressPercent) && Number(v.progressPercent) <= 100)) && (v.staffing == null || staffing(v.staffing)) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
+const jobBase = (v: unknown) => object(v) && text(v.jobId, 64) && text(v.rosterId, 64) && ['QUEUED', 'RUNNING', ...TERMINAL_JOB].includes(String(v.status)) && count(v.sourceRosterRevision) && instant(v.createdAt) && (v.progressPercent == null || (count(v.progressPercent) && Number(v.progressPercent) <= 100)) && (v.staffing == null || staffing(v.staffing)) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
+const job = (v: unknown) => jobBase(v) && object(v) && (v.unfilledSlots == null || Array.isArray(v.unfilledSlots) && v.unfilledSlots.every(i => object(i) && text(i.slotId, 64) && date(i.date) && text(i.shiftCode, 64) && count(i.candidateCount) && typeof i.seniorRequired === 'boolean' && text(i.reason, 64) && text(i.message) && Array.isArray(i.blockers) && i.blockers.every(b => object(b) && text(b.code, 64) && count(b.nurseCount))))
 const validation = (v: unknown) => object(v) && typeof v.allowed === 'boolean' && Array.isArray(v.hardViolations) && v.hardViolations.every(diagnostic) && Array.isArray(v.softWarnings) && v.softWarnings.every(diagnostic) && count(v.rosterRevision)
 const eligibility = (v: unknown) => object(v) && typeof v.demoMode === 'boolean' && Array.isArray(v.items) && v.items.every(i => object(i) && text(i.nurseId, 64) && text(i.displayName, 100) && typeof i.eligible === 'boolean' && typeof i.reason === 'string')
 const uuidList = (v: unknown) => Array.isArray(v) && v.every(i => text(i, 64))
@@ -118,6 +123,15 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
   return {
     rosters: async (m: string) => (await checked<{ items: RosterSummary[] }>(await fetch(`${ward}/rosters?${new URLSearchParams({ month: m })}`), v => object(v) && Array.isArray(v.items) && v.items.every(summary))).items,
     roster: async (id: string) => tagged<Roster>(await fetch(roster$(id)), roster),
+    restDays: async (id: string) => tagged<S['RosterRestDays']>(await fetch(`${roster$(id)}/rest-days`), restDays),
+    absences: async (id: string, expectedTag: string): Promise<Tagged<{ items: Absence[] }>> => {
+      // This legacy list has no ETag. Read the roster afterwards to reject concurrent changes.
+      const value = await checked<{ items: Absence[] }>(await fetch(`${roster$(id)}/absences`), v => object(v) && Array.isArray(v.items) && v.items.every(a => object(a) && text(a.absenceId, 64) && text(a.nurseId, 64) && ['APPROVED_LEAVE', 'APPROVED_HALF_DAY'].includes(String(a.kind)) && instant(a.startsAt) && instant(a.endsAt) && compareInstants(String(a.startsAt), String(a.endsAt)) < 0) && new Set(v.items.map(a => a.absenceId)).size === v.items.length)
+      const current = await tagged<Roster>(await fetch(roster$(id)), roster)
+      if (current.etag !== expectedTag || current.value.rosterId !== id) throw new DraftApiError(412, 'STALE_ROSTER_REVISION')
+      return { value, etag: current.etag }
+    },
+    replaceRestDays: async (id: string, items: RestDay[], etag: string) => tagged<S['RosterRestDays']>(await fetch(`${roster$(id)}/rest-days`, init('PUT', { items }, etag)), restDays),
     createRoster: async (m: string, key: string) => tagged<Roster>(await fetch(`${ward}/rosters`, init('POST', { month: m }, undefined, key)), roster),
     teams: async () => (await checked<{ items: S['Team'][] }>(await fetch(`${ward}/teams`), v => object(v) && Array.isArray(v.items) && v.items.every(t => object(t) && text(t.teamId, 64) && text(t.name, 50)))).items,
     eligibility: async () => checked<Eligibility>(await fetch(`${ward}/roster-eligibility`), eligibility),

@@ -6,6 +6,7 @@ import { PasteInviteForm, PendingInviteBanner, RestoreNotice } from '../invite/I
 import { errorMessage, roleLabel } from '../messages'
 import { useSessionManager } from '../session/SessionContext'
 import type { SessionUser } from '../session/SessionManager'
+import { recentWard } from '../ward/recentWard'
 
 type LoadState =
   | { status: 'loading' }
@@ -17,6 +18,7 @@ export function WardsPage({ user }: { user: SessionUser }) {
   const manager = useSessionManager()
   const location = useLocation()
   const navigate = useNavigate()
+  const autoEnter = (location.state as { autoEnter?: boolean } | null)?.autoEnter === true
   const [joined] = useState(() => location.state as { joinedWardId?: string; joinedWardName?: string } | null)
   useEffect(() => {
     if (location.state?.joinedWardName) navigate(location.pathname, { replace: true, state: null })
@@ -28,6 +30,11 @@ export function WardsPage({ user }: { user: SessionUser }) {
     let active = true
     Promise.all([manager.api.getMe(), manager.api.getWards()]).then(
       ([me, wards]) => {
+        if (active && autoEnter) {
+          const recent = recentWard(user.userId)
+          const target = wards.items.find(w => w.wardId === recent) ?? (wards.items.length === 1 ? wards.items[0] : undefined)
+          if (target) { void navigate(`/wards/${encodeURIComponent(target.wardId)}/home`, { replace: true }); return }
+        }
         if (active) setLoad({ status: 'ready', me, wards: wards.items })
       },
       (error: unknown) => {
@@ -40,7 +47,7 @@ export function WardsPage({ user }: { user: SessionUser }) {
     return () => {
       active = false
     }
-  }, [manager, attempt])
+  }, [manager, attempt, autoEnter, user.userId, navigate])
 
   const reload = () => {
     setLoad({ status: 'loading' })
@@ -100,38 +107,10 @@ export function WardsPage({ user }: { user: SessionUser }) {
           {load.wards.map((ward) => (
             <li key={ward.wardId} className={`card${joined?.joinedWardId === ward.wardId ? ' highlight' : ''}`}>
               <div className="ward-card-title">
-                <Link className="ward-name" to={`/wards/${encodeURIComponent(ward.wardId)}/published-roster`}>{ward.wardName}<span className="ward-chevron" aria-hidden="true" /></Link>
+                <Link className="ward-name" to={`/wards/${encodeURIComponent(ward.wardId)}/home`}>{ward.wardName}<span className="ward-chevron" aria-hidden="true" /></Link>
                 {ward.hospitalName && <div className="notice">{ward.hospitalName}</div>}
               </div>
-              <span className="roles">
-                <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/published-roster`}>공개 근무표</Link>
-                <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/off-requests`}>희망 오프</Link>
-                {ward.roles.map((role) => (
-                  <span key={role} className="badge">
-                    {roleLabel(role)}
-                  </span>
-                ))}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/draft-roster`}>
-                    근무표 초안
-                  </Link>
-                )}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/schedule-settings`}>
-                    근무 설정
-                  </Link>
-                )}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/staff`}>
-                    팀·구성원 관리
-                  </Link>
-                )}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/invitations`}>
-                    초대 관리
-                  </Link>
-                )}
-              </span>
+              <span className="roles">{ward.roles.map(role => <span key={role} className="badge">{roleLabel(role)}</span>)}</span>
             </li>
           ))}
         </ul></section>

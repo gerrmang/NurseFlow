@@ -20,7 +20,7 @@ import java.time.format.DateTimeFormatter
 enum class RosterMode { MINE, WARD }
 
 data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String)
-data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int)
+data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val shiftCode: String? = null)
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
 
 sealed interface RosterContent {
@@ -61,7 +61,13 @@ class PublishedRosterViewModel(
     }
 
     fun changeMonth(delta: Long) {
-        mutable.value = mutable.value.copy(month = mutable.value.month.plusMonths(delta))
+        val next = runCatching { mutable.value.month.plusMonths(delta) }.getOrNull() ?: return
+        selectMonth(next)
+    }
+
+    fun selectMonth(month: YearMonth) {
+        if (month.year !in 1..9999 || month == mutable.value.month) return
+        mutable.value = mutable.value.copy(month = month)
         load()
     }
 
@@ -133,6 +139,7 @@ internal fun PublishedWardCalendarDto.toContent(): RosterContent {
                     timeRange(group.first().startAt, group.first().endAt, zone),
                     group.mapNotNull { it.assignment?.displayName }.sorted(),
                     group.count { it.assignment == null },
+                    group.first().shiftCode,
                 )
             }
         WardDay(date, groups)

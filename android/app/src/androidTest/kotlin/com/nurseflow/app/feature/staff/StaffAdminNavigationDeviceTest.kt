@@ -76,8 +76,8 @@ class StaffAdminNavigationDeviceTest {
             try {
                 ActivityScenario.launch<MainActivity>(Intent(instrumentation.targetContext, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
-                    rule.waitUntil(10_000) { rule.onAllNodesWithText("팀·간호사·구성원 관리").fetchSemanticsNodes().isNotEmpty() }
-                    rule.onNodeWithText("팀·간호사·구성원 관리").performScrollTo().performClick()
+                    rule.waitUntil(10_000) { rule.onAllNodesWithText("구성원").fetchSemanticsNodes().isNotEmpty() }
+                    rule.onNodeWithText("구성원").performClick()
                     rule.waitUntil(10_000) { rule.onAllNodesWithText("1. 가상 n1").fetchSemanticsNodes().isNotEmpty() }
                     rule.onNodeWithContentDescription("가상 n1 아래로").performScrollTo().performClick()
                     rule.onNodeWithText("팀 추가").performScrollTo().performClick()

@@ -55,6 +55,7 @@ class InvitationJoinDeviceTest {
 
             // ── Admin: issue a member invitation linked to the unregistered nurse record, then reissue it ──
             login(container, "admin")
+            click("더보기")
             click("초대 관리")
             waitText("$ward 초대 관리")
             waitText("가상 미가입 간호사 · 초대 없음")
@@ -85,8 +86,9 @@ class InvitationJoinDeviceTest {
             waitText("초대 역할: 간호사")
             typeMonth("2020-03")
             click("가입하기")
+            click("근무표")
             waitText("아직 확정된 근무표가 없습니다")
-            click("‹ 병동 목록")
+            click("$ward ▾")
             waitText(ward)
             assertEquals(listOf(InvitationRoles.MEMBER), container.api.wards().items.single().roles)
             open(memberLink) // single use
@@ -96,6 +98,7 @@ class InvitationJoinDeviceTest {
 
             // ── Admin: list reflects the join; issue an admin invitation; revoke and expire others ──
             login(container, "admin")
+            click("더보기")
             click("초대 관리")
             waitText("가상 미가입 간호사 · 가입됨")
             waitText("가입 완료 · 간호사", substring = true)
@@ -138,9 +141,9 @@ class InvitationJoinDeviceTest {
             login(container, "admin2")
             waitText("초대 역할: 관리자")
             click("가입하기")
-            waitText("본인 근무표에 연결된 간호사 정보가 없습니다.")
-            click("‹ 병동 목록")
-            waitText("초대 관리")
+            waitText("구성원 · 초대")
+            click("$ward ▾")
+            waitText(ward)
             assertEquals(listOf(InvitationRoles.ADMIN), container.api.wards().items.single().roles)
             logout(container)
 
@@ -192,11 +195,15 @@ class InvitationJoinDeviceTest {
             .execute().use { assertEquals("Fixture expiry", 200, it.code) }
     }
 
-    /** Reads the one-time link from the dialog, then closes it. */
+    /** Copies the one-time link through the user action; the token stays masked on screen. */
     private fun takeLink(): String {
         var found: String? = null
+        waitText("초대 링크가 준비됐어요")
+        click("복사")
         await {
-            found = findPrefix(instrumentation.uiAutomation.rootInActiveWindow, "nurseflow://invite#token=")
+            instrumentation.runOnMainSync {
+                found = instrumentation.targetContext.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text?.toString()
+            }
             found != null
         }
         assertNotNull("Issued link must be a parseable development link", parseInviteLink(found!!))

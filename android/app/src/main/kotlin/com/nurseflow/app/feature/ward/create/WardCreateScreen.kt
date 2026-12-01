@@ -197,8 +197,8 @@ private fun WardSetupGuide(
         item { GuideItem("팀·간호사 경력·편성 단계", "지금 가능해요") {
             OutlinedButton(onClick = { onOpenStaff(created) }) { Text("팀·간호사·구성원 관리 열기") }
         } }
-        item { GuideItem("근무 유형·필요 인원", "앱에서 곧 설정할 수 있어요") }
-        item { GuideItem("휴가·반차 입력", "앱에서 곧 설정할 수 있어요") }
+        item { GuideItem("근무 유형·필요 인원", "병동 홈의 더보기 → 병동 설정에서 입력해요.") }
+        item { GuideItem("휴가·반차 입력", "병동 홈의 더보기 → 승인 부재에서 입력해요.") }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onClose) { Text("병동 목록으로") }

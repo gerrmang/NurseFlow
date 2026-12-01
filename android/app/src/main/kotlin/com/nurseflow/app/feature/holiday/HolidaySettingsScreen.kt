@@ -109,8 +109,21 @@ fun HolidaySettingsScreen(wardName: String, model: HolidaySettingsViewModel, onB
             Text("목표시간 정책", style = MaterialTheme.typography.titleMedium)
             Text("분 단위로 입력하세요. Night 전담의 빈 값은 일반 월 목표 또는 근무 유형 환산시간을 사용해요.")
             s.policy.forEachIndexed { i, v ->
-                HolidayField("${holidayPolicyLabels[i]} (분)", v, enabled, number = true) { model.editPolicy(i, it) }
-                Text(v.toIntOrNull()?.let { holidayMinutes(it) } ?: if (i >= 4 && v.isEmpty()) "일반 값 사용" else "유효한 정수를 입력하세요")
+                if (i == 0 || i == 1 || i == 4) Text(when (i) { 0 -> "월 목표 계산"; 1 -> "근무가 아닌 날의 인정 시간"; else -> "Night 전담 (선택)" }, style = MaterialTheme.typography.titleMedium)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val number = v.toIntOrNull()
+                            val minimum = if (i == 0) 1 else 0
+                            val maximum = if (i == 4) 44640 else 1440
+                            OutlinedButton(enabled = enabled && number != null && number > minimum, onClick = { model.editPolicy(i, maxOf(minimum, (number ?: minimum) - 60).toString()) }, contentPadding = PaddingValues(8.dp), modifier = Modifier.semantics { contentDescription = "${holidayPolicyLabels[i]} 1시간 줄이기" }) { Text("−") }
+                            OutlinedTextField(v, { model.editPolicy(i, it) }, label = { Text("${holidayPolicyLabels[i]} (분)") }, enabled = enabled, singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                            OutlinedButton(enabled = enabled && (number == null || number < maximum), onClick = { model.editPolicy(i, minOf(maximum, maxOf(minimum, (number ?: 0) + 60)).toString()) }, contentPadding = PaddingValues(8.dp), modifier = Modifier.semantics { contentDescription = "${holidayPolicyLabels[i]} 1시간 늘리기" }) { Text("+") }
+                        }
+                        Text(v.toIntOrNull()?.let { holidayMinutes(it) } ?: if (i >= 4 && v.isEmpty()) "일반 값 사용" else "유효한 정수를 입력하세요", style = MaterialTheme.typography.bodySmall)
+                        if (i >= 4 && v.isNotEmpty()) TextButton(enabled = enabled, onClick = { model.editPolicy(i, "") }) { Text("${holidayPolicyLabels[i]} 일반 값 사용") }
+                    }
+                }
             }
             if (parseHolidayPolicy(s.policy) == null) Text("하루 1~1440분, 환산시간 0~1440분, Night 전담 월 목표 0~44640분으로 입력해 주세요.")
             Button(onClick = { confirmation = "policy" }, enabled = enabled && s.policyDirty && parseHolidayPolicy(s.policy) != null) { Text("목표시간 정책 저장") }

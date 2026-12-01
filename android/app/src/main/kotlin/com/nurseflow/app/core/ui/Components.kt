@@ -13,15 +13,15 @@ import com.nurseflow.app.ui.theme.NurseFlowColors as C
 @Composable
 fun KakaoButton(onClick: () -> Unit, loading: Boolean) {
     Button(
-        onClick, Modifier.fillMaxWidth().height(52.dp), enabled = !loading,
+        onClick, Modifier.fillMaxWidth().height(48.dp), enabled = !loading,
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color(0xFFFEE500), disabledContainerColor = Color(0xFFFEE500),
-            contentColor = Color(0xD9000000),
+            contentColor = Color(0xFF191600),
         ),
     ) {
         if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color(0xD9000000), strokeWidth = 2.dp)
-        else Text("카카오 로그인")
+        else Text("카카오로 시작하기")
     }
 }
 

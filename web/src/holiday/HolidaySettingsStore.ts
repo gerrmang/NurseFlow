@@ -6,6 +6,7 @@ interface State {
   month: string; wardName: string; timeZone: string; calendar: HolidayCalendar | null; etag: string
   days: HolidayDay[]; policy: TargetPolicy | null; calendarDirty: boolean; policyDirty: boolean
   loading: boolean; busy: boolean; stale: boolean; forbidden: boolean; uncertain: boolean; notice: string | null
+  yearCalendars: Record<string, HolidayCalendar>; yearLoading: boolean; yearError: boolean
 }
 const denied = (e: ApiError) => [401, 403].includes(e.status) || ['WARD_NOT_FOUND', 'USER_NOT_FOUND', ClientErrorCode.SESSION_EXPIRED, ClientErrorCode.ABORTED].includes(e.code)
 const messages: Record<string, string> = {
@@ -18,20 +19,47 @@ export class HolidaySettingsStore {
   private listeners = new Set<() => void>()
   private ticket = 0
   private disposed = false
+  private yearTicket = 0
   constructor(readonly api: HolidaySettingsApi, private wards: () => Promise<WardList>, readonly wardId: string, month: string) {
-    this.state = { month, wardName: '', timeZone: 'UTC', calendar: null, etag: '', days: [], policy: null, calendarDirty: false, policyDirty: false, loading: true, busy: false, stale: true, forbidden: false, uncertain: false, notice: null }
+    this.state = { month, wardName: '', timeZone: 'UTC', calendar: null, etag: '', days: [], policy: null, calendarDirty: false, policyDirty: false, loading: true, busy: false, stale: true, forbidden: false, uncertain: false, notice: null, yearCalendars: {}, yearLoading: false, yearError: false }
   }
   getSnapshot = () => this.state
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f) } }
   private patch(p: Partial<State>) { if (!this.disposed) { this.state = { ...this.state, ...p }; this.listeners.forEach(f => f()) } }
   activate() { this.disposed = false }
-  dispose() { this.disposed = true; ++this.ticket }
+  dispose() { this.disposed = true; ++this.ticket; ++this.yearTicket }
+  async loadYear() {
+    if (!this.editable()) return
+    const mine = ++this.yearTicket, epoch = this.ticket, tag = this.state.etag, year = this.state.month.slice(0, 4)
+    this.patch({ yearLoading: true, yearError: false, yearCalendars: {} })
+    const calendars: Record<string, HolidayCalendar> = {}
+    let failed = false
+    try {
+      const ward = (await this.wards()).items.find(w => w.wardId === this.wardId && w.roles.includes('WARD_ADMIN'))
+      if (!ward) throw new ApiError(403, 'FORBIDDEN')
+      for (let first = 1; first <= 12; first += 3) {
+        const results = await Promise.allSettled(Array.from({ length: 3 }, (_, i) => this.api.calendar(`${year}-${String(first + i).padStart(2, '0')}`)))
+        if (this.disposed || mine !== this.yearTicket || epoch !== this.ticket) return
+        for (const result of results) {
+          if (result.status === 'rejected') { if (denied(asApiError(result.reason))) throw result.reason; failed = true }
+          else if (result.value.etag !== tag) failed = true
+          else calendars[result.value.value.month] = result.value.value
+        }
+      }
+      this.patch({ yearCalendars: calendars, yearError: failed })
+    } catch (e) {
+      if (!this.disposed && mine === this.yearTicket && epoch === this.ticket) {
+        if (denied(asApiError(e))) this.fail(e, false)
+        this.patch({ yearCalendars: {}, yearError: true })
+      }
+    } finally { if (!this.disposed && mine === this.yearTicket) this.patch({ yearLoading: false }) }
+  }
   editable() { const s = this.state; return !this.disposed && !!s.calendar && !s.loading && !s.busy && !s.stale && !s.forbidden && !s.uncertain }
   editDay(day: HolidayDay, remove = false) { if (this.editable()) this.patch({ days: [...this.state.days.filter(d => d.date !== day.date), ...(remove ? [] : [day])].sort((a, b) => a.date.localeCompare(b.date)), calendarDirty: true }) }
   editPolicy(policy: TargetPolicy) { if (this.editable()) this.patch({ policy, policyDirty: true }) }
   private fail(error: unknown, write: boolean, refresh = false) {
     const e = asApiError(error)
-    if (denied(e)) { this.patch({ calendar: null, policy: null, days: [], etag: '', forbidden: true, stale: true, notice: '관리 권한 또는 세션이 변경됐어요. 내 병동에서 다시 확인해 주세요.' }); return }
+    if (denied(e)) { this.patch({ calendar: null, policy: null, days: [], etag: '', yearCalendars: {}, forbidden: true, stale: true, notice: '관리 권한 또는 세션이 변경됐어요. 내 병동에서 다시 확인해 주세요.' }); return }
     const conflict = [409, 412].includes(e.status)
     const uncertain = write && !refresh && (e.status === 0 || e.status >= 500 || e.code === ClientErrorCode.INVALID_RESPONSE)
     this.patch({ stale: this.state.stale || conflict || uncertain, uncertain: this.state.uncertain || uncertain, notice: conflict ? '다른 화면에서 정책이 변경됐어요. 입력을 보관했어요. 최신 설정을 다시 조회한 뒤 확인해 주세요.' : uncertain ? '저장 결과가 불확실해요. 다시 보내지 말고 최신 설정을 조회해 결과를 확인해 주세요.' : messages[e.code] ?? (write ? '요청을 처리하지 못했어요. 입력을 유지했어요.' : '최신 설정을 불러오지 못했어요. 다시 조회해 주세요.') })
@@ -39,7 +67,8 @@ export class HolidaySettingsStore {
   async reload(month = this.state.month, reset: 'all' | 'calendar' | 'policy' = 'all', fromWrite = false, expectedTag?: string) {
     if (this.disposed || this.state.busy && !fromWrite || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000')) return false
     const mine = ++this.ticket
-    this.patch({ loading: true, stale: true })
+    ++this.yearTicket
+    this.patch({ loading: true, stale: true, yearCalendars: {}, yearLoading: false })
     try {
       const ward = (await this.wards()).items.find(w => w.wardId === this.wardId && w.roles.includes('WARD_ADMIN'))
       if (!ward) throw new ApiError(403, 'FORBIDDEN')

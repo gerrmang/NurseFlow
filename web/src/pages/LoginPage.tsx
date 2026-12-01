@@ -20,7 +20,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false)
   const [errorCode, setErrorCode] = useState<string | null>(null)
 
-  if (state.status === 'signedIn') return <Navigate to="/wards" replace />
+  if (state.status === 'signedIn') return <Navigate to="/wards" replace state={{ autoEnter: true }} />
   if (state.status !== 'signedOut') return <SessionStatusView />
 
   const routeNotice = (location.state as { notice?: string } | null)?.notice

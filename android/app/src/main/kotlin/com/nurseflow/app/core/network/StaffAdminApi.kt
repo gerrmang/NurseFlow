@@ -6,6 +6,8 @@ import retrofit2.http.*
 
 /** A5/A6 contract. This interface uses the non-retrying authenticated client. */
 interface StaffAdminApi {
+    @GET("api/v1/wards/{w}/staff/{id}/work-pattern") suspend fun workPattern(@Path("w") ward: String, @Path("id") id: String): SchedulePattern
+    @PUT("api/v1/wards/{w}/staff/{id}/work-pattern") suspend fun saveWorkPattern(@Path("w") ward: String, @Path("id") id: String, @Body input: SchedulePattern): SchedulePattern
     @GET("api/v1/wards/{w}/teams") suspend fun teams(@Path("w") ward: String): Items<AdminTeam>
     @GET("api/v1/wards/{w}/staff?includeInactive=true") suspend fun staff(@Path("w") ward: String): Items<AdminStaff>
     @GET("api/v1/wards/{w}/members") suspend fun members(@Path("w") ward: String): Items<AdminMember>

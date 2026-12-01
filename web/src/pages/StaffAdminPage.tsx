@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import { createScheduleSettingsApi, type Pattern } from '../api/scheduleSettingsApi'
 import { createStaffAdminApi } from '../api/staffAdminApi'
 import type { StaffAdjustment, StaffMember, Team, WardMember } from '../api/types'
 import { useSessionManager } from '../session/SessionContext'
 import { StaffAdminStore, type StaffData } from '../staff/StaffAdminStore'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 type Confirm = (label: string, explanation: string, operation: () => Promise<unknown>) => void
 type Run = (label: string, operation: () => Promise<unknown>) => Promise<boolean>
@@ -12,9 +14,10 @@ const profileStatus = { MISSING: '미입력', PENDING: '확인 대기', CONFIRME
 
 export function StaffAdminPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
+  const [params] = useSearchParams()
   const store = useMemo(() => new StaffAdminStore(createStaffAdminApi((path, init) => manager.authorizedFetch(path, init), wardId), () => manager.api.getWards(), wardId), [manager, wardId])
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const [tab, setTab] = useState<'staff' | 'detail' | 'members'>('staff')
+  const [tab, setTab] = useState<'staff' | 'detail' | 'members'>(() => params.get('tab') === 'members' ? 'members' : 'staff')
   const [selected, setSelected] = useState('')
   const [confirmation, setConfirmation] = useState<{ label: string; explanation: string; operation: () => Promise<unknown> } | null>(null)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
@@ -40,16 +43,15 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
       <p>이미 처리됐을 수 있으니 목록과 해당 기록을 확인해 주세요. 생성 요청을 다시 보내면 중복될 수 있어요.</p>
       <button disabled={state.stale || state.loading || state.busy} onClick={() => store.acknowledge()}>목록에서 결과를 확인했어요</button>
     </section>}
-    {confirmation && !state.forbidden && <section className="card confirm" aria-label="변경 확인">
+    {confirmation && !state.forbidden && <ConfirmDialog title="변경 확인" confirmLabel="확인하고 실행" busy={state.busy} confirmDisabled={state.loading || state.stale || state.uncertain} onClose={() => setConfirmation(null)} onConfirm={() => { const action = confirmation; setConfirmation(null); void run(action.label, action.operation) }}>
       <h2>{confirmation.label}</h2><p>{confirmation.explanation}</p>
-      <div className="actions"><button onClick={() => { const action = confirmation; setConfirmation(null); void run(action.label, action.operation) }}>확인하고 실행</button><button className="secondary" onClick={() => setConfirmation(null)}>취소</button></div>
-    </section>}
+    </ConfirmDialog>}
     {data && !state.forbidden && <>
       <div className="actions"><Link className="button secondary" to={`/wards/${encodeURIComponent(wardId)}/schedule-settings`}>근무 설정 · 근무 형태</Link></div>
       <nav className="actions segmented" aria-label="관리 화면">
         <button className={tab === 'staff' ? '' : 'secondary'} disabled={!!confirmation} aria-pressed={tab === 'staff'} onClick={() => setTab('staff')}>팀·간호사</button>
-        <button className={tab === 'detail' ? '' : 'secondary'} disabled={!!confirmation} aria-pressed={tab === 'detail'} onClick={() => setTab('detail')}>간호사 상세</button>
-        <button className={tab === 'members' ? '' : 'secondary'} disabled={!!confirmation} aria-pressed={tab === 'members'} onClick={() => setTab('members')}>구성원</button>
+        <Link className="button secondary" to={`/wards/${encodeURIComponent(wardId)}/invitations`}>초대</Link>
+        <button className={tab === 'members' ? '' : 'secondary'} disabled={!!confirmation} aria-pressed={tab === 'members'} onClick={() => setTab('members')}>권한</button>
       </nav>
       <fieldset className="admin-fields" disabled={locked}>
         <legend className="sr-only">병동 관리 입력</legend>
@@ -58,6 +60,7 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
           <Teams key={`teams:${state.version}`} data={data} store={store} run={run} confirm={confirm} />
         </>}
         {tab === 'detail' && <>
+          <button type="button" className="link" onClick={() => setTab('staff')}>‹ 팀·간호사 목록</button>
           <label className="field">간호사 선택<select value={selected} onChange={(event) => setSelected(event.target.value)}><option value="">선택해 주세요</option>{data.staff.map((item) => <option value={item.nurseId} key={item.nurseId}>{item.displayName}{item.active ? '' : ' · 기록 비활성'}</option>)}</select></label>
           {nurse ? <StaffDetail key={`${nurse.nurseId}:${state.version}`} nurse={nurse} data={data} store={store} run={run} confirm={confirm} /> : <p>목록에서 간호사를 선택해 주세요.</p>}
         </>}
@@ -117,7 +120,7 @@ function StaffList({ data, store, run, onSelect }: { data: StaffData; store: Sta
           <button className="staff-row" aria-label={item.displayName} aria-describedby={`staff-info-${item.nurseId} staff-account-${item.nurseId}`} onClick={() => onSelect(item.nurseId)}>
             <span className="staff-order" aria-hidden="true">{item.teamOrder ?? '—'}</span>
             <span className="staff-row-copy"><strong>{item.displayName}{item.seniorEligible && <span className="senior-mark" aria-hidden="true"> ★</span>}</strong><span id={`staff-info-${item.nurseId}`}>{item.team?.name ?? '미배정'} · 팀 안 순서 {item.teamOrder ?? '미지정'} · 편성 {stage(item.rosterStage)} · {item.active ? '기록 활성' : '기록 비활성'}{item.seniorEligible && <span className="sr-only"> · 선임 자격 있음</span>}</span></span>
-            <span id={`staff-account-${item.nurseId}`} className={`badge ${item.linkedAccount ? '' : 'badge-muted'}`}>{item.linkedAccount ? '계정 연결됨' : '계정 미연결'}</span>
+            <span className="staff-row-badges">{(item.profile.confirmedRank || item.profile.rank) && <span className="badge badge-muted">{item.profile.confirmedRank ?? `제출 직급 ${item.profile.rank}`}</span>}{item.profile.status === 'PENDING' && <span className="badge badge-warning">경력 확인 필요</span>}<span id={`staff-account-${item.nurseId}`} className={`badge ${item.linkedAccount ? '' : 'badge-muted'}`}>{item.linkedAccount ? '계정 연결됨' : '계정 미연결'}</span></span>
             <span className="row-chevron" aria-hidden="true">›</span>
           </button>
         </li>)}</ul>
@@ -164,6 +167,23 @@ function TeamPicker({ label, teams, value, onChange }: { label: string; teams: T
   return <label className="field">{label}<select value={value} onChange={(event) => onChange(event.target.value)}><option value="">미배정</option>{teams.map((team) => <option key={team.teamId} value={team.teamId}>{team.name}</option>)}</select></label>
 }
 
+function StaffWorkPattern({ wardId, nurseId, confirm }: { wardId: string; nurseId: string; confirm: Confirm }) {
+  const manager = useSessionManager()
+  const api = useMemo(() => createScheduleSettingsApi(manager.authorizedFetch.bind(manager), wardId), [manager, wardId])
+  const [current, setCurrent] = useState<Pattern['workPattern']>()
+  const [selected, setSelected] = useState<Pattern['workPattern']>()
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let active = true
+    api.pattern(nurseId).then(value => { if (active) { setCurrent(value.workPattern); setSelected(value.workPattern); setError(false) } }, () => { if (active) setError(true) })
+    return () => { active = false }
+  }, [api, nurseId, attempt])
+  return <section className="card" aria-label="간호사 근무 형태"><h3>근무 형태</h3><p className="notice">변경하면 이 간호사가 들어간 초안을 다시 검증해요.</p>
+    {error ? <p role="alert">근무 형태를 불러오지 못했어요. <button type="button" className="link" onClick={() => setAttempt(v => v + 1)}>다시 조회</button></p> : current ? <><div className="actions segmented">{([['GENERAL', '일반 3교대'], ['DAY_EVENING_ONLY', 'D · E 전담'], ['NIGHT_ONLY', 'Night 전담']] as const).map(([value, label]) => <button type="button" className={selected === value ? '' : 'secondary'} key={value} aria-pressed={selected === value} onClick={() => setSelected(value)}>{label}</button>)}</div><button type="button" disabled={!selected || selected === current} onClick={() => confirm('근무 형태 변경', '허용 근무가 바뀌며 관련 초안은 재검증 대상이 돼요. Night 전담 기간 기록은 별도로 관리해요.', () => api.savePattern(nurseId, { workPattern: selected! }))}>근무 형태 저장</button></> : <p role="status">근무 형태 조회 중…</p>}
+  </section>
+}
+
 function StaffDetail({ nurse, data, store, run, confirm }: { nurse: StaffMember; data: StaffData; store: StaffAdminStore; run: Run; confirm: Confirm }) {
   const [name, setName] = useState(nurse.displayName)
   const [qualifications, setQualifications] = useState(nurse.qualifications.join('\n'))
@@ -183,6 +203,7 @@ function StaffDetail({ nurse, data, store, run, confirm }: { nurse: StaffMember;
   }, [store, nurse.nurseId, attempt])
   return <section className="staff-detail" aria-label="간호사 상세"><header className="staff-detail-summary"><span className="staff-avatar" aria-hidden="true">{nurse.displayName.slice(0, 1)}</span><h2>{nurse.displayName}</h2></header>
     <p>{nurse.active ? '간호사 기록 활성' : '간호사 기록 비활성'} · {nurse.linkedAccount ? '계정 연결됨' : '계정 미연결'}</p>
+    <StaffWorkPattern wardId={store.wardId} nurseId={nurse.nurseId} confirm={confirm} />
     <details className="profile-summary"><summary>경력·편성 정보 요약</summary><dl className="summary"><dt>병원 입사 연월</dt><dd>{nurse.profile.hospitalJoinedOn ?? '미입력'}</dd><dt>실제 경력 상태</dt><dd>{profileStatus[nurse.profile.status]}</dd>
       <dt>확정 경력 시작</dt><dd>{nurse.profile.confirmedCareerStartedOn ?? '미입력'}</dd><dt>확정 직급</dt><dd>{nurse.profile.confirmedRank ?? '미입력'}</dd>
       <dt>경력 개월 수</dt><dd>{nurse.profile.experienceMonths == null ? '미설정' : `${nurse.profile.experienceMonths}개월`}</dd><dt>서버 계산 단계</dt><dd>{stage(nurse.profile.scoringStage)}</dd>

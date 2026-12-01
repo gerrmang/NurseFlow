@@ -41,5 +41,5 @@ export function KakaoCallbackPage() {
     loginReturn,
   })
   if (destination.kind === 'wait') return <SessionStatusView />
-  return <Navigate to={destination.to} replace state={destination.state} />
+  return <Navigate to={destination.to} replace state={destination.to === '/wards' ? { ...destination.state, autoEnter: true } : destination.state} />
 }

@@ -1,0 +1,12 @@
+@font-face { font-family: 'Noto Sans KR'; src: url('../assets/NotoSansKR.ttf') format('truetype'); font-style: normal; font-weight: 100 900; font-display: swap; }
+:root { font-family: 'Noto Sans KR', sans-serif; --error: #c62828; --muted: #5f6b7a; --success: #0b6b4f; --success-soft: #e8f7f2; }
+.shift-vy, .shift-am, .shift-pm { border-style: dashed; }
+.field { font-size: 12px; line-height: 16px; }
+.notice, .hints { font-size: 11px; line-height: 14px; }
+.selected-hospital { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+.selected-hospital > div { flex: 1; }
+.selected-hospital p { margin: 4px 0 0; }
+.hospital-search-input { display: flex; align-items: center; gap: 8px; padding: 0 14px; border: 2px solid var(--brand); border-radius: 12px; background: var(--surface); }
+.hospital-search-input input { flex: 1; min-width: 0; border: 0; padding-left: 0; }
+.ward-create-guide { display: flex; align-items: center; gap: 8px; padding: 14px; background: var(--subtle); border-radius: 12px; }
+.ward-create-page { max-width: 640px; }

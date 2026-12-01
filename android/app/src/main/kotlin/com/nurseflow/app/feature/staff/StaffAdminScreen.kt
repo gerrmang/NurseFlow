@@ -21,10 +21,11 @@ import com.nurseflow.app.core.network.*
 import kotlin.math.abs
 
 @Composable
-fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () -> Unit, onForbidden: () -> Unit, onScheduleSettings: (() -> Unit)? = null) {
+fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () -> Unit, onForbidden: () -> Unit, onScheduleSettings: (() -> Unit)? = null, onInvitations: (() -> Unit)? = null) {
     val state by model.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
     var editTeamId by rememberSaveable { mutableStateOf<String?>(null) }
     val editTeam = state.data?.teams?.firstOrNull { it.teamId == editTeamId }
     var teamDialog by rememberSaveable { mutableStateOf(false) }
@@ -79,11 +80,13 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
         } else {
             Row {
                 TextButton(onClick = { tab = 0 }) { Text("팀·간호사") }
-                TextButton(onClick = { tab = 1 }) { Text("구성원") }
+                onInvitations?.let { TextButton(onClick = it, enabled = !state.busy) { Text("초대") } }
+                TextButton(onClick = { tab = 1 }) { Text("권한") }
             }
             if (tab == 0) {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
+                        OutlinedTextField(query, { query = it }, label = { Text("간호사 이름 검색") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Text("팀 ${data.teams.size}개 · 간호사 기록 ${data.staff.size}명")
                         Text("팀 안 위쪽이 더 선임이에요. 입사 연월과 별도로 저장해요. 일반 편집은 마지막 저장이 반영돼요.")
                         Row {
@@ -91,6 +94,12 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
                             TextButton(onClick = { selectedId = null; staffDialog = true }, enabled = state.editable) { Text("간호사 등록") }
                         }
                     }
+                    if (query.isNotBlank()) {
+                        val found = data.staff.filter { it.displayName.contains(query.trim()) }
+                        if (found.isEmpty()) item { Text("검색 결과가 없어요.") }
+                        items(found, key = { "search-${it.nurseId}" }) { nurse -> NurseButton(nurse) { selectedId = nurse.nurseId; model.history(nurse.nurseId) } }
+                    }
+                    if (query.isBlank()) {
                     items(data.teams.sortedBy { it.sortOrder }, key = { it.teamId }) { team ->
                         TeamCard(team, data.staff.filter { it.team?.teamId == team.teamId }, state.editable, state.version,
                             onEdit = { editTeamId = team.teamId; teamDialog = true },
@@ -102,6 +111,7 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
                         NurseButton(nurse) { selectedId = nurse.nurseId; model.history(nurse.nurseId) }
                     }
                     if (data.staff.isEmpty()) item { Text("등록된 간호사 기록이 없어요.") }
+                    }
                 }
             } else {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -142,7 +152,12 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
 }
 
 @Composable private fun NurseButton(nurse: AdminStaff, onClick: () -> Unit) {
-    TextButton(onClick = onClick) { Text("${nurse.displayName} · ${if (nurse.active) "활성" else "비활성"} · ${if (nurse.linkedAccount) "계정 연결" else "계정 미연결"}") }
+    TextButton(onClick = onClick) { Column(Modifier.fillMaxWidth()) { Text("${nurse.displayName}${if (nurse.seniorEligible) " ★" else ""} · ${if (nurse.active) "활성" else "비활성"} · ${if (nurse.linkedAccount) "계정 연결" else "계정 미연결"}"); NurseFacts(nurse) } }
+}
+
+@Composable private fun NurseFacts(nurse: AdminStaff) {
+    val rank = nurse.profile.confirmedRank ?: nurse.profile.rank?.let { "제출 직급 $it" }
+    if (rank != null || nurse.profile.status == "PENDING") Text(listOfNotNull(rank, if (nurse.profile.status == "PENDING") "경력 확인 필요" else null).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -181,7 +196,7 @@ private fun TeamCard(team: AdminTeam, staff: List<AdminStaff>, enabled: Boolean,
                                 }
                             }
                         }) {
-                        TextButton(onClick = { onOpen(id) }, modifier = Modifier.weight(1f)) { Text("${index + 1}. ${nurse.displayName}") }
+                        TextButton(onClick = { onOpen(id) }, modifier = Modifier.weight(1f)) { Column { Text("${index + 1}. ${nurse.displayName}${if (nurse.seniorEligible) " ★" else ""}"); NurseFacts(nurse) } }
                         TextButton(onClick = { move(id, -1) }, enabled = enabled && index > 0, modifier = Modifier.semantics { contentDescription = "${nurse.displayName} 위로" }) { Text("↑") }
                         TextButton(onClick = { move(id, 1) }, enabled = enabled && index < order.lastIndex, modifier = Modifier.semantics { contentDescription = "${nurse.displayName} 아래로" }) { Text("↓") }
                     }
@@ -197,10 +212,13 @@ private fun TeamCard(team: AdminTeam, staff: List<AdminStaff>, enabled: Boolean,
 @Composable
 private fun ColumnScope.StaffDetail(nurse: AdminStaff, data: StaffAdminData, state: StaffAdminState, model: StaffAdminViewModel,
                                    onEdit: () -> Unit, onConfirm: (String, () -> Unit) -> Unit) {
+    LaunchedEffect(nurse.nurseId, state.version, state.editable) { if (state.editable) model.loadPattern(nurse.nurseId) }
+    var pattern by remember(state.workPattern) { mutableStateOf(state.workPattern) }
     var month by rememberSaveable { mutableStateOf(nurse.profile.careerStartedOn ?: "") }
     var rank by rememberSaveable { mutableStateOf(nurse.profile.rank ?: "") }
     var senior by rememberSaveable { mutableStateOf(nurse.seniorEligible) }
     var stage by rememberSaveable { mutableStateOf(nurse.stageOverride) }
+    LaunchedEffect(state.workPattern, state.patternNurseId) { if (state.patternNurseId == nurse.nurseId) pattern = state.workPattern }
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Text(nurse.displayName, style = MaterialTheme.typography.titleLarge)
@@ -233,6 +251,15 @@ private fun ColumnScope.StaffDetail(nurse: AdminStaff, data: StaffAdminData, sta
                 (1..5).forEach { n -> TextButton(onClick = { stage = n }, enabled = state.editable, contentPadding = PaddingValues(2.dp), modifier = Modifier.widthIn(min = 32.dp)) { Text("$n") } }
             }
             Button(onClick = { model.saveSettings(nurse.nurseId, senior, stage) }, enabled = state.editable) { Text("선임·단계 저장") }
+        }
+        item {
+            Text("근무 형태", style = MaterialTheme.typography.titleMedium)
+            Text("바꾸면 이 간호사가 들어간 초안을 다시 검증해요. Night 전담 기간은 별도로 관리해요.")
+            val current = state.workPattern.takeIf { state.patternNurseId == nurse.nurseId }
+            state.patternError?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(onClick = { model.loadPattern(nurse.nurseId) }, enabled = state.editable) { Text("근무 형태 다시 조회") } }
+            if (current == null && state.patternError == null) Text("근무 형태 조회 중…")
+            listOf("GENERAL" to "일반 3교대", "DAY_EVENING_ONLY" to "D · E 전담", "NIGHT_ONLY" to "Night 전담").forEach { (code, label) -> Row { RadioButton(selected = pattern == code, onClick = { pattern = code }, enabled = state.editable && current != null); Text(label, Modifier.padding(top = 12.dp)) } }
+            Button(enabled = state.editable && current != null && pattern != null && pattern != current, onClick = { val selectedPattern = pattern!!; onConfirm("허용 근무가 바뀌며 관련 초안을 다시 검증해요. 근무 형태를 저장할까요?") { model.savePattern(nurse.nurseId, selectedPattern) } }) { Text("근무 형태 저장") }
         }
         item {
             Text("조정 이력", style = MaterialTheme.typography.titleMedium)

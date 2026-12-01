@@ -66,7 +66,7 @@ class StaffAdminScreenUiTest {
         rule.runOnIdle { assertEquals(listOf("n2", "n1", "n3"), saved) }
     }
     @Test fun lastAdminChangeRequiresConfirmationAndShowsServerRefusal() {
-        show(); rule.onNodeWithText("구성원", substring = false).performClick()
+        show(); rule.onNodeWithText("권한", substring = false).performClick()
         rule.onNodeWithText("관리자 해제").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(0, membershipWrites) }
         rule.onNodeWithText("변경", substring = false).performClick()

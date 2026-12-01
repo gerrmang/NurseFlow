@@ -62,6 +62,7 @@ data class StaffingSlotDto(
     val endAt: String,
     val status: String,
     val assignment: AssignmentDto? = null,
+    val shiftCode: String? = null,
 )
 
 @Serializable

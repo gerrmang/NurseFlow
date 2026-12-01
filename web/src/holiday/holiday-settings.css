@@ -9,3 +9,21 @@
 .holiday-page .holiday-total { font-size: 2rem; font-weight: 700; color: #087965; }
 .holiday-page fieldset { margin: 16px 0; }
 @media (max-width: 480px) { .holiday-page .holiday-grid { gap: 3px; } .holiday-page .holiday-day { min-height: 80px; padding: 7px 2px; } .holiday-page .holiday-day span, .holiday-page .holiday-day small { font-size: .65rem; } }
+.holiday-calendar-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.holiday-year-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.holiday-mini { padding: 12px; margin: 0; min-width: 0; }
+.holiday-mini.selected { outline: 2px solid var(--brand); }
+.holiday-mini h3 { margin: 0 0 6px; }
+.holiday-mini h3 button { padding: 0; min-height: 24px; }
+.holiday-mini p { margin: 8px 0 0; font-size: 11px; color: var(--muted); }
+.holiday-mini-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.holiday-mini-grid > span { font-size: 10px; color: var(--muted); }
+.holiday-mini-grid button { min-height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 11px; }
+.holiday-mini-grid button.rest { color: var(--error); background: var(--danger-soft, #fdecec); }
+@media (max-width: 1200px) { .holiday-calendar-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { .holiday-year-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+.holiday-stepper { display: flex; align-items: center; gap: 4px; }
+.holiday-stepper input { min-width: 0; }
+.holiday-stepper button { min-width: 36px; padding: 6px; }
+.holiday-minute-row { padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.holiday-minute-row > span { display: block; color: var(--muted); font-size: 11px; margin-top: 6px; }

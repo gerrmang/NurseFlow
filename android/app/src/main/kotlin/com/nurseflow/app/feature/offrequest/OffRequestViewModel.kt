@@ -14,6 +14,7 @@ data class OffRequestState(
     val month: YearMonth, val data: OffRequestData? = null, val loading: Boolean = false,
     val busy: Boolean = false, val stale: Boolean = true, val uncertain: Boolean = false,
     val forbidden: Boolean = false, val notice: String? = null, val version: Int = 0,
+    val submissionSerial: Int = 0,
 ) {
     val editable get() = data != null && !loading && !busy && !stale && !uncertain && !forbidden
     val canMoveMonth get() = !busy && !uncertain && !forbidden
@@ -122,7 +123,7 @@ class OffRequestViewModel(
             false
         }
     }
-    private fun write(label: String, operation: suspend () -> Unit) {
+    private fun write(label: String, progress: (() -> String)? = null, operation: suspend () -> Unit) {
         if (!valid() || !mutable.value.editable) return
         val started = epoch
         fun current() = valid() && epoch == started
@@ -152,7 +153,7 @@ class OffRequestViewModel(
             try {
                 val loaded = load()
                 if (current() && !mutable.value.forbidden)
-                    mutable.value = mutable.value.copy(notice = notice + if (loaded) "" else " 최신 조회 전에는 편집할 수 없어요.")
+                    mutable.value = mutable.value.copy(notice = notice + (progress?.invoke()?.let { " $it" } ?: "") + if (loaded) "" else " 최신 조회 전에는 편집할 수 없어요.")
             } finally { if (current()) mutable.value = mutable.value.copy(busy = false) }
         }
     }
@@ -169,6 +170,7 @@ class OffRequestViewModel(
             val result = api.submit(wardId, OffRequestInput(date, nurseId)).checked()
             require(result.date == date && result.status == "SUBMITTED" && result.source == if (admin) "ADMIN" else "NURSE")
             require(!admin || result.nurseId == nurseId)
+            mutable.value = mutable.value.copy(submissionSerial = mutable.value.submissionSerial + 1)
         }
     }
     fun decide(id: String, action: String) {
@@ -178,6 +180,48 @@ class OffRequestViewModel(
             val result = when (action) { "confirm" -> api.confirm(wardId, id); "reject" -> api.reject(wardId, id); else -> api.withdraw(wardId, id) }.checked()
             val expected = when (action) { "confirm" -> "CONFIRMED"; "reject" -> "REJECTED"; else -> "WITHDRAWN" }
             require(result.requestId == id && result.nurseId == item.nurseId && result.date == item.date && result.status == expected)
+        }
+    }
+    fun submitDates(dates: List<String>, nurseId: String? = null, confirmImmediately: Boolean = false) {
+        if (!mutable.value.editable) return
+        if (confirmImmediately && !admin) return
+        val data = mutable.value.data ?: return
+        val unique = dates.distinct().sorted()
+        if (unique.isEmpty() || unique.any { value -> runCatching { LocalDate.parse(value).let { it.toString() == value && YearMonth.from(it) == mutable.value.month } }.getOrDefault(false).not() }) return
+        if (admin && data.eligibility?.items?.none { it.nurseId == nurseId && it.eligible } != false || !admin && nurseId != null) return
+        if (!admin && ownCount(data.list) + unique.size > data.list.monthlyLimit) { message(offRequestError("OFF_REQUEST_LIMIT_REACHED")); return }
+        if (unique.any { date -> data.list.items.any { it.date == date && it.holdsDate && (!admin || it.nurseId == nurseId) } }) { message(offRequestError("OFF_REQUEST_DUPLICATE")); return }
+        val started = epoch
+        var received = 0; var confirmed = 0
+        write(if (confirmImmediately) "대리 접수 후 확정" else "${unique.size}일 신청", if (confirmImmediately) ({ "응답 확인: 접수 ${received}건 · 확정 ${confirmed}건. 중단된 접수는 신청 내역에서 확인해 주세요." }) else null) {
+            for (date in unique) {
+                if (!valid() || epoch != started) return@write
+                val result = api.submit(wardId, OffRequestInput(date, nurseId)).checked()
+                require(result.date == date && result.status == "SUBMITTED" && result.source == if (admin) "ADMIN" else "NURSE")
+                require(!admin || result.nurseId == nurseId)
+                received++
+                if (confirmImmediately) {
+                    if (!valid() || epoch != started || !checkAccess()) return@write
+                    if (!valid() || epoch != started) return@write
+                    val decision = api.confirm(wardId, result.requestId).checked()
+                    require(decision.requestId == result.requestId && decision.status == "CONFIRMED")
+                    confirmed++
+                }
+            }
+            mutable.value = mutable.value.copy(submissionSerial = mutable.value.submissionSerial + 1)
+        }
+    }
+    fun decideMany(ids: List<String>, action: String) {
+        val data = mutable.value.data ?: return
+        val unique = ids.distinct()
+        if (!admin || !mutable.value.editable || action !in listOf("confirm", "reject") || unique.isEmpty() || unique.any { id -> data.list.items.none { it.requestId == id && it.status == "SUBMITTED" } }) return
+        val started = epoch
+        write("${unique.size}건 일괄 ${if (action == "confirm") "확정" else "반려"}") {
+            for (id in unique) {
+                if (!valid() || epoch != started) return@write
+                val result = (if (action == "confirm") api.confirm(wardId, id) else api.reject(wardId, id)).checked()
+                require(result.requestId == id && result.status == if (action == "confirm") "CONFIRMED" else "REJECTED")
+            }
         }
     }
     fun canDecide(item: OffRequest, action: String, now: Instant = clock.instant()): Boolean {

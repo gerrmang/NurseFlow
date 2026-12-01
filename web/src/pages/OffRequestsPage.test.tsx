@@ -48,18 +48,49 @@ function setup(options: { admin?: boolean; secondNurse?: boolean; late?: boolean
   } })
   return { ...app, writes, reads, recover: () => { failure = undefined } }
 }
+async function showHistory() {
+  await userEvent.click(await screen.findByRole('tab', { name: '내 신청 내역' }))
+  return screen.findByRole('region', { name: '희망 오프 목록' })
+}
 async function selectDate(day = '02') {
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
   fireEvent.change(screen.getByLabelText('희망 날짜'), { target: { value: `${month}-${day}` } })
   return `${month}-${day}`
 }
-it('links both roles from the ward card and renders own status/source/history', async () => {
-  const app = setup(); const section = await screen.findByRole('region', { name: '희망 오프 목록' })
+it('toggles multiple dates and opens history only after an explicit successful submission', async () => {
+  const app = setup({ empty: true }); const user = userEvent.setup()
+  await screen.findByRole('form', { name: '본인 신청' })
+  const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  const first = screen.getByRole('button', { name: `${month}-02 선택` }), second = screen.getByRole('button', { name: `${month}-03 선택` })
+  await user.click(first); await user.click(second); await user.click(first)
+  expect(first).toHaveAttribute('aria-pressed', 'false'); expect(second).toHaveAttribute('aria-pressed', 'true')
+  await user.click(first)
+  expect(app.writes).toHaveLength(0)
+  await user.click(screen.getByRole('button', { name: '2일 신청' }))
+  await waitFor(() => expect(app.writes).toHaveLength(2))
+  expect(app.writes.map(w => w.body?.date)).toEqual([`${month}-02`, `${month}-03`])
+  await waitFor(() => expect(screen.getByRole('tab', { name: '내 신청 내역' })).toHaveAttribute('aria-selected', 'true'))
+  expect(screen.queryByRole('form', { name: '본인 신청' })).not.toBeInTheDocument()
+  expect(screen.getByRole('region', { name: '희망 오프 목록' })).toHaveTextContent(`${month}-03`)
+})
+it('switches nurse tabs with arrow keys and moves keyboard focus with selection', async () => {
+  setup(); const user = userEvent.setup()
+  const apply = await screen.findByRole('tab', { name: '희망 오프' })
+  apply.focus(); await user.keyboard('{ArrowRight}')
+  expect(screen.getByRole('tab', { name: '내 신청 내역' })).toHaveFocus()
+  expect(screen.getByRole('tabpanel', { name: '내 신청 내역' })).toBeVisible()
+  await user.keyboard('{Home}')
+  expect(apply).toHaveFocus()
+  expect(screen.getByRole('form', { name: '본인 신청' })).toBeVisible()
+})
+it('enters the ward home before request navigation and renders own status/source/history', async () => {
+  const app = setup(); const section = await showHistory()
   expect(section).toHaveTextContent('신청됨 · 간호사 본인 입력')
   expect(screen.getByRole('region', { name: '마감과 한도' })).toHaveTextContent('본인 신청 1 / 4일')
   expect(screen.queryByRole('form', { name: '희망 오프 정책' })).not.toBeInTheDocument()
   act(() => app.navigate('/wards'))
-  expect(await screen.findByRole('link', { name: '희망 오프' })).toHaveAttribute('href', path)
+  await userEvent.setup().click(await screen.findByRole('link', { name: OFF_MEMBER.wardName }))
+  expect(await screen.findByRole('link', { name: '신청' })).toHaveAttribute('href', path)
 })
 it('submits a nurse request with only date and restores it after reentry', async () => {
   const app = setup({ empty: true }); await screen.findByRole('form', { name: '본인 신청' })
@@ -67,7 +98,7 @@ it('submits a nurse request with only date and restores it after reentry', async
   await waitFor(() => expect(screen.getByRole('region', { name: '마감과 한도' })).toHaveTextContent('본인 신청 1 / 4일'))
   expect(app.writes[0]?.body).toEqual({ date })
   act(() => app.navigate('/wards')); await screen.findByRole('heading', { name: '내 병동' }); act(() => app.navigate(path))
-  expect(await screen.findByRole('region', { name: '희망 오프 목록' })).toHaveTextContent(date)
+  expect(await showHistory()).toHaveTextContent(date)
 })
 it('allows late exception requests but removes self withdrawal', async () => {
   const app = setup({ late: true }); await screen.findByRole('form', { name: '본인 신청' })
@@ -79,8 +110,10 @@ it('allows late exception requests but removes self withdrawal', async () => {
 })
 it('requires explicit confirmation for self withdrawal before deadline', async () => {
   const app = setup(); await screen.findByRole('form', { name: '본인 신청' })
+  await showHistory()
   await userEvent.click(screen.getByRole('button', { name: '철회' })); expect(app.writes).toHaveLength(0)
-  expect(screen.getByRole('region', { name: '요청 처리 확인' })).toHaveFocus()
+  expect(screen.getByRole('dialog', { name: '요청 처리 확인' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '취소' })).toHaveFocus()
   await userEvent.click(screen.getByRole('button', { name: '철회 실행' }))
   await waitFor(() => expect(screen.getByRole('region', { name: '희망 오프 목록' })).toHaveTextContent('철회됨'))
 })
@@ -95,7 +128,7 @@ it('lets admin proxy submit outside the nurse limit, confirm, filter and withdra
   const date = await selectDate(); await userEvent.click(screen.getByRole('button', { name: '대리 입력' }))
   await screen.findByText(/신청 완료/); expect(app.writes[0]?.body).toEqual({ date, nurseId: OFF_ITEM.nurseId })
   await userEvent.click(screen.getAllByRole('button', { name: '확정' })[0]!)
-  expect(screen.getByRole('region', { name: '요청 처리 확인' })).toHaveTextContent('공개 근무표는 재확정 전까지 유지')
+  expect(screen.getByRole('dialog', { name: '요청 처리 확인' })).toHaveTextContent('공개 근무표는 재확정 전까지 유지')
   await userEvent.click(screen.getByRole('button', { name: '확정 실행' })); await screen.findByText(/확정 완료/)
   await userEvent.selectOptions(screen.getByLabelText('상태 필터'), 'CONFIRMED')
   const section = screen.getByRole('region', { name: '희망 오프 목록' })
@@ -130,10 +163,10 @@ it.each(['NURSE_IDENTITY_REQUIRED', 'HTTP_503'])('shows %s without exposing stal
   const app = setup({ failure }); expect(await screen.findByRole('alert')).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '희망 오프 목록' })).not.toBeInTheDocument()
   app.recover(); await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
-  expect(await screen.findByRole('region', { name: '희망 오프 목록' })).toBeInTheDocument()
+  expect(await showHistory()).toBeInTheDocument()
 })
 it('erases the screen on logout and guards direct signed-out URLs', async () => {
-  const app = setup(); await screen.findByRole('region', { name: '희망 오프 목록' }); await act(() => app.manager.logout())
+  const app = setup(); await showHistory(); await act(() => app.manager.logout())
   expect(screen.queryByRole('region', { name: '희망 오프 목록' })).not.toBeInTheDocument()
   act(() => app.navigate(path)); expect(await screen.findByRole('button', { name: '카카오로 로그인' })).toBeInTheDocument()
 })

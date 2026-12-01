@@ -18,12 +18,18 @@ import { INVITE_PATH } from './invite/inviteLink'
 import { useSessionState } from './session/SessionContext'
 import { CALLBACK_PATH, type SessionUser } from './session/SessionManager'
 import { WardCreationGuard } from './ward/WardCreationGuard'
+import { WardLayout } from './ui/WardLayout'
+import { WardHomePage } from './pages/WardHomePage'
+import { MorePage } from './pages/MorePage'
+import { SetupPage } from './pages/SetupPage'
+import { MyProfilePage } from './pages/MyProfilePage'
+import { WardPolicyPage, type PolicyKind } from './pages/WardPolicyPage'
 
 export function AppRoutes() {
   return (
     <>
       <WardCreationGuard />
-      <Routes>
+      <WardLayout><Routes>
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path={CALLBACK_PATH} element={<KakaoCallbackPage />} />
@@ -33,6 +39,11 @@ export function AppRoutes() {
           element={<RequireSession>{(user, epoch) => <WardsPage key={`${user.userId}:${epoch}`} user={user} />}</RequireSession>}
         />
         <Route path="/wards/:wardId/invitations" element={<InvitationAdminRoute />} />
+        <Route path="/wards/:wardId/home" element={<WardOverviewRoute page="home" />} />
+        <Route path="/wards/:wardId/more" element={<WardOverviewRoute page="more" />} />
+        <Route path="/wards/:wardId/setup" element={<WardOverviewRoute page="setup" />} />
+        <Route path="/wards/:wardId/profile" element={<WardOverviewRoute page="profile" />} />
+        <Route path="/wards/:wardId/policies/:kind" element={<WardPolicyRoute />} />
         <Route path="/wards/new" element={<RequireSession>{(user, epoch) => <WardCreatePage key={`${user.userId}:${epoch}`} epoch={epoch} />}</RequireSession>} />
         <Route path="/wards/:wardId/staff" element={<StaffAdminRoute />} />
         <Route path="/wards/:wardId/off-requests" element={<OffRequestsRoute />} />
@@ -41,9 +52,21 @@ export function AppRoutes() {
         <Route path="/wards/:wardId/draft-roster" element={<DraftRosterRoute />} />
         <Route path="/wards/:wardId/published-roster" element={<PublishedRosterRoute />} />
         <Route path="*" element={<NotFoundPage />} />
-      </Routes>
+      </Routes></WardLayout>
     </>
   )
+}
+
+function WardOverviewRoute({ page }: { page: 'home' | 'more' | 'setup' | 'profile' }) {
+  const { wardId = '' } = useParams()
+  const Page = { home: WardHomePage, more: MorePage, setup: SetupPage, profile: MyProfilePage }[page]
+  return <RequireSession>{(user, epoch) => <Page key={`${user.userId}:${epoch}:${wardId}:${page}`} wardId={wardId} />}</RequireSession>
+}
+
+function WardPolicyRoute() {
+  const { wardId = '', kind = '' } = useParams()
+  if (!['rules', 'night', 'career', 'support', 'eligibility'].includes(kind)) return <NotFoundPage />
+  return <RequireSession>{(user, epoch) => <WardPolicyPage key={`${user.userId}:${epoch}:${wardId}:${kind}`} wardId={wardId} kind={kind as PolicyKind} />}</RequireSession>
 }
 
 function OffRequestsRoute() {
@@ -87,7 +110,7 @@ function InvitationAdminRoute() {
 
 function HomeRedirect() {
   const state = useSessionState()
-  if (state.status === 'signedIn') return <Navigate to="/wards" replace />
+  if (state.status === 'signedIn') return <Navigate to="/wards" replace state={{ autoEnter: true }} />
   if (state.status === 'signedOut') return <Navigate to="/login" replace />
   return <SessionStatusView />
 }

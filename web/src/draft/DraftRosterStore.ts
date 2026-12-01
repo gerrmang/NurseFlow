@@ -2,13 +2,17 @@ import { ApiError, asApiError } from '../api/http'
 import type { NurseFlowApi } from '../api/nurseflowApi'
 import type { WardMembership } from '../api/types'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
-import { DraftApiError, isTerminal, type Diagnostic, type DraftApi, type Eligibility, type GenerationJob, type Roster, type Slot, type Tagged } from './draftApi'
+import { DraftApiError, isTerminal, type Diagnostic, type DraftApi, type Eligibility, type GenerationJob, type Roster, type Slot, type Tagged, type RestDay, type Absence } from './draftApi'
 
 export interface Candidate { nurseId: string; displayName: string; allowed: boolean; hard: Diagnostic[]; soft: Diagnostic[] }
 /** A generation start whose result is unknown: resent unchanged (same key, If-Match and body) to recover the job. */
 export interface PendingStart { rosterId: string; etag: string; preserve: boolean; key: string }
 export interface CandidateList { slotId: string; etag: string; items: Candidate[] }
 export interface DraftState {
+  restDays?: Tagged<{ items: RestDay[] }>
+  restDaysError?: boolean
+  absences?: Tagged<{ items: Absence[] }>
+  absencesError?: boolean
   month: string
   ward: WardMembership | null
   roster: Tagged<Roster> | null
@@ -52,6 +56,7 @@ export const messages: Record<string, string> = {
   ROSTER_NOT_FOUND: '근무표를 찾을 수 없어요. 새로고침해 주세요.',
   IDEMPOTENCY_KEY_REUSED: '같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.',
   TOO_MANY_SLOTS: '생성할 근무 칸이 너무 많아요.',
+  REST_DAY_CONFLICT: '같은 날짜의 근무 배정이나 승인 부재와 겹쳐요. 해당 일정을 확인한 뒤 휴식일을 지정해 주세요.',
 }
 const conflictCodes = ['STALE_ROSTER_REVISION', 'NOT_DRAFT', 'DRAFT_EXISTS']
 const accessError = (e: ApiError) => e.status === 401 || e.status === 403 || ['WARD_NOT_FOUND', 'USER_NOT_FOUND', 'SESSION_EXPIRED', 'ABORTED'].includes(e.code)
@@ -74,6 +79,7 @@ const currentMonth = (now: Date) => `${now.getFullYear().toString().padStart(4, 
 export const slotOrder = (a: Slot, b: Slot) => a.date.localeCompare(b.date) || Date.parse(a.startAt) - Date.parse(b.startAt) || a.shiftCode.localeCompare(b.shiftCode) || a.slotId.localeCompare(b.slotId)
 
 export interface DraftStoreOptions {
+  month?: string
   now?: Date
   pollMs?: number
   key?: () => string
@@ -107,7 +113,7 @@ export class DraftRosterStore {
     this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
-      month: moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
+      month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
       nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], held: false,
     }
@@ -160,7 +166,7 @@ export class DraftRosterStore {
     if (this.disposed) return false
     const ticket = ++this.ticket
     const month = this.state.month
-    this.patch({ loading: true, ...(keep ? {} : { notice: null, error: false, violations: [], conflict: false }) })
+    this.patch({ loading: true, restDays: undefined, restDaysError: false, absences: undefined, absencesError: false, ...(keep ? {} : { notice: null, error: false, violations: [], conflict: false }) })
     try {
       const { items } = await this.memberships.getWards()
       if (!this.current(ticket)) return false
@@ -377,6 +383,48 @@ export class DraftRosterStore {
     return this.write(`unassign:${slotId}:${roster.etag}`, '배정 해제', async () => {
       await this.api.unassign(roster.value.rosterId, slotId, roster.etag)
       return '배정을 해제했어요.'
+    })
+  }
+
+  async loadRestDays() {
+    const roster = this.state.roster, mine = this.ticket
+    if (!roster || this.disposed || this.state.loading) return
+    try {
+      const days = await this.api.restDays(roster.value.rosterId)
+      if (!this.current(mine) || this.state.roster?.etag !== roster.etag) return
+      if (days.etag !== roster.etag || days.value.items.some(d => !d.date.startsWith(`${roster.value.month}-`))) throw new ApiError(0, 'INVALID_RESPONSE')
+      this.patch({ restDays: days, restDaysError: false })
+    } catch (error) {
+      if (!this.current(mine) || this.state.roster?.etag !== roster.etag) return
+      const e = asApiError(error)
+      if (accessError(e)) { this.stopPolling(); this.patch({ roster: null, ward: null, nurses: [], candidates: null, selectedSlotId: null, absences: undefined, restDays: undefined, error: true, notice: ACCESS }); return }
+      this.patch({ restDays: undefined, restDaysError: true })
+    }
+  }
+
+  async loadAbsences() {
+    const roster = this.state.roster, mine = this.ticket
+    if (!roster || this.disposed || this.state.loading) return
+    try {
+      const absences = await this.api.absences(roster.value.rosterId, roster.etag)
+      if (this.current(mine) && this.state.roster?.etag === roster.etag) this.patch({ absences, absencesError: false })
+    } catch (error) {
+      if (!this.current(mine) || this.state.roster?.etag !== roster.etag) return
+      const e = asApiError(error)
+      if (accessError(e)) { this.stopPolling(); this.patch({ roster: null, ward: null, nurses: [], candidates: null, selectedSlotId: null, absences: undefined, restDays: undefined, error: true, notice: ACCESS }); return }
+      this.patch({ absences: undefined, absencesError: true, ...([409, 412].includes(e.status) ? { conflict: true, notice: '부재 조회 중 초안이 변경됐어요. 최신 초안을 다시 조회해 주세요.' } : {}) })
+    }
+  }
+
+  setRestDay(nurseId: string, date: string, kind: RestDay['kind'] | null) {
+    const roster = this.state.roster, days = this.state.restDays
+    if (!roster || !days || days.etag !== roster.etag || !date.startsWith(`${roster.value.month}-`) || !this.state.nurses.some(n => n.nurseId === nurseId)) return Promise.resolve(false)
+    // This endpoint replaces the entire collection. Preserve every other nurse/date entry.
+    const items = days.value.items.filter(d => d.nurseId !== nurseId || d.date !== date)
+    if (kind) items.push({ nurseId, date, kind })
+    return this.write(`rest:${nurseId}:${date}:${kind}:${roster.etag}`, '휴식일 변경', async () => {
+      await this.api.replaceRestDays(roster.value.rosterId, items, days.etag)
+      return kind ? `${date} ${kind}를 지정했어요.` : `${date} 휴식일 지정을 해제했어요.`
     })
   }
 

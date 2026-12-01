@@ -1,4 +1,25 @@
-/* B10b-1 admin draft calendar. Builds on the off-page tokens; phone first, a 7-column grid from 1024px. */
+.draft-grid-area { min-width: 0; }
+.nurse-grid-scroll { max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.nurse-grid { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; font-size: 11px; }
+.nurse-grid th, .nurse-grid td { min-width: 30px; width: 30px; height: 40px; padding: 2px; text-align: center; border-bottom: 1px solid var(--border); }
+.nurse-grid thead th { height: 44px; background: var(--subtle); }
+.nurse-grid thead span, .nurse-grid thead small { display: block; }
+.nurse-grid th:first-child { position: sticky; left: 0; min-width: 140px; width: 140px; text-align: left; padding-left: 12px; background: var(--surface); z-index: 1; }
+.nurse-grid thead th:first-child { background: var(--subtle); }
+.nurse-grid th:last-child, .nurse-grid td:last-child { min-width: 64px; width: 64px; }
+.nurse-grid .grid-coverage th, .nurse-grid .grid-coverage td { height: 28px; background: var(--subtle); }
+.nurse-grid .grid-team th { height: 36px; background: var(--subtle); }
+.nurse-grid .grid-shortage { color: var(--error); background: var(--error-soft) !important; font-weight: 700; }
+.nurse-grid .grid-slot { position: relative; display: inline-flex; width: auto; min-height: 28px; padding: 2px; margin: 1px; border-radius: 6px; background: transparent; color: var(--text); border: 1px solid transparent; }
+.nurse-grid .grid-slot .shift-chip { min-width: 22px; min-height: 22px; padding: 2px; }
+.nurse-grid .grid-slot-empty { border-style: dashed; border-color: var(--error); }
+.nurse-grid .grid-slot[aria-pressed='true'] { border: 2px solid var(--brand); background: var(--brand-soft); }
+.grid-senior { color: var(--warning); font-size: 10px; }
+.grid-shortage { background: var(--warning-soft); color: var(--warning); }
+.grid-team-label { display: block; font-size: 10px; line-height: 14px; overflow-wrap: anywhere; }
+.hour-grid { border-collapse: collapse; width: 100%; white-space: nowrap; font-size: 12px; }
+.hour-grid td, .hour-grid th { padding: 10px; text-align: left; border-bottom: 1px solid var(--border); }
+/* Optional date view for compact screens. */
 .draft-page .draft-calendar { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .draft-page .draft-calendar > .roster-weekday, .draft-page .draft-calendar > span:empty { display: none; }
 .draft-page .draft-day { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
@@ -55,3 +76,6 @@
 .draft-page .draft-confirm-card > button, .draft-page .draft-conflict-inline button, .draft-page .draft-published .actions > * { margin-top: 12px; }
 .draft-conflict-inline { margin-top: 12px; padding: 8px 12px; border: 1px solid #f0c36d; border-radius: 12px; background: #fff4db; }
 .draft-page .draft-published { border-color: var(--brand); background: var(--brand-soft); }
+.grid-rest { min-width: 32px; min-height: 32px; padding: 2px; border: 0; background: transparent; color: var(--muted, #5f6b7a); }
+.grid-rest:not(:disabled):hover { background: #e5f5f2; }
+.grid-rest:disabled { opacity: .6; }

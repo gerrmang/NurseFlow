@@ -11,6 +11,29 @@ function setup() {
   const store = new HolidaySettingsStore(api, wards, ADMIN_WARD.wardId, calendar.month)
   return { api, store, wards }
 }
+it('reads the year in bounded groups and excludes months from another policy revision', async () => {
+  const { store, api } = setup(); await store.reload()
+  let active = 0, maximum = 0
+  const calendarApi = api.calendar as unknown as { mockImplementation: (f: (month: string) => Promise<{ value: typeof calendar; etag: string }>) => void }
+  calendarApi.mockImplementation(async month => {
+    active++; maximum = Math.max(maximum, active); await Promise.resolve(); active--
+    return { value: { ...calendar, month, target: { ...calendar.target, month } }, etag: month.endsWith('-12') ? '"p2"' : '"p1"' }
+  })
+  await store.loadYear()
+  expect(maximum).toBeLessThanOrEqual(3)
+  expect(Object.keys(store.getSnapshot().yearCalendars)).toHaveLength(11)
+  expect(store.getSnapshot().yearCalendars['2026-12']).toBeUndefined()
+  expect(store.getSnapshot().yearError).toBe(true)
+  expect(api.saveCalendar).not.toHaveBeenCalled()
+})
+it('discards the year and stops protected reads if admin membership is lost', async () => {
+  const { store, api, wards } = setup(); await store.reload(); api.calendar.mockClear(); wards.mockResolvedValue({ items: [] })
+  await store.loadYear()
+  expect(api.calendar).not.toHaveBeenCalled()
+  expect(store.getSnapshot().yearCalendars).toEqual({})
+  expect(store.getSnapshot().calendar).toBeNull()
+  expect(store.getSnapshot().forbidden).toBe(true)
+})
 const day: HolidayDay = { date: '2026-11-03', kind: 'WARD_WORKDAY', name: null }
 it('checks admin before protected reads', async () => {
   const { store, api, wards } = setup(); wards.mockResolvedValue({ items: [] })

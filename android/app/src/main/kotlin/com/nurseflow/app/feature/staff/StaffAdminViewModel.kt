@@ -13,6 +13,7 @@ data class StaffAdminState(
     val notice: String? = null, val version: Int = 0,
     val historyNurseId: String? = null, val history: List<AdminAdjustment> = emptyList(),
     val historyLoading: Boolean = false, val historyError: String? = null,
+    val patternNurseId: String? = null, val workPattern: String? = null, val patternError: String? = null,
 ) { val editable: Boolean get() = data != null && !loading && !busy && !stale && !uncertain && !forbidden }
 
 /** Session/ward-owned. Writes never replay automatically; every mutation resolves against a fresh snapshot. */
@@ -29,6 +30,8 @@ class StaffAdminViewModel(
     val state: StateFlow<StaffAdminState> = mutable.asStateFlow()
     private var ticket = 0
     private var historyTicket = 0
+    private var patternTicket = 0
+    private var patternJob: Job? = null
     private var active = false
     private var epoch = 0
     private var readJob: Job? = null
@@ -41,6 +44,7 @@ class StaffAdminViewModel(
             mutable.value = mutable.value.copy(uncertain = false, notice = "목록을 확인했어요. 필요한 작업을 계속할 수 있어요.")
     }
     fun deactivate() {
+        ++patternTicket; patternJob?.cancel()
         active = false; ++epoch; ++ticket; ++historyTicket
         readJob?.cancel(); historyJob?.cancel()
         // A sent mutation may have committed. Retain the uncertainty until next entry reload.
@@ -172,6 +176,34 @@ class StaffAdminViewModel(
     fun saveSettings(id: String, senior: Boolean, stage: Int?) {
         if (stage != null && stage !in 1..5) return
         write("편성 정보 저장") { api.settings(wardId, id, AdminRosterSettings(senior, stage)) }
+    }
+    fun loadPattern(id: String) {
+        patternJob?.cancel()
+        val mine = ++patternTicket
+        val version = mutable.value.version
+        if (!mutable.value.editable || !valid() || mutable.value.data?.staff?.none { it.nurseId == id } != false) return
+        mutable.value = mutable.value.copy(patternNurseId = id, workPattern = null, patternError = null)
+        patternJob = scope.launch {
+            try {
+                if (!checkAdmin()) return@launch
+                val pattern = apiCall { api.workPattern(wardId, id) }.workPattern
+                require(pattern in listOf("GENERAL", "DAY_EVENING_ONLY", "NIGHT_ONLY"))
+                if (valid() && mine == patternTicket && version == mutable.value.version) mutable.value = mutable.value.copy(workPattern = pattern)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (valid() && mine == patternTicket && version == mutable.value.version) {
+                    val msg = failure(e)
+                    if (valid() && mine == patternTicket && version == mutable.value.version) mutable.value = mutable.value.copy(patternError = msg)
+                }
+            }
+        }
+    }
+    fun savePattern(id: String, pattern: String) {
+        if (id != mutable.value.patternNurseId || mutable.value.workPattern == null || pattern !in listOf("GENERAL", "DAY_EVENING_ONLY", "NIGHT_ONLY")) return
+        write("근무 형태 저장") {
+            val result = api.saveWorkPattern(wardId, id, SchedulePattern(pattern))
+            require(result.workPattern == pattern)
+        }
     }
     fun membership(id: String, input: AdminMembershipInput) = write("구성원 변경") { api.membership(wardId, id, input) }
     fun history(id: String?) {

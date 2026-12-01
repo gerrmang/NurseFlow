@@ -5,8 +5,8 @@ import type { WardMembership } from '../api/types'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 
 export interface OffData { ward: WardMembership; list: OffRequestList; policy: OffPolicy | null; eligibility: OffEligibility | null }
-interface Draft { date: string; nurseId: string; filterNurse: string; filterStatus: string; exceptions: boolean }
-const emptyDraft = (): Draft => ({ date: '', nurseId: '', filterNurse: '', filterStatus: '', exceptions: false })
+interface Draft { date: string; dates: string[]; nurseId: string; filterNurse: string; filterStatus: string; exceptions: boolean }
+const emptyDraft = (): Draft => ({ date: '', dates: [], nurseId: '', filterNurse: '', filterStatus: '', exceptions: false })
 interface State {
   draft: Draft
   month: string; data: OffData | null; loading: boolean; busy: boolean; uncertain: boolean; stale: boolean
@@ -93,7 +93,7 @@ export class OffRequestStore {
     const admin = isAdmin(data)
     if (admin ? !data.eligibility?.items.some(item => item.nurseId === nurseId && item.eligible) : nurseId !== undefined || ownCount(data.list.items) >= data.list.monthlyLimit) return Promise.resolve(false)
     return this.run('신청', () => this.api.submit(date, admin ? nurseId : undefined)).then(success => {
-      if (success) this.updateDraft({ date: '', nurseId: '' })
+      if (success) this.updateDraft({ date: '', dates: [], nurseId: '' })
       return success
     })
   }
@@ -102,6 +102,51 @@ export class OffRequestStore {
     if (!data || !item || !openRequest(item)) return Promise.resolve(false)
     if (isAdmin(data) ? action !== 'withdraw' && item.status !== 'SUBMITTED' : action !== 'withdraw' || item.status !== 'SUBMITTED' || deadlinePassed(data.list)) return Promise.resolve(false)
     return this.run({ confirm: '확정', reject: '반려', withdraw: '철회' }[action], () => this.api.decide(requestId, action))
+  }
+  submitDates(dates: string[], nurseId?: string, confirmImmediately = false) {
+    const data = this.state.data, unique = [...new Set(dates)].sort()
+    if (!data || unique.length === 0 || unique.some(d => !validDate(d) || !d.startsWith(`${this.state.month}-`))) return Promise.resolve(false)
+    const admin = isAdmin(data)
+    if (confirmImmediately && !admin) return Promise.resolve(false)
+    if (admin ? !data.eligibility?.items.some(n => n.nurseId === nurseId && n.eligible) : nurseId !== undefined || ownCount(data.list.items) + unique.length > data.list.monthlyLimit) return Promise.resolve(false)
+    if (unique.some(date => data.list.items.some(i => i.date === date && openRequest(i) && (!admin || i.nurseId === nurseId)))) return Promise.resolve(false)
+    let received = 0, confirmed = 0
+    return this.batch(confirmImmediately ? '대리 접수 후 확정' : '날짜 신청', unique, async date => {
+      const mine = this.ticket
+      const request = await this.api.submit(date, admin ? nurseId : undefined)
+      received++
+      if (confirmImmediately) {
+        if (!this.current(mine)) throw new ApiError(0, 'ABORTED')
+        const ward = (await this.memberships.getWards()).items.find(w => w.wardId === this.wardId && w.roles.includes('WARD_ADMIN'))
+        if (!this.current(mine)) throw new ApiError(0, 'ABORTED')
+        if (!ward) throw new ApiError(403, 'FORBIDDEN')
+        await this.api.decide(request.requestId, 'confirm')
+        confirmed++
+      }
+    }).then(success => {
+      if (confirmImmediately && !this.disposed && this.state.data) this.patch({ notice: `응답 확인: 접수 ${received}건 · 확정 ${confirmed}건. ${this.state.notice ?? ''} 중단된 접수는 신청 내역에서 확인해 주세요.` })
+      if (success) this.updateDraft({ date: '', dates: [] })
+      return success
+    })
+  }
+  decideMany(ids: string[], action: 'confirm' | 'reject') {
+    const data = this.state.data, unique = [...new Set(ids)]
+    if (!isAdmin(data) || !unique.length || unique.some(id => !data!.list.items.some(i => i.requestId === id && i.status === 'SUBMITTED'))) return Promise.resolve(false)
+    return this.batch(action === 'confirm' ? '일괄 확정' : '일괄 반려', unique, id => this.api.decide(id, action))
+  }
+  private async batch(label: string, values: string[], operation: (value: string) => Promise<unknown>) {
+    if (this.disposed || this.state.busy || this.state.loading || this.state.stale || this.state.uncertain || !this.state.data) return false
+    let completed = 0
+    const success = await this.run(label, async () => {
+      const mine = this.ticket
+      for (const value of values) {
+        if (!this.current(mine)) throw new ApiError(0, 'ABORTED')
+        await operation(value)
+        completed++
+      }
+    })
+    if (!this.disposed) this.patch({ notice: `${values.length}건 중 ${completed}건의 처리 응답을 확인했어요. ${this.state.notice ?? ''}`, ...(success ? {} : { error: true }) })
+    return success
   }
   savePolicy(input: OffPolicyInput) {
     const data = this.state.data

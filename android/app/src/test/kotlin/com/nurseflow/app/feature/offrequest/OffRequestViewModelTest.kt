@@ -69,6 +69,54 @@ class OffRequestViewModelTest {
         if (access) listOf(MembershipDto("w1", "가상 병동", listOf(if (admin) "WARD_ADMIN" else "WARD_MEMBER"), true)) else emptyList()
     }, { valid }, { expired++; onExpired() }, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), YearMonth.of(2026, 12), scope)
     private fun open(admin: Boolean = false): OffRequestViewModel = model(admin).also { it.activate(); assertTrue(it.state.value.editable) }
+    @Test fun multiDateSubmissionStopsOnUnknownResponseAndDoesNotReplay() {
+        val vm = open()
+        api.write = { if (api.writes == 2) throw java.io.IOException("response lost") }
+        vm.submitDates(listOf("2026-12-12", "2026-12-10", "2026-12-11"))
+        assertEquals(2, api.writes)
+        assertTrue(vm.state.value.uncertain)
+        assertEquals(listOf("2026-12-10", "2026-12-11"), api.rows.map { it.date })
+        vm.submitDates(listOf("2026-12-12"))
+        assertEquals(2, api.writes)
+    }
+    @Test fun multiDateNurseLimitIsCheckedBeforeSending() {
+        api.limit = 1
+        val vm = open()
+        vm.submitDates(listOf("2026-12-10", "2026-12-11"))
+        assertEquals(0, api.writes)
+    }
+    @Test fun confirmsEachNewProxyRequestBeforeSubmittingNextDate() {
+        val vm = open(true)
+        vm.submitDates(listOf("2026-12-11", "2026-12-10"), "n1", true)
+        assertEquals(4, api.writes)
+        assertEquals(listOf("2026-12-10", "2026-12-11"), api.rows.map { it.date })
+        assertTrue(api.rows.all { it.status == "CONFIRMED" && it.source == "ADMIN" })
+        assertTrue(vm.state.value.notice.orEmpty().contains("접수 2건 · 확정 2건"))
+    }
+    @Test fun unknownProxyConfirmationKeepsSubmissionAndStopsWithoutReplay() {
+        val vm = open(true)
+        api.write = { if (api.writes == 2) throw java.io.IOException("response lost") }
+        vm.submitDates(listOf("2026-12-10", "2026-12-11"), "n1", true)
+        assertEquals(2, api.writes); assertEquals("SUBMITTED", api.rows.single().status)
+        assertTrue(vm.state.value.uncertain)
+        assertTrue(vm.state.value.notice.orEmpty().contains("접수 1건 · 확정 0건"))
+        vm.submitDates(listOf("2026-12-11"), "n1", true); assertEquals(2, api.writes)
+    }
+    @Test fun proxyConfirmationRechecksMembershipAndCannotBeUsedByNurse() {
+        val vm = open(true); accessRead = { if (api.writes == 1) access = false }
+        vm.submitDates(listOf("2026-12-10"), "n1", true)
+        assertEquals(1, api.writes); assertTrue(vm.state.value.forbidden)
+        access = true; accessRead = {}; val nurse = open()
+        nurse.submitDates(listOf("2026-12-11"), null, true); assertEquals(1, api.writes)
+    }
+    @Test fun batchDecisionsStopOnConflict() {
+        api.rows = (1..3).map { FakeOffApi.row("r$it", "2026-12-${9 + it}") }
+        val vm = open(true)
+        api.write = { if (api.writes == 2) throw ApiException(409, "OFF_REQUEST_STATE_CONFLICT", "상태 변경") }
+        vm.decideMany(listOf("r1", "r2", "r3"), "confirm")
+        assertEquals(2, api.writes)
+        assertEquals(listOf("CONFIRMED", "SUBMITTED", "SUBMITTED"), api.rows.map { it.status })
+    }
 
     @Test fun nurseEntryUsesOwnListAndSubmitsWithoutTarget() {
         val vm = open(); assertNull(vm.state.value.data!!.policy)

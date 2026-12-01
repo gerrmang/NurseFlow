@@ -37,7 +37,7 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         <button type="button" className="secondary compact-button" onClick={() => void store.load()} disabled={state.status === 'loading'}>새로고침</button>
       </div>
       {state.ward && <div className="actions segmented" role="group" aria-label="근무표 보기">
-        <button type="button" className="secondary" aria-pressed={state.mode === 'mine'} onClick={() => store.selectMode('mine')}>본인</button>
+        <button type="button" className="secondary" aria-pressed={state.mode === 'mine'} onClick={() => store.selectMode('mine')}>내 근무</button>
         {state.ward.canViewWardCalendar && <button type="button" className="secondary" aria-pressed={state.mode === 'ward'} onClick={() => store.selectMode('ward')}>병동 전체</button>}
       </div>}
       </div>

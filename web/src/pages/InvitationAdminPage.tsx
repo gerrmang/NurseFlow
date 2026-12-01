@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useParams } from 'react-router'
 import { asApiError, ClientErrorCode } from '../api/http'
 import type { CreatedInvitation, Invitation, InvitationRole, InvitationStatus, StaffMember } from '../api/types'
 import { buildAppPasteText, buildWebInviteLink, isLocalOrigin } from '../invite/inviteLink'
@@ -17,6 +17,10 @@ import {
 } from '../invite/invitationMessages'
 import { errorMessage } from '../messages'
 import { useSessionManager } from '../session/SessionContext'
+import { FormSheet } from '../ui/FormSheet'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import clockIcon from '../assets/navigation/invite_clock.svg'
+import linkIcon from '../assets/navigation/invite_link.svg'
 
 type Action = 'issue' | 'reissue' | 'revoke'
 
@@ -34,6 +38,7 @@ interface IssuedLink {
   availability: InvitationStatus | 'MISSING'
   role: InvitationRole
   reissued: boolean
+  expiresAt: string
 }
 
 type Reload = 'ok' | 'failed' | 'forbidden' | 'stale'
@@ -72,6 +77,7 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
   const [issued, setIssued] = useState<IssuedLink | null>(null)
   const [role, setRole] = useState<InvitationRole>('WARD_MEMBER')
   const [nurseId, setNurseId] = useState('')
+  const [creating, setCreating] = useState(false)
   const [confirming, setConfirming] = useState<{ invitationId: string; action: 'reissue' | 'revoke' } | null>(null)
 
   useEffect(() => {
@@ -177,6 +183,7 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
           token: created.token,
           role: created.invitation.role,
           reissued: action === 'reissue',
+          expiresAt: created.invitation.expiresAt,
         })
         if (action === 'issue') setNurseId('')
       }
@@ -262,10 +269,13 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
           최신 목록이 아닐 수 있어요. 새로고침으로 다시 불러와 주세요.
         </p>
       )}
-      {issued && <IssuedLinkPanel key={issued.invitationId} link={issued} onClose={() => setIssued(null)} />}
+      {issued && <IssuedLinkPanel key={issued.invitationId} wardName={load.wardName} link={issued} onClose={() => setIssued(null)} />}
 
-      <section className="card" aria-label="초대 만들기">
+      <button type="button" className="invite-create-button" disabled={busy} onClick={() => setCreating(true)}>새 초대 만들기</button>
+      <FormSheet title="초대 만들기" open={creating} busy={busy} onClose={() => setCreating(false)}>
+      <section aria-label="초대 입력">
         <h2>새 초대 만들기</h2>
+        <p>관리자는 근무표를 만들고 확정할 수 있어요. 역할과 연결할 기록을 확인해 주세요.</p>
         <div className="field">
           <label htmlFor="invite-role">역할</label>
           <select id="invite-role" value={role} onChange={(event) => setRole(event.target.value as InvitationRole)} disabled={busy}>
@@ -287,12 +297,13 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
           </div>
         )}
         <div className="actions">
-          <button type="button" onClick={issue} disabled={busy}>
+            <button type="button" onClick={() => { setCreating(false); void issue() }} disabled={busy}>
             {busy ? '처리하는 중…' : '초대 링크 만들기'}
           </button>
         </div>
-        <p className="notice">링크는 24시간 동안 한 번만 사용할 수 있어요. 만든 직후에만 복사할 수 있고 다시 볼 수 없어요.</p>
+        <p className="invite-expiry"><img src={clockIcon} width={18} height={18} alt="" />링크는 24시간 동안 한 번만 사용할 수 있어요. 만든 직후에만 복사할 수 있고 다시 볼 수 없어요.</p>
       </section>
+      </FormSheet>
 
       <section aria-label="초대 목록">
         <div className="toolbar">
@@ -306,7 +317,7 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
         <p className="notice">상태는 불러온 시점 기준이에요. 새로고침하면 갱신돼요.</p>
         {load.items.length === 0 && <p>아직 만든 초대가 없어요.</p>}
         <ul className="invite-list">
-          {load.items.map((item) => (
+          {['PENDING', 'PAST'].map(group => <Fragment key={group}><li role="presentation" className="invite-group-title"><h3>{group === 'PENDING' ? `대기 중 ${load.items.filter(i => i.status === 'PENDING').length}` : '지난 초대'}</h3></li>{load.items.filter(item => group === 'PENDING' ? item.status === 'PENDING' : item.status !== 'PENDING').map((item) => (
             <li key={item.invitationId} className="card">
               <div>
                 <div className="invite-row-title"><span className="ward-name">{invitationRoleLabel(item.role)} 초대</span><span className={`badge invitation-status-${item.status.toLowerCase()}`}>{invitationStatusLabel(item.status)}</span></div>
@@ -336,24 +347,16 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
                 </div>
               )}
               {confirming?.invitationId === item.invitationId && (
-                <div className="confirm" role="group" aria-label={`${actionName[confirming.action]} 확인`}>
+                <ConfirmDialog title={`${actionName[confirming.action]} 확인`} confirmLabel={`${actionName[confirming.action]} 확인`} busy={busy} onClose={() => setConfirming(null)} onConfirm={confirmed}>
                   <p>
                     {confirming.action === 'reissue'
                       ? '새 링크를 만들고 이전 링크는 철회할게요. 계속할까요?'
                       : '이 초대를 철회하면 링크를 더 이상 사용할 수 없어요. 계속할까요?'}
                   </p>
-                  <div className="actions">
-                    <button type="button" onClick={confirmed} disabled={busy}>
-                      {actionName[confirming.action]} 확인
-                    </button>
-                    <button type="button" className="secondary" onClick={() => setConfirming(null)} disabled={busy}>
-                      취소
-                    </button>
-                  </div>
-                </div>
+                </ConfirmDialog>
               )}
             </li>
-          ))}
+          ))}</Fragment>)}
         </ul>
       </section>
     </Shell>
@@ -383,6 +386,7 @@ function composeNotice(action: Action, failure: InviteFailure | null, reloaded: 
 }
 
 function Shell({ wardName, children }: { wardName: string | null; children: ReactNode }) {
+  const { wardId } = useParams()
   return (
     <main className="page invitation-admin-page">
       <header className="toolbar">
@@ -393,6 +397,7 @@ function Shell({ wardName, children }: { wardName: string | null; children: Reac
           </Link>
         </div>
       </header>
+      {wardName && wardId && <nav className="actions segmented" aria-label="구성원 관리"><Link className="button secondary" to={`/wards/${encodeURIComponent(wardId)}/staff`}>팀·간호사</Link><span className="button" aria-current="page">초대</span><Link className="button secondary" to={`/wards/${encodeURIComponent(wardId)}/staff?tab=members`}>권한</Link></nav>}
       {children}
     </main>
   )
@@ -412,7 +417,7 @@ function unusableReason(availability: IssuedLink['availability']): string {
 }
 
 /** Shows copy buttons for the freshly issued link. The raw link is shown only if copying fails. */
-function IssuedLinkPanel({ link, onClose }: { link: IssuedLink; onClose: () => void }) {
+function IssuedLinkPanel({ link, wardName, onClose }: { link: IssuedLink; wardName: string; onClose: () => void }) {
   const [copied, setCopied] = useState<'web' | 'app' | null>(null)
   const [manualText, setManualText] = useState<string | null>(null)
   const origin = window.location.origin
@@ -457,6 +462,8 @@ function IssuedLinkPanel({ link, onClose }: { link: IssuedLink; onClose: () => v
   return (
     <section className="card" aria-label="발급된 초대 링크">
       <h2>{link.reissued ? '새 링크' : '초대 링크'} · {invitationRoleLabel(link.role)}</h2>
+      <div className="invite-link-summary"><div><img src={linkIcon} width={20} height={20} alt="" /><strong>{origin}/invite#token=••••</strong></div><p>만료 · {formatInviteTime(link.expiresAt)}</p><p>1회 · {invitationStatusLabel(link.availability as InvitationStatus)}</p></div>
+      <aside className="invite-recipient-preview" aria-label="받는 사람 화면 미리보기"><h3>받는 사람 화면 미리보기</h3><p>{wardName}에서 {invitationRoleLabel(link.role)}로 초대했어요.</p><p>로그인 후 병동과 역할을 확인하고 가입해 주세요.</p></aside>
       <p>이 링크는 지금만 복사할 수 있어요. 닫으면 다시 볼 수 없고, 필요하면 재발급해야 해요. 24시간 동안 한 번만 사용할 수 있어요.</p>
       {isLocalOrigin(origin) && (
         <p role="note" className="notice">

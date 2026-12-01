@@ -22,7 +22,9 @@ class MainActivity : ComponentActivity() {
         val container = container
         setContent {
             NurseFlowTheme {
-                NurseFlowRoot(container)
+                androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+                    NurseFlowRoot(container)
+                }
             }
         }
     }

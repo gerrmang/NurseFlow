@@ -1,0 +1,11 @@
+.demand-template { display: grid; gap: 16px; margin-block: 16px; }
+.demand-template > section, .demand-template > aside { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); min-width: 0; }
+.demand-template-scroll { overflow-x: auto; }
+.demand-template table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.demand-template th, .demand-template td { padding: 8px; text-align: center; border-bottom: 1px solid var(--border); }
+.demand-template th:first-child { text-align: left; }
+.demand-template td input { width: 56px; min-height: 32px; text-align: center; padding: 4px; border-radius: 8px; }
+.demand-template label small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.demand-template-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; font-size: 11px; }
+.demand-template-calendar button { display: flex; flex-direction: column; padding: 4px; gap: 2px; min-width: 0; min-height: 42px; font-size: 11px; }
+@media(min-width: 1100px) { .demand-template { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; } }

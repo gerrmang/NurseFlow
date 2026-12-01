@@ -51,7 +51,7 @@ it('confirms only after each item is checked and then shows the published result
   await user.click(within(card).getByRole('checkbox', { name: /가상 간호사 둘 목표 160시간 · 환산 152시간 · 8시간 부족/ }))
   expect(confirm).toBeEnabled()
   await user.click(confirm)
-  await user.click(within(screen.getByRole('group', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
+  await user.click(within(screen.getByRole('dialog', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
   const result = await screen.findByRole('region', { name: '확정 결과' })
   expect(result).toHaveTextContent('공개 revision 2')
   expect(within(result).getByRole('link', { name: '공개 근무표 보기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/published-roster?month=${app.draft.month}`)
@@ -78,7 +78,7 @@ it('locks editing after an unknown confirm and recovers with the same request', 
     return res
   }
   await user.click(within(card).getByRole('button', { name: '확정하고 공개' }))
-  await user.click(within(screen.getByRole('group', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
+  await user.click(within(screen.getByRole('dialog', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
   const recover = await screen.findByRole('button', { name: '같은 확정 요청으로 확인' })
   expect(screen.getByRole('button', { name: '다음 달' })).toBeDisabled()
   await user.click(recover)
@@ -99,7 +99,7 @@ it('keeps the confirm recovery after a reload shows the draft already published'
     return res
   }
   await user.click(within(card).getByRole('button', { name: '확정하고 공개' }))
-  await user.click(within(screen.getByRole('group', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
+  await user.click(within(screen.getByRole('dialog', { name: '확정 확인' })).getByRole('button', { name: '확정' }))
   await screen.findByRole('region', { name: '확정 결과 확인 필요' })
   await user.click(screen.getByRole('button', { name: '새로고침' }))
   // The server already published, so the draft is gone; the recovery must stay.

@@ -22,6 +22,7 @@ import { useSessionManager, useSessionState } from '../session/SessionContext'
 import type { SessionUser } from '../session/SessionManager'
 import { SessionStatusView } from './SessionStatusView'
 import { Brand } from '../ui/Brand'
+import expiredIcon from '../assets/navigation/invite_expired.svg'
 
 /**
  * `/invite`. Steps are kept apart so React StrictMode (double initialization, effects run twice)
@@ -296,11 +297,13 @@ function JoinFlow({ invite, user, linkBusy }: { invite: PendingInvite; user: Ses
     <main className="page invite-page join-page">
       <section className="card" aria-busy={phase.kind === 'previewing' || phase.kind === 'submitting'}>
         <h1>초대로 가입</h1>
+        <p className="join-step">2단계 중 2단계 · 정보 입력</p>
         <p className="notice">{user.displayName}님으로 로그인되어 있어요.</p>
         {linkBusy && <p role="alert" className="error">다른 초대를 처리하는 중이라 새 링크를 받지 않았어요. 끝난 뒤 새 링크를 다시 열거나 붙여넣어 주세요.</p>}
         {phase.kind === 'previewing' && <p role="status">초대를 확인하고 있어요…</p>}
         {phase.kind === 'previewError' && (
           <>
+            {isTerminalInvitation(phase.failure) && <div className="invite-terminal"><div className="invite-terminal-icon">{phase.failure === 'expired' && <img src={expiredIcon} width={32} height={32} alt="" />}</div><h2>{phase.failure === 'expired' ? '초대 링크가 만료됐어요' : phase.failure === 'redeemed' ? '이미 사용된 초대 링크예요' : phase.failure === 'revoked' ? '취소된 초대 링크예요' : '초대 링크를 찾을 수 없어요'}</h2><p>관리자에게 새 초대 링크를 요청해 주세요.</p></div>}
             <p role="alert" className="error">
               {inviteFailureMessage(phase.failure)}
             </p>
@@ -343,9 +346,9 @@ function JoinFlow({ invite, user, linkBusy }: { invite: PendingInvite; user: Ses
                 <label htmlFor="join-month">병원 입사 연월 (예: 2021-03)</label>
                 <input
                   id="join-month"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={7}
+                  type="month"
+                  min="1950-01"
+                  max="9999-12"
                   value={month}
                   onChange={(event) => setMonth(event.target.value)}
                   autoComplete="off"

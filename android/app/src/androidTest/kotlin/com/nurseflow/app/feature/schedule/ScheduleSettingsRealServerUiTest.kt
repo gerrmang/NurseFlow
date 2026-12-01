@@ -59,6 +59,7 @@ class ScheduleSettingsRealServerUiTest {
         rule.onNodeWithText("변경 영향 확인").performScrollTo().performClick()
         rule.waitUntil(10_000) { model.state.value.preview != null }
         rule.onNodeWithText("영향 확인 후 저장").performScrollTo().performClick()
+        rule.onNodeWithText("확인하고 저장").performClick()
         ready()
         runBlocking { assertEquals(420, api.shifts(ward.wardId).body()!!.items.single().targetCreditMinutes) }
         choose("설정 항목: 근무 유형", "근무 형태")

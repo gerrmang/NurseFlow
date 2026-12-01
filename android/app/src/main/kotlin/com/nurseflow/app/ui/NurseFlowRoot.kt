@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -37,9 +38,17 @@ import com.nurseflow.app.feature.holiday.HolidaySettingsScreen
 import com.nurseflow.app.feature.holiday.HolidaySettingsViewModel
 import com.nurseflow.app.feature.schedule.ScheduleSettingsScreen
 import com.nurseflow.app.feature.schedule.ScheduleSettingsViewModel
+import com.nurseflow.app.feature.ward.WardOverviewScreen
+import com.nurseflow.app.feature.ward.WardOverviewViewModel
+import com.nurseflow.app.core.ui.WardNavigation
+import com.nurseflow.app.feature.ward.WardPolicyScreen
+import com.nurseflow.app.feature.ward.WardPolicyViewModel
+import com.nurseflow.app.feature.draft.DraftRosterScreen
+import com.nurseflow.app.feature.draft.DraftRosterViewModel
 
 @Composable
 fun NurseFlowRoot(container: AppContainer) {
+    val preferences = LocalContext.current.getSharedPreferences("ward_navigation", android.content.Context.MODE_PRIVATE)
     val session by container.session.state.collectAsStateWithLifecycle()
     val pendingInvite by container.invites.current.collectAsStateWithLifecycle()
     val invalidInvite by container.invites.invalidLink.collectAsStateWithLifecycle()
@@ -54,6 +63,13 @@ fun NurseFlowRoot(container: AppContainer) {
     var offWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var scheduleWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var holidayWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var overviewPage by rememberSaveable(sessionKey) { mutableStateOf("home") }
+    var policyKind by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var draftMonth by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var settingsMonth by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var settingsNurse by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var settingsFromDraft by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    var entryResolved by rememberSaveable(sessionKey) { mutableStateOf(false) }
     var wardEntry by rememberSaveable(sessionKey) { mutableStateOf(0) }
     var pasting by remember(sessionKey) { mutableStateOf(false) }
     var creatingWard by rememberSaveable(sessionKey) { mutableStateOf(false) }
@@ -89,6 +105,7 @@ fun NurseFlowRoot(container: AppContainer) {
                             createIntentArmed = createAfterLogin,
                             onCreateWard = { createAfterLogin = true },
                             onCancelCreateIntent = { createAfterLogin = false },
+                            onPasteInvitation = { pasting = true },
                         )
                         SessionState.LogoutFailed -> Column(Modifier.padding(24.dp)) {
                             Text("저장된 로그인 정보를 지우지 못했어요. 로그아웃을 다시 시도해 주세요.")
@@ -132,6 +149,52 @@ fun NurseFlowRoot(container: AppContainer) {
                                     onSessionInvalid = { container.logout() },
                                 )
                             }
+                            val activeWard = offWard ?: holidayWard ?: scheduleWard ?: staffWard ?: adminWard ?: ward
+                            LaunchedEffect(loaded, pendingInvite, creatingWard, current.userId) {
+                                if (!entryResolved && loaded != null && pendingInvite == null && !creatingWard) {
+                                    entryResolved = true
+                                    if (selectedWardId == null) {
+                                        val recent = preferences.getString("ward-${current.userId}", null)
+                                        val target = loaded.firstOrNull { it.wardId == recent } ?: loaded.singleOrNull()
+                                        if (target != null) { selectedWardId = target.wardId; overviewPage = "home" }
+                                    }
+                                }
+                            }
+                            LaunchedEffect(activeWard?.wardId, current.userId) {
+                                activeWard?.let { preferences.edit().putString("ward-${current.userId}", it.wardId).apply() }
+                            }
+                            val navigate: (String) -> Unit = { page ->
+                                val target = activeWard
+                                if (target != null) {
+                                    selectedWardId = target.wardId
+                                    adminWardId = null; staffWardId = null; offWardId = null; scheduleWardId = null; holidayWardId = null
+                                    overviewPage = page
+                                    if (page.startsWith("draft/")) { draftMonth = page.substringAfter("draft/"); overviewPage = "roster" }
+                                    if (page.startsWith("rest/")) {
+                                        val parts = page.split('/')
+                                        settingsMonth = parts.getOrNull(1); settingsNurse = parts.getOrNull(2); settingsFromDraft = true
+                                        if (target.isAdmin) scheduleWardId = target.wardId
+                                    }
+                                    policyKind = if (page.startsWith("policy/")) page.substringAfter("policy/") else null
+                                    when (page) {
+                                        "requests" -> offWardId = target.wardId
+                                        "staff" -> if (target.isAdmin) staffWardId = target.wardId
+                                        "settings" -> if (target.isAdmin) { settingsMonth = null; settingsNurse = null; settingsFromDraft = false; scheduleWardId = target.wardId }
+                                        "holiday" -> if (target.isAdmin) holidayWardId = target.wardId
+                                        "invites" -> if (target.isAdmin) adminWardId = target.wardId
+                                        "roster" -> wardEntry += 1
+                                    }
+                                }
+                            }
+                            val switchWard = {
+                                selectedWardId = null; adminWardId = null; staffWardId = null; offWardId = null; scheduleWardId = null; holidayWardId = null
+                                overviewPage = "home"
+                                policyKind = null
+                                entryResolved = true
+                                wardsModel.reload()
+                            }
+                            Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f)) {
                             when {
                                 // An invitation being handled takes precedence over the ward screens.
                                 pendingInvite != null -> {
@@ -157,6 +220,15 @@ fun NurseFlowRoot(container: AppContainer) {
                                         onOpenInvites = { leaveCreate(); adminWardId = it.wardId },
                                         onOpenStaff = { leaveCreate(); staffWardId = it.wardId },
                                     )
+                                }
+                                policyKind != null && ward != null && ward.isAdmin -> {
+                                    val kind = policyKind!!
+                                    val policy = viewModel(key = "policy-${ward.wardId}-$kind") {
+                                        WardPolicyViewModel(container.wardPolicyApi(), container.api, container.staffAdminApi(), container.scheduleSettingsApi(), ward.wardId, kind,
+                                            sessionValid = { val now = container.session.state.value; now is SessionState.SignedIn && now.userId == current.userId && now.generation == current.generation },
+                                            onSessionInvalid = { container.logout() })
+                                    }
+                                    WardPolicyScreen(policy) { policyKind = null; overviewPage = "setup" }
                                 }
                                 offWard != null -> {
                                     val off = viewModel(key = "off-${offWard.wardId}-${offWard.isAdmin}") {
@@ -186,8 +258,9 @@ fun NurseFlowRoot(container: AppContainer) {
                                             onSessionInvalid = { container.logout() })
                                     }
                                     ScheduleSettingsScreen(scheduleWard.wardName, settings,
-                                        onBack = { scheduleWardId = null; wardsModel.reload(silent = true) },
-                                        onForbidden = { scheduleWardId = null; staffWardId = null; selectedWardId = null; wardsModel.reload() })
+                                        onBack = { scheduleWardId = null; if (settingsFromDraft) overviewPage = "roster"; wardsModel.reload(silent = true) },
+                                        onForbidden = { scheduleWardId = null; staffWardId = null; selectedWardId = null; wardsModel.reload() },
+                                        initialTab = if (settingsFromDraft) "OF · SOF" else "근무 유형", initialMonth = settingsMonth, initialNurseId = settingsNurse)
                                 }
                                 staffWard != null -> {
                                     val staff = viewModel(key = "staff-${staffWard.wardId}") {
@@ -199,7 +272,8 @@ fun NurseFlowRoot(container: AppContainer) {
                                     StaffAdminScreen(staffWard.wardName, staff,
                                         onBack = { staffWardId = null; wardsModel.reload(silent = true) },
                                         onForbidden = { staffWardId = null; selectedWardId = null; wardsModel.reload() },
-                                        onScheduleSettings = { scheduleWardId = staffWard.wardId })
+                                        onScheduleSettings = { navigate("settings") },
+                                        onInvitations = { staffWardId = null; adminWardId = staffWard.wardId })
                                 }
                                 adminWard != null -> {
                                     BackHandler { adminWardId = null }
@@ -218,23 +292,47 @@ fun NurseFlowRoot(container: AppContainer) {
                                 }
                                 ward == null -> WardListScreen(
                                     wardsModel,
-                                    onSelect = { selectedWardId = it.wardId; wardEntry += 1 },
-                                    onManageInvitations = { adminWardId = it.wardId },
+                                    onSelect = { selectedWardId = it.wardId; overviewPage = "home"; wardEntry += 1 },
                                     onPasteInvitation = { pasting = true },
                                     onCreateWard = enterCreate,
                                     onLogout = container::logout,
-                                    onManageStaff = { staffWardId = it.wardId },
-                                    onOffRequests = { offWardId = it.wardId },
-                                    onScheduleSettings = { scheduleWardId = it.wardId },
-                                    onHolidaySettings = { holidayWardId = it.wardId },
                                 )
                                 else -> {
-                                    BackHandler { selectedWardId = null }
+                                    BackHandler { if (overviewPage in listOf("setup", "profile")) overviewPage = "more" else selectedWardId = null }
+                                    if (overviewPage in listOf("home", "more", "setup", "profile")) {
+                                        val overview = viewModel(key = "overview-${ward.wardId}-${ward.isAdmin}") {
+                                            WardOverviewViewModel(container.wardOverviewApi(), container.api, ward.wardId, ward.isAdmin,
+                                                sessionValid = { val now = container.session.state.value; now is SessionState.SignedIn && now.userId == current.userId && now.generation == current.generation },
+                                                onSessionInvalid = { container.logout() })
+                                        }
+                                        WardOverviewScreen(ward, (wards as? WardsUiState.Loaded)?.displayName.orEmpty(), overviewPage, overview, navigate, switchWard, { container.logout() })
+                                    } else if (ward.isAdmin && overviewPage == "roster") {
+                                        val initialMonth = draftMonth?.let { runCatching { java.time.YearMonth.parse(it) }.getOrNull() } ?: java.time.YearMonth.now().plusMonths(1)
+                                        val draft = viewModel(key = "draft-${ward.wardId}-$initialMonth") {
+                                            DraftRosterViewModel(container.draftRosterApi(), container.api, ward.wardId,
+                                                sessionValid = { val now = container.session.state.value; now is SessionState.SignedIn && now.userId == current.userId && now.generation == current.generation },
+                                                onSessionInvalid = { container.logout() }, initialMonth = initialMonth)
+                                        }
+                                        DraftRosterScreen(ward.wardName, draft, onBack = { overviewPage = "home" }, onNavigate = navigate)
+                                    } else {
                                     val roster = viewModel(key = "roster-${ward.wardId}") {
                                         PublishedRosterViewModel(container.api, ward.wardId, ward.canViewWardCalendar)
                                     }
                                     PublishedRosterScreen(ward.wardName, wardEntry, roster) { selectedWardId = null }
+                                    }
                                 }
+                            }
+                            }
+                            if (activeWard != null && pendingInvite == null && !creatingWard) {
+                                val tab = when {
+                                    offWard != null -> "requests"
+                                    staffWard != null || adminWard != null -> "staff"
+                                    policyKind != null || scheduleWard != null || holidayWard != null || overviewPage in listOf("setup", "profile") -> "more"
+                                    overviewPage == "published" -> "roster"
+                                    else -> overviewPage
+                                }
+                                WardNavigation(tab, activeWard.isAdmin, navigate)
+                            }
                             }
                             if (pasting) PasteInviteDialog(onDismiss = { pasting = false }) {
                                 pasting = false
@@ -250,6 +348,10 @@ fun NurseFlowRoot(container: AppContainer) {
                 text = { Text("올바른 초대 링크가 아니에요. 관리자에게 받은 링크를 다시 열어 주세요.") },
                 confirmButton = { TextButton(onClick = container.invites::dismissInvalidLink) { Text("확인") } },
             )
+            if (pasting && session !is SessionState.SignedIn) PasteInviteDialog(onDismiss = { pasting = false }) {
+                pasting = false
+                container.invites.offer(it)
+            }
             // Demo data is reachable only outside a signed-in session and never substitutes for server data.
             if (session !is SessionState.SignedIn) {
                 TextButton(onClick = { demo = true }) { Text("가상 근무표 시연 보기 (서버 미연동)") }

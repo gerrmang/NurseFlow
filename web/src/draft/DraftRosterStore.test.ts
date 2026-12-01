@@ -5,6 +5,48 @@ import { createDraftApi } from './draftApi'
 import { DraftRosterStore } from './DraftRosterStore'
 
 const MONTH = '2026-12'
+it('discards protected draft data after an absence or rest-day read loses access', async () => {
+  for (const endpoint of ['absences', 'rest-days']) {
+    const { store, server } = setup(); await store.reload()
+    server.failures.push({ match: `/${endpoint}`, status: 403, body: { code: 'WARD_ADMIN_REQUIRED' } })
+    if (endpoint === 'absences') await store.loadAbsences(); else await store.loadRestDays()
+    expect(store.getSnapshot().roster).toBeNull()
+    expect(store.getSnapshot().ward).toBeNull()
+    expect(store.getSnapshot().nurses).toEqual([])
+  }
+})
+it('rejects a legacy absence list when the following roster read is no longer the loaded revision', async () => {
+  const { store, server } = setup(); await store.reload()
+  server.roster = { ...server.roster!, revision: 2 }
+  await store.loadAbsences()
+  expect(store.getSnapshot().absences).toBeUndefined()
+  expect(store.getSnapshot().absencesError).toBe(true)
+  expect(store.getSnapshot().conflict).toBe(true)
+})
+it('preserves other rest days and requires a fresh complete snapshot for every replacement', async () => {
+  const { server, store, writes } = setup()
+  server.restDays = [{ nurseId: 'n-2', date: `${MONTH}-02`, kind: 'SOF' }]
+  await store.reload()
+  expect(await store.setRestDay('n-1', `${MONTH}-01`, 'OF')).toBe(false)
+  await store.loadRestDays()
+  expect(await store.setRestDay('n-1', `${MONTH}-01`, 'OF')).toBe(true)
+  expect(server.restDays).toEqual([{ nurseId: 'n-2', date: `${MONTH}-02`, kind: 'SOF' }, { nurseId: 'n-1', date: `${MONTH}-01`, kind: 'OF' }])
+  expect(writes()[0]!.headers['if-match']).toBe('"roster-r-1-r1"')
+  expect(await store.setRestDay('n-1', `${MONTH}-01`, null)).toBe(false)
+  await store.loadRestDays()
+  expect(await store.setRestDay('n-1', `${MONTH}-01`, null)).toBe(true)
+  expect(server.restDays).toEqual([{ nurseId: 'n-2', date: `${MONTH}-02`, kind: 'SOF' }])
+})
+
+it('does not overwrite rest days when another editor advances the roster revision', async () => {
+  const { server, store, writes } = setup()
+  await store.reload(); await store.loadRestDays()
+  server.restDays = [{ nurseId: 'n-2', date: `${MONTH}-02`, kind: 'SOF' }]; server.bump()
+  expect(await store.setRestDay('n-1', `${MONTH}-01`, 'OF')).toBe(false)
+  expect(store.getSnapshot().conflict).toBe(true)
+  expect(writes()).toHaveLength(1)
+  expect(server.restDays).toEqual([{ nurseId: 'n-2', date: `${MONTH}-02`, kind: 'SOF' }])
+})
 function setup(options: { roles?: string[]; draft?: boolean } = {}) {
   const server = new FakeDraftServer(MONTH)
   if (options.draft !== false) server.draft()

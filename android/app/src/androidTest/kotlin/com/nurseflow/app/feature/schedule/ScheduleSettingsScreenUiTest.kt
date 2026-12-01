@@ -66,6 +66,8 @@ class ScheduleSettingsScreenUiTest {
         rule.onNodeWithText("영향 확인 후 저장").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithText("변경 영향 확인").performScrollTo().performClick()
         rule.onNodeWithText("영향 확인 후 저장").performScrollTo().assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(0, writes) }
+        rule.onNodeWithText("확인하고 저장").performClick()
         rule.runOnIdle { assertEquals(1, writes); assertEquals(420, (captured as ScheduleShiftInput).targetCreditMinutes) }
     }
     @Test fun clearingDemandRequiresCheckboxAndConfirmation() {

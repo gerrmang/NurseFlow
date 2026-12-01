@@ -1,0 +1,47 @@
+.ward-navigation-brand { display: none; }
+.ward-navigation nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; display: flex; justify-content: space-around; padding: 4px 12px max(8px, env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
+.ward-nav-item { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; padding: 8px 4px; color: var(--muted); font-size: 11px; line-height: 14px; text-decoration: none; }
+.ward-nav-item.selected { color: var(--brand-deep); font-weight: 700; }
+.ward-content { padding-bottom: calc(80px + env(safe-area-inset-bottom)); min-width: 0; }
+.ward-frame .roster-sidebar, .ward-frame .off-sidebar, .ward-frame .settings-sidebar { display: none; }
+.ward-frame .page { min-height: auto; }
+.home-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 20px; }
+.home-heading small { display: block; color: var(--muted); font-size: 11px; }
+.home-heading a { text-decoration: none; color: var(--text); }
+.home-card h2 { margin-bottom: 8px; }
+.home-card > .button { display: flex; margin-top: 12px; }
+.next-shift { background: var(--primary); color: white; border-color: transparent; }
+.next-shift h2 { margin: 4px 0 6px; font-size: 24px; line-height: 32px; }
+.home-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.home-week > a { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px; border-radius: 12px; text-decoration: none; color: var(--text); }
+.home-week > a.today { background: var(--brand-soft); }
+.home-week small { font-size: 11px; color: var(--muted); }
+.home-counts { display: flex; flex-wrap: wrap; gap: 12px; }
+.home-counts > span { display: flex; gap: 4px; align-items: center; }
+.menu-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 12px 0; color: var(--text); text-decoration: none; border-bottom: 1px solid var(--border); }
+.menu-row:last-child { border-bottom: 0; }
+.menu-row > span:last-child { color: var(--muted); }
+.profile-card { display: flex; gap: 12px; align-items: center; }
+.profile-card p { color: var(--muted); font-size: 11px; }
+.setup-progress { padding: 16px; border-radius: 16px; background: var(--brand-soft); color: var(--brand-deep); }
+.setup-progress progress { width: 100%; accent-color: var(--brand); }
+.readiness-row { display: flex; align-items: center; gap: 12px; }
+.readiness-row > div { flex: 1; }
+.readiness-row p { font-size: 11px; color: var(--muted); }
+.badge-warning, .badge-missing { color: var(--warning); background: var(--warning-soft); }
+.badge-complete { color: #0b6b4f; background: #e8f7f2; }
+@media (min-width: 1024px) {
+  .ward-frame { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100svh; }
+  .ward-navigation { padding: 24px 16px; border-right: 1px solid var(--border); background: var(--surface); }
+  .ward-navigation-brand { display: flex; flex-direction: column; gap: 20px; margin-bottom: 20px; }
+  .ward-navigation-brand .nf-wordmark { font-size: 20px; }
+  .ward-switch { display: flex; flex-direction: column; padding: 12px; background: var(--bg); border-radius: 12px; color: var(--text); text-decoration: none; }
+  .ward-switch small { color: var(--muted); font-size: 11px; }
+  .ward-navigation nav { position: static; flex-direction: column; gap: 4px; padding: 0; border: 0; }
+  .ward-nav-item { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 12px; min-height: 44px; font-size: 14px; border-radius: 12px; }
+  .ward-nav-item.selected { background: var(--brand-soft); }
+  .ward-content { padding: 24px; }
+  .ward-frame .roster-page, .ward-frame .off-page, .ward-frame .settings-page { display: block; max-width: none; width: 100%; }
+  .ward-frame .roster-main, .ward-frame .off-main, .ward-frame .settings-main { padding: 0; }
+  .ward-frame .home-page, .ward-frame .more-page, .ward-frame .profile-page, .ward-frame .setup-page { max-width: 720px; }
+}

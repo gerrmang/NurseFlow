@@ -13,6 +13,7 @@ export class FakeDraftServer {
   month: string
   roster: Roster | null = null
   published = false
+  restDays: import('../draft/draftApi').RestDay[] = []
   job: GenerationJob | null = null
   requests: { method: string; path: string; headers: Record<string, string>; body?: unknown }[] = []
   /** Next response override for a path fragment, used once. */
@@ -78,6 +79,16 @@ export class FakeDraftServer {
     if (replay) { const res = json(replay.status, replay.body); res.headers.set('ETag', replay.etag); return res }
     const r = this.roster
     if (!r) return json(404, { code: 'ROSTER_NOT_FOUND' })
+    if (path.endsWith('/rest-days')) {
+      if (method === 'PUT') {
+        const conflict = stale()
+        if (conflict) return conflict
+        this.restDays = (body as { items: import('../draft/draftApi').RestDay[] }).items
+        this.bump()
+      }
+      return this.tagged(200, { items: this.restDays })
+    }
+    if (path.endsWith('/absences')) return json(200, { items: [] })
     if (path === `/rosters/${r.rosterId}` && method === 'GET') return this.tagged(200, r)
     if (path.endsWith('/generation-precheck')) return json(200, {
       rosterId: r.rosterId, wardId: r.wardId, month: r.month, revision: r.revision, ready: true, items: this.readinessItems, maxShiftsPerNurse: 22,

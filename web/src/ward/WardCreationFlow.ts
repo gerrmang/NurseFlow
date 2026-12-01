@@ -80,6 +80,10 @@ export class WardCreationFlow {
     this.pending = null
     this.update({ selected, error: null })
   }
+  changeHospital() {
+    if (this.state.busy || this.state.uncertain) return
+    this.update({ selected: null, error: null })
+  }
   setWardName(wardName: string) {
     if (this.locked) return
     this.pending = null
