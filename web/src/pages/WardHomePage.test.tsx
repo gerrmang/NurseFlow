@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { setupApp } from '../test/harness'
 import { json, USER_A } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
@@ -100,20 +100,27 @@ it('shows a nurse the next shift, this week and month totals without admin data 
   expect(within(nav).getByRole('link', { name: '신청' })).toHaveAttribute('href', `${home}/off-requests`)
 })
 
-it('opens the only ward’s home right after sign-in, but keeps the list for several wards', async () => {
+it('opens the only ward’s home right after sign-in, and asks again among several wards until one was opened', async () => {
+  window.localStorage.clear()
+  setup({ at: '/', wards: 2 })
+  expect(await screen.findByRole('heading', { name: '어느 병동으로 들어갈까요?' })).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(2)
+  expect(location()).toBe('/wards')
+  cleanup()
   const one = setup({ at: '/' })
   await waitFor(() => expect(location()).toBe(home))
+  await screen.findByRole('region', { name: '다음 근무' })
   one.unmount()
+  // The ward opened last is opened first next time, even with several wards.
   setup({ at: '/', wards: 2 })
-  expect(await screen.findByRole('list', { name: '소속 병동' })).toBeInTheDocument()
-  expect(location()).toBe('/wards')
+  await waitFor(() => expect(location()).toBe(home))
 })
 
 it('keeps the ward list when it is opened on purpose', async () => {
   const app = setup({ at: home })
   await screen.findByRole('region', { name: '다음 근무' })
   act(() => app.navigate('/wards'))
-  expect(await screen.findByRole('link', { name: '병동 홈' })).toHaveAttribute('href', home)
+  expect(await screen.findByRole('link', { name: /가상 내과 병동/ })).toHaveAttribute('href', home)
   expect(location()).toBe('/wards')
 })
 

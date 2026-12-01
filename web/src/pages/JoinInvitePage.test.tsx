@@ -382,12 +382,12 @@ describe('signed out: login round trip', () => {
     const w = world()
     const token = w.backend.seedInvitation({})
     const app = setupApp(`/invite#token=${token}`, { ...w })
-    expect(await screen.findByRole('button', { name: '카카오로 로그인' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '카카오로 로그인하고 가입' })).toBeInTheDocument()
     expect(w.backend.count('preview')).toBe(0)
     expect(w.storage.items.size).toBe(0)
     expect(location()).toBe('/invite')
 
-    await userEvent.setup().click(screen.getByRole('button', { name: '카카오로 로그인' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: '카카오로 로그인하고 가입' }))
     await waitFor(() => expect(app.redirect).toHaveBeenCalledTimes(1))
     expect(w.storage.items.size).toBe(1)
     const saved = JSON.parse(w.storage.items.get(LOGIN_RETURN_KEY)!) as Record<string, unknown>
@@ -401,7 +401,7 @@ describe('signed out: login round trip', () => {
     w.storage.failSet = true
     const app = setupApp(`/invite#token=${token}`, { ...w })
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: '카카오로 로그인' }))
+    await user.click(await screen.findByRole('button', { name: '카카오로 로그인하고 가입' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('로그인 중에 초대를 기억해 둘 수 없어요')
     expect(app.redirect).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: '그래도 카카오로 로그인' }))
@@ -415,7 +415,7 @@ describe('signed out: login round trip', () => {
     w.server.failNext('authorize', new ApiError(503, 'IDENTITY_PROVIDER_NOT_CONFIGURED'))
     const app = setupApp(`/invite#token=${token}`, { ...w })
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: '카카오로 로그인' }))
+    await user.click(await screen.findByRole('button', { name: '카카오로 로그인하고 가입' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('웹 로그인 설정이 아직 완료되지 않았어요')
     expect(w.storage.items.size).toBe(1)
     await user.click(screen.getByRole('button', { name: '초대 취소' }))
@@ -435,7 +435,7 @@ describe('signed out: login round trip', () => {
 
   async function roundTrip(w: ReturnType<typeof world>, token: string) {
     const first = setupApp(`/invite#token=${token}`, { ...w })
-    await userEvent.setup().click(await screen.findByRole('button', { name: '카카오로 로그인' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: '카카오로 로그인하고 가입' }))
     await waitFor(() => expect(first.redirect).toHaveBeenCalled())
     cleanup()
   }
@@ -462,7 +462,7 @@ describe('signed out: login round trip', () => {
     expect(await screen.findByText('카카오 로그인을 취소했어요.')).toBeInTheDocument()
     expect(location()).toBe('/invite')
     expect(app.store.getInvite()?.token).toBe(token)
-    expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '카카오로 로그인하고 가입' })).toBeInTheDocument()
     expect(w.storage.items.size).toBe(0)
   })
 
@@ -471,7 +471,7 @@ describe('signed out: login round trip', () => {
     const token = w.backend.seedInvitation({})
     await roundTrip(w, token)
     const app = setupApp('/auth/kakao/callback?code=unknown&state=s', { ...w })
-    expect(await screen.findByRole('button', { name: '카카오로 로그인' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '카카오로 로그인하고 가입' })).toBeInTheDocument()
     expect(location()).toBe('/invite')
     expect(app.store.getInvite()?.token).toBe(token)
     expect(screen.getByText(/로그인 시간이 지났거나/)).toBeInTheDocument()
@@ -481,7 +481,7 @@ describe('signed out: login round trip', () => {
     const w = world()
     w.server.registerCode('code-2', USER_A)
     setupApp('/auth/kakao/callback?code=code-2&state=s', { ...w })
-    await screen.findByText(`${USER_A.displayName}님, 안녕하세요.`)
+    await screen.findByText(`${USER_A.displayName}님으로 로그인했어요.`)
     expect(location()).toBe('/wards')
   })
 
@@ -490,7 +490,7 @@ describe('signed out: login round trip', () => {
     const token = w.backend.seedInvitation({})
     const clock = { t: Date.now() }
     const first = setupApp(`/invite#token=${token}`, { ...w, clock })
-    await userEvent.setup().click(await screen.findByRole('button', { name: '카카오로 로그인' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: '카카오로 로그인하고 가입' }))
     await waitFor(() => expect(first.redirect).toHaveBeenCalled())
     cleanup()
     clock.t += 10 * 60_000
@@ -565,7 +565,7 @@ describe('paste and waiting invitation', () => {
     const token = w.backend.seedInvitation({ role: 'WARD_ADMIN' })
     w.server.signInAs(USER_A)
     const app = setupApp('/wards', { ...w })
-    await screen.findByText('아직 소속된 병동이 없어요.')
+    await screen.findByText('아직 소속된 병동이 없어요')
     act(() => {
       app.store.offer(token)
     })
@@ -653,7 +653,7 @@ describe('PR review regressions', () => {
     await waitFor(() => expect(screen.getByTestId('route-state')).toHaveTextContent('null'))
     cleanup()
     setupApp('/wards', w)
-    await screen.findByText(USER_A.displayName + '님, 안녕하세요.')
+    await screen.findByText(USER_A.displayName + '님으로 로그인했어요.')
     expect(screen.queryByText(WARD_1.wardName + ' 병동에 가입했어요.')).not.toBeInTheDocument()
   })
 })

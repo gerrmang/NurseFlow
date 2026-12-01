@@ -110,7 +110,7 @@ it('moves months, changes mode and refetches when returning from ward list', asy
   await userEvent.click(screen.getByRole('button', { name: '병동 전체' }))
   await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
   const count = app.requests.length
-  act(() => app.navigate('/wards')); await screen.findByRole('heading', { name: '내 병동' })
+  act(() => app.navigate('/wards')); await screen.findByRole('heading', { name: /어느 병동으로 들어갈까요|아직 소속된 병동이 없어요/ })
   act(() => app.navigate(path)); await screen.findByRole('region', { name: '본인 공개 근무표' })
   expect(app.requests.length).toBeGreaterThan(count)
 })

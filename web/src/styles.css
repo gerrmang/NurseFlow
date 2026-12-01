@@ -307,3 +307,36 @@ button.roster-day:hover { background: var(--subtle); }
 .settings-nav { display: flex; gap: 4px; margin: 0 0 16px; padding: 4px; overflow-x: auto; border-radius: 12px; background: var(--subtle); }
 .settings-nav a { flex: 1 0 auto; padding: 8px 12px; border-radius: 10px; color: var(--muted); font-size: var(--fs-strong); font-weight: 700; line-height: var(--lh-strong); text-align: center; text-decoration: none; white-space: nowrap; }
 .settings-nav a.active { background: var(--surface); color: var(--brand-deep); box-shadow: 0 1px 2px #0f172914; }
+/* Ward start and choice (Figma L1-2, L1-5) */
+.wards-page { max-width: 480px; display: flex; flex-direction: column; }
+.start-brand { margin: 8px 0 24px; }
+.start-header { margin: 8px 0 16px; }
+.start-header p { margin-top: 8px; color: var(--muted); }
+.start-option { margin: 0 0 12px; }
+.start-option h2 { margin-bottom: 2px; }
+.start-option-primary { border: 2px solid var(--brand); }
+.start-option-primary .paste-form { margin-top: 16px; }
+a.start-option-link { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; }
+a.start-option-link > span:first-child { display: flex; flex: 1; flex-direction: column; gap: 4px; }
+.ward-choice { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--text); text-decoration: none; }
+.ward-choice:hover { border-color: var(--brand); }
+.ward-choice.highlight { border-color: var(--brand); background: var(--brand-soft); }
+.ward-choice-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.start-footer { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 24px; }
+.start-footer a { font-weight: 700; }
+.start-paste { width: 100%; }
+.start-paste summary { cursor: pointer; color: var(--brand-deep); font-weight: 700; }
+.start-paste .paste-form { margin-top: 12px; }
+button.link.start-footer-link { color: var(--muted); font-size: var(--fs-body); }
+/* Ward creation (Figma L1-3, L1-4) */
+.ward-create-page, .invite-page { max-width: 480px; }
+.page-back { display: inline-block; margin-bottom: 4px; color: var(--muted); font-weight: 700; text-decoration: none; }
+.page-header { margin-bottom: 12px; }
+.create-hospital { display: flex; align-items: center; gap: 12px; }
+.create-hospital > span { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.create-role { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.create-next { margin: 12px 0 0; padding-left: 20px; }
+.create-next li { margin-bottom: 10px; }
+.create-next li > span { display: block; }
+.ward-list .card.ward-choice { flex-direction: row; align-items: center; gap: 12px; }
+.ward-choice .badge { flex-shrink: 0; }

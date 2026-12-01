@@ -75,7 +75,7 @@ it('submits a nurse request with only date and restores it after reentry', async
   const date = await selectDate(); await userEvent.click(screen.getByRole('button', { name: '신청' }))
   await waitFor(() => expect(screen.getByRole('region', { name: '마감과 한도' })).toHaveTextContent('본인 신청 1 / 4일'))
   expect(app.writes[0]?.body).toEqual({ date })
-  act(() => app.navigate('/wards')); await screen.findByRole('heading', { name: '내 병동' }); act(() => app.navigate(path))
+  act(() => app.navigate('/wards')); await screen.findByRole('heading', { name: /어느 병동으로 들어갈까요|아직 소속된 병동이 없어요/ }); act(() => app.navigate(path))
   expect(await screen.findByRole('region', { name: '희망 오프 목록' })).toHaveTextContent(date)
 })
 it('allows late exception requests but removes self withdrawal', async () => {
