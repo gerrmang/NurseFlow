@@ -76,6 +76,23 @@ class OffRequestViewModel(
         readJob?.cancel()
         readJob = scope.launch { load() }
     }
+    private var handledEntry: Int? = null
+
+    /**
+     * Called once per entry into the screen with the month it was opened for. The same ViewModel is reused when the
+     * nurse comes back, so a month picked on the previous visit must not stick; a recreation of the same entry keeps
+     * what the nurse picked. A write whose result is unknown keeps its month until it is resolved.
+     */
+    fun enter(token: Int, month: YearMonth) {
+        if (token == handledEntry) return
+        val first = handledEntry == null
+        handledEntry = token
+        val s = mutable.value
+        if (first || month == s.month || !s.canMoveMonth || month.year !in 1..9999) return
+        mutable.value = OffRequestState(month, version = s.version + 1)
+        if (active) reload()
+    }
+
     fun changeMonth(delta: Long) {
         if (!valid() || !mutable.value.canMoveMonth || delta !in -1L..1L) return
         val month = mutable.value.month.plusMonths(delta)

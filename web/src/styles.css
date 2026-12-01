@@ -257,3 +257,4 @@ button.roster-day:hover { background: var(--subtle); }
 .off-state-submitted { background: var(--warning-soft); color: var(--warning); }
 .off-state-confirmed { background: var(--brand-soft); color: var(--brand-deep); }
 .off-state-rejected { background: var(--subtle); color: var(--muted); }
+.return-to-draft { margin: 0 0 8px; font-weight: 700; }
