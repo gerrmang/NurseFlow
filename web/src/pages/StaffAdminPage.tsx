@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
+import { ReturnToDraft } from '../ui/ReturnToDraft'
 import { createStaffAdminApi } from '../api/staffAdminApi'
 import type { StaffAdjustment, StaffMember, Team, WardMember } from '../api/types'
 import { useSessionManager } from '../session/SessionContext'
@@ -25,6 +26,7 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
   const nurse = data?.staff.find((item) => item.nurseId === selected)
   const session = manager.getState()
   return <main className="page staff-page">
+    <ReturnToDraft wardId={wardId} />
     <header className="toolbar"><div><h1>구성원</h1>{data && <p className="notice">{data.wardName} · 간호사 {data.staff.length}명</p>}</div><div className="actions"><button className="secondary compact-button" aria-label="최신 목록 불러오기" title="최신 목록 불러오기" disabled={state.busy || state.loading || !!confirmation} onClick={() => void store.reload()}><span aria-hidden="true">↻</span></button><Link to="/wards">내 병동</Link></div></header>
     {!state.forbidden && <p role="status" className={data?.eligibility?.demoMode && !state.stale ? 'error' : 'notice'}>
       {state.stale || !data ? '시연 모드 상태를 확인하고 있어요. 최신 목록을 불러와 주세요.' : !data.eligibility

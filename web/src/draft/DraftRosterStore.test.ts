@@ -1,14 +1,20 @@
 import { json } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
 import { FakeDraftServer } from '../test/draftFixtures'
+import { ApiError } from '../api/http'
 import { createDraftApi } from './draftApi'
 import { DraftRosterStore } from './DraftRosterStore'
 
 const MONTH = '2026-12'
-function setup(options: { roles?: string[]; draft?: boolean } = {}) {
+function setup(options: { roles?: string[]; draft?: boolean; hold?: (path: string) => Promise<void> | undefined } = {}) {
   const server = new FakeDraftServer(MONTH)
   if (options.draft !== false) server.draft()
-  const fetch = async (path: string, init?: RequestInit) => (await server.handle(path, init)) ?? json(404, { code: 'NOT_FOUND' })
+  const fetch = async (path: string, init?: RequestInit) => {
+    const response = (await server.handle(path, init)) ?? json(404, { code: 'NOT_FOUND' })
+    // The server has applied the request; only its answer is held back.
+    await options.hold?.(path)
+    return response
+  }
   const wards = { getWards: vi.fn(async () => ({ items: [{ ...WARD_1, roles: options.roles ?? ['WARD_ADMIN'], canViewWardCalendar: true }] })) } as never
   const timers: (() => void)[] = []
   let n = 0
@@ -263,4 +269,32 @@ it('keeps polling after a non-terminal cancel answer supersedes an in-flight pol
   timers.shift()!()
   await vi.waitFor(() => expect(store.getSnapshot().job?.status).toBe('CANCELLED'))
   expect(store.running).toBe(false)
+})
+
+it('drops a draft reload and candidate read that were already on the way when access was lost', async () => {
+  const { store } = setup()
+  await store.reload()
+  // Candidates for a slot and a fresh reload are both in flight when the server refuses access elsewhere.
+  store.selectSlot('s-1')
+  const pending = store.reload()
+  store.accessLost(new ApiError(403, 'WARD_ADMIN_REQUIRED'))
+  expect(await pending).toBe(false)
+  await vi.waitFor(() => expect(store.getSnapshot().candidatesLoading).toBe(false))
+  expect(store.getSnapshot()).toMatchObject({ roster: null, ward: null, candidates: null, loading: false, notice: '초안 편집은 병동 관리자만 할 수 있어요.' })
+})
+
+it('drops a placement answer that arrives after access was lost', async () => {
+  let release = () => {}
+  let holding = false
+  const { server, store } = setup({ hold: path => holding && path.includes('/slots/') && !path.endsWith('/validate') ? new Promise<void>(r => { release = r }) : undefined })
+  await store.reload()
+  store.selectSlot('s-1')
+  await vi.waitFor(() => expect(store.getSnapshot().candidatesLoading).toBe(false))
+  holding = true
+  const placing = store.assign('n-1')
+  await vi.waitFor(() => expect(server.requests.some(r => r.method !== 'GET' && r.path.includes('/slots/'))).toBe(true))
+  store.accessLost(new ApiError(403, 'WARD_ADMIN_REQUIRED'))
+  release()
+  expect(await placing).toBe(false)
+  expect(store.getSnapshot()).toMatchObject({ roster: null, ward: null, busy: false, notice: '초안 편집은 병동 관리자만 할 수 있어요.' })
 })

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
+import { ReturnToDraft } from '../ui/ReturnToDraft'
 import { createScheduleSettingsApi, type Shift, type ShiftInput, type Preview, type Requirement, type Absence, type Pattern } from '../api/scheduleSettingsApi'
 import { createStaffAdminApi } from '../api/staffAdminApi'
 import { ScheduleSettingsStore, type SettingsData } from '../schedule/ScheduleSettingsStore'
@@ -37,6 +38,7 @@ export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
   return <main className="page settings-page">
     <aside className="settings-sidebar" aria-label="병동 메뉴"><Brand /><Link className="settings-ward" to="/wards"><strong>{data?.wardName ?? '내 병동'}</strong><span>병동 선택 ▾</span></Link><span className="settings-current">설정</span></aside>
     <div className="settings-main">
+    <ReturnToDraft wardId={wardId} />
     <header className="toolbar"><div><h1>근무 설정</h1><p className="settings-subtitle">{data?.wardName ?? '병동'} · 근무 유형과 편성 기준</p></div><div className="actions"><Link to="/wards">내 병동</Link><button className="secondary" disabled={state.loading || state.busy || confirmation !== null} onClick={() => void store.reload()}>새로고침</button></div></header>
     <p className="notice">입력한 설정은 서버가 검증해요. 변경 후 초안 재검증이 필요할 수 있고, 공개본은 재확정 전까지 유지돼요.</p>
     {data && !state.forbidden && <Link to={`/wards/${encodeURIComponent(wardId)}/holiday-settings`}>휴일 달력·목표시간 설정</Link>}

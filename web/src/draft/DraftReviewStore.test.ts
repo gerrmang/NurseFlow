@@ -62,7 +62,7 @@ it('confirms with the exact acknowledgements, If-Match and a key, then shows the
   expect(server.published).toBe(true)
   expect(review.getSnapshot().published).toEqual({ month: MONTH, revision: 2 })
   expect(store.getSnapshot()).toMatchObject({ noDraft: true, publishedExists: true, held: false })
-  expect(store.getSnapshot().notice).toContain('확정해 간호사에게 공개했어요')
+  expect(store.getSnapshot().notice).toContain('근무표를 공개했어요')
 })
 
 it('refuses to confirm while the server reports a blocking rule violation', async () => {
@@ -83,7 +83,7 @@ it('reloads the check and clears acknowledgements on CONFIRM_ACK_MISMATCH', asyn
   server.hourShortfalls = [{ ...server.hourShortfalls[0]!, shortfallMinutes: 960 }]
   expect(await confirm()).toBe(false)
   const s = review.getSnapshot()
-  expect(s.notice).toContain('서버 계산과 달라요')
+  expect(s.notice).toContain('확인 항목이 달라졌어요')
   expect(s.check?.hourShortfalls.items[0]?.shortfallMinutes).toBe(960)
   expect(s.ackedSlots).toEqual([])
   expect(s.ackedHours).toEqual([])
