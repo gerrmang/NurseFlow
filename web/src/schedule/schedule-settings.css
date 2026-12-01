@@ -80,3 +80,4 @@ body:has(.settings-page) { background: #f4f6f8; }
 .settings-defaults .hints { margin: 8px 0; }
 .settings-defaults button { margin-top: 12px; }
 .settings-shift-hours { margin: 4px 0 8px; padding: 10px 14px; border-radius: 12px; background: var(--subtle); font-size: 13px; line-height: 19px; }
+.settings-default-conflict { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--warning-soft); color: var(--text); }

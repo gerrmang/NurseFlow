@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '../api/http'
 import type { Absence } from '../api/scheduleSettingsApi'
@@ -60,7 +60,7 @@ it('treats an end before the start as the next day and credits worked time minus
   fireEvent.change(screen.getByLabelText('시작 시각'), { target: { value: '22:00' } })
   fireEvent.change(screen.getByLabelText('종료 시각'), { target: { value: '07:00' } })
   fireEvent.change(screen.getByLabelText('휴게 시간(분)'), { target: { value: '60' } })
-  expect(screen.getByRole('status', { name: '근무 시간 계산' })).toHaveTextContent('종료는 다음 날 07:00 · 근무 9시간 − 휴게 1시간 = 인정 8시간')
+  expect(screen.getByRole('status', { name: '근무 시간 계산' })).toHaveTextContent('종료는 다음 날 07:00 · 근무 9시간 − 휴게 1시간 = 8시간 · 이 시간을 인정 시간과 월 목표 시간에 그대로 써요')
   expect(screen.queryByLabelText('실제 인정시간(분)')).not.toBeInTheDocument()
   await app.user.click(screen.getByRole('button', { name: '근무 유형 생성' }))
   await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
@@ -107,6 +107,29 @@ it('does not offer defaults once every kind exists and never reuses a code held 
   const group = await screen.findByRole('group', { name: '기본 근무 유형' })
   expect(group).toHaveTextContent('꺼 둔 E 가상 Evening')
   expect(screen.queryByRole('button', { name: '기본 근무 유형 만들기' })).not.toBeInTheDocument()
+})
+it('shows a code clash instead of silently skipping a missing default, and offers another code', async () => {
+  const app = open()
+  // D is held by an Evening shift, so the ward has no Day shift and D cannot be reused for it.
+  app.data.shifts = [{ ...SHIFT, code: 'D', displayName: '가상 Evening', kind: 'EVENING' }, { ...SHIFT, shiftTypeId: '40000000-0000-4000-8000-000000000003', code: 'N', kind: 'NIGHT' }]
+  await app.user.click(await screen.findByRole('button', { name: '새로고침' }))
+  const group = await screen.findByRole('group', { name: '기본 근무 유형' })
+  const clash = within(group).getByRole('alert')
+  expect(clash).toHaveTextContent('데이 근무 유형이 없어요.')
+  expect(clash).toHaveTextContent('기본 코드 D는 이미 이브닝 유형 “가상 Evening”이(가) 쓰고 있어')
+  expect(clash).toHaveTextContent('직접 등록해 주세요')
+  await app.user.click(within(clash).getByRole('button', { name: 'D1 코드로 데이 만들기 (07:00~15:00)' }))
+  await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
+  expect(JSON.parse(app.writes.mock.calls[0]![1].body as string)).toMatchObject({ code: 'D1', kind: 'DAY', startTime: '07:00', endTime: '15:00' })
+})
+it('keeps hand-set credited minutes apart from the worked-minus-break calculation', async () => {
+  const app = open()
+  app.data.shifts = [{ ...SHIFT, startTime: '07:00', endTime: '15:00', breakMinutes: 30, recognizedMinutes: 420, targetCreditMinutes: 420 }]
+  await app.user.click(await screen.findByRole('button', { name: '새로고침' }))
+  await app.user.selectOptions(await screen.findByLabelText('편집할 근무 유형'), SHIFT.shiftTypeId)
+  const hours = screen.getByRole('status', { name: '근무 시간 계산' })
+  expect(hours).toHaveTextContent('근무 8시간 − 휴게 30분 = 7시간 30분 · 직접 정한 인정 7시간 · 월 환산 7시간')
+  expect(hours).not.toHaveTextContent('= 인정 7시간')
 })
 it('keeps hand-set credited minutes on an existing shift', async () => {
   const app = open()

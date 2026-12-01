@@ -14,6 +14,7 @@ import '../schedule/schedule-settings.css'
 type Confirm = (label: string, text: string, operation: () => Promise<unknown>, preview?: Preview) => void
 type Run = (label: string, operation: () => Promise<unknown>) => Promise<boolean>
 const patterns: Record<Pattern['workPattern'], string> = { GENERAL: '일반', DAY_EVENING_ONLY: 'D/E 전담', NIGHT_ONLY: 'N 전담' }
+const kindLabel: Record<Shift['kind'], string> = { DAY: '데이', EVENING: '이브닝', NIGHT: '나이트', OTHER: '기타' }
 
 export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
@@ -80,8 +81,9 @@ function ShiftSettings({ data, store, run, confirm }: { data: SettingsData; stor
     let etag = data.shifts.etag
     for (const input of defaults.create) etag = (await store.api.createShift(input, etag, crypto.randomUUID())).etag
   })
+  const createAlternate = (input: ShiftInput) => run(`${input.displayName}(${input.code}) 만들기`, async () => { await store.api.createShift(input, data.shifts.etag, crypto.randomUUID()) })
   return <section className="card settings-shifts"><h2>근무 유형</h2><p className="notice">등록된 유형을 선택해 시간과 환산 기준을 확인해 주세요.</p>
-    {(defaults.create.length > 0 || defaults.reactivate.length > 0) && <div className="settings-defaults" role="group" aria-label="기본 근무 유형">
+    {(defaults.create.length > 0 || defaults.reactivate.length > 0 || defaults.conflicts.length > 0) && <div className="settings-defaults" role="group" aria-label="기본 근무 유형">
       {defaults.create.length > 0 && <>
         <p><strong>기본 근무 유형 {defaults.create.map(s => s.code).join('·')}을(를) 한 번에 만들 수 있어요.</strong></p>
         <ul className="hints">{defaults.create.map(s => <li key={s.code}>{s.code} {s.displayName} {s.startTime}~{s.spansMidnight ? '다음 날 ' : ''}{s.endTime}</li>)}</ul>
@@ -89,6 +91,11 @@ function ShiftSettings({ data, store, run, confirm }: { data: SettingsData; stor
         <button type="button" onClick={() => void createDefaults()}>기본 근무 유형 만들기</button>
       </>}
       {defaults.reactivate.map(s => <p key={s.shiftTypeId} className="notice">꺼 둔 {s.code} {s.displayName}이(가) 있어요. 아래에서 골라 활성으로 바꿔 주세요.</p>)}
+      {defaults.conflicts.map(c => <div key={c.wanted.kind} className="settings-default-conflict" role="alert">
+        <p><strong>{c.wanted.displayName} 근무 유형이 없어요.</strong> 기본 코드 {c.wanted.code}는 이미 {kindLabel[c.usedBy.kind]} 유형 “{c.usedBy.displayName}”{c.usedBy.active ? '' : '(비활성)'}이(가) 쓰고 있어 그대로 만들 수 없어요.</p>
+        <p className="notice">다른 코드로 만들거나, 아래 근무 유형 생성에서 원하는 코드로 직접 등록해 주세요.</p>
+        <button type="button" className="secondary" onClick={() => void createAlternate(c.alternate)}>{c.alternate.code} 코드로 {c.wanted.displayName} 만들기 ({c.alternate.startTime}~{c.alternate.spansMidnight ? '다음 날 ' : ''}{c.alternate.endTime})</button>
+      </div>)}
     </div>}
     <div className="settings-shift-layout">
     <ShiftCatalog shifts={data.shifts.value.items} selected={id} onSelect={setId} />
@@ -132,7 +139,9 @@ function ShiftForm({ shift, submit }: { shift?: Shift; submit: (input: ShiftInpu
     {text('startTime', '시작 시각', 'time')}{text('endTime', '종료 시각', 'time')}
     <label className="field">휴게 시간(분)<input required type="number" min={0} max={240} step={1} value={input.breakMinutes} onChange={e => setInput({ ...input, breakMinutes: e.target.value === '' ? 0 : Number(e.target.value) })} /></label>
     </div>
-    {valid && input.startTime !== input.endTime && <p className="settings-shift-hours" role="status" aria-label="근무 시간 계산">{spansMidnight(input.startTime, input.endTime) ? `종료는 다음 날 ${input.endTime} · ` : ''}근무 {hoursLabel(duration)} − 휴게 {hoursLabel(breakMinutes)} = 인정 {hoursLabel(Math.max(recognized, 0))}{manual ? ` · 월 목표 환산 ${hoursLabel(Math.max(target, 0))}` : ' · 월 목표 시간에도 같은 값을 써요'}</p>}
+    {valid && input.startTime !== input.endTime && <p className="settings-shift-hours" role="status" aria-label="근무 시간 계산">{spansMidnight(input.startTime, input.endTime) ? `종료는 다음 날 ${input.endTime} · ` : ''}근무 {hoursLabel(duration)} − 휴게 {hoursLabel(breakMinutes)} = {hoursLabel(Math.max(duration - breakMinutes, 0))}{manual
+      ? <> · 직접 정한 인정 {hoursLabel(Math.max(recognized, 0))} · 월 환산 {hoursLabel(Math.max(target, 0))}</>
+      : <> · 이 시간을 인정 시간과 월 목표 시간에 그대로 써요</>}</p>}
     <label className="check"><input type="checkbox" checked={manual} onChange={e => { setManual(e.target.checked); if (e.target.checked) setInput({ ...input, recognizedMinutes: recognized, targetCreditMinutes: target }) }} />인정·환산 시간 직접 정하기</label>
     {manual && <div className="staff-grid">{([['recognizedMinutes', '실제 인정시간(분)', 1, 1440], ['targetCreditMinutes', '월 환산시간(분)', 0, 1440]] as const).map(([key, label, min, max]) => <label className="field" key={key}>{label}<input required type="number" min={min} max={max} step={1} value={input[key] ?? ''} onChange={e => setInput({ ...input, [key]: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>)}</div>}
     {shift && <label className="check"><input type="checkbox" checked={input.active} onChange={e => setInput({ ...input, active: e.target.checked })} />활성 (비활성 유형은 체크하여 재활성화)</label>}
