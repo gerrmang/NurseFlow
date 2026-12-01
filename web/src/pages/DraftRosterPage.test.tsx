@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { setupApp } from '../test/harness'
 import { json, USER_A } from '../test/fakeAuthServer'
@@ -45,7 +45,31 @@ it('walks an empty month from preparation to saved requirements', async () => {
   expect(await screen.findByRole('region', { name: '자동배치' })).toHaveTextContent(`필요 인원 ${days * 2}칸을 자동으로 채워요`)
   expect(app.draft.savedRequirements).toHaveLength(days)
   expect(app.draft.savedRequirements!.every(r => r.teamId === 't-a' && r.shiftTypeId === 't-d' && r.requiredCount === 2)).toBe(true)
+  // Like the server, the first slot of each team demand needs a senior nurse.
+  expect(app.draft.roster!.slots.filter(x => x.seniorRequired)).toHaveLength(days)
   expect(document.querySelector('[aria-current=step]')).toHaveTextContent('자동배치')
+})
+
+it('blocks saving a template larger than the server accepts and says why', async () => {
+  const app = setup({ draft: false }); const user = userEvent.setup()
+  // 12 teams × D/E/N on every date is over 1,000 entries in any month.
+  app.draft.teams = Array.from({ length: 12 }, (_, i) => ({ teamId: `t-${i}`, name: `가상 ${i + 1}팀`, sortOrder: i }))
+  await user.click(await screen.findByRole('button', { name: /초안 만들기$/ }))
+  const card = await screen.findByRole('region', { name: '필요 인원' })
+  for (let i = 1; i <= 12; i++) for (const kind of ['데이', '이브닝', '나이트']) {
+    fireEvent.change(within(card).getByRole('spinbutton', { name: `가상 ${i}팀 평일 ${kind} 필요 인원` }), { target: { value: '1' } })
+  }
+  await user.click(within(card).getByRole('button', { name: '주말·공휴일도 평일과 같게' }))
+  expect(within(card).getByRole('alert')).toHaveTextContent('1,000개까지')
+  expect(within(card).getByRole('button', { name: '필요 인원 저장' })).toBeDisabled()
+  // Leaving four teams on day shifts only (28 entries a date) brings it back under the limit.
+  for (let i = 9; i <= 12; i++) for (const type of ['평일', '주말·공휴일']) for (const kind of ['이브닝', '나이트']) {
+    fireEvent.change(within(card).getByRole('spinbutton', { name: `가상 ${i}팀 ${type} ${kind} 필요 인원` }), { target: { value: '0' } })
+  }
+  expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
+  await user.click(within(card).getByRole('button', { name: '필요 인원 저장' }))
+  await screen.findByRole('region', { name: '자동배치' })
+  expect(app.draft.savedRequirements!.length).toBeLessThanOrEqual(1000)
 })
 
 it('uses weekend counts on weekends and ward rest days but not on ward workdays', async () => {
