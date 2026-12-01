@@ -110,7 +110,8 @@ class RosterService(
         val published = repo.activePublished(wardId, request.month)
         val publishedAbsences = published?.let { repo.absences(it.id) }.orEmpty()
         val id = UUID.randomUUID()
-        repo.insertRoster(id, wardId, request.month, published?.let { it.revision + 1 } ?: 1, published?.id)
+        // Above every revision the month has had, not only the active one's, so no publication number repeats.
+        repo.insertRoster(id, wardId, request.month, published?.let { repo.maxRevision(wardId, request.month) + 1 } ?: 1, published?.id)
         published?.let { source ->
             val shifts = mutableMapOf<UUID, ShiftDefinition?>()
             repo.slots(source.id).forEach { slot ->
@@ -164,12 +165,7 @@ class RosterService(
             }
             val shift = repo.findShiftDefinition(item.shiftTypeId, roster.wardId)
                 ?: throw BusinessException(ErrorCode.SHIFT_TYPE_NOT_FOUND)
-            val start = item.date.atTime(shift.start).atZone(roster.zone).toInstant()
-            val endDate = if (shift.spansMidnight) item.date.plusDays(1) else item.date
-            val end = endDate.atTime(shift.end).atZone(roster.zone).toInstant()
-            if (!start.isBefore(end)) {
-                throw BusinessException(ErrorCode.INVALID_SHIFT_INTERVAL)
-            }
+            val (start, end) = shiftInterval(item.date, shift, roster.zone)
             val qualifications = item.requiredQualifications.distinct()
             if (teamId != null && item.requiredCount > 0 && shift.kind == ShiftKind.OTHER) {
                 throw BusinessException(ErrorCode.INVALID_REQUIREMENTS, safeDetail = "팀별 인력 수요는 D/E/N 근무 유형만 사용할 수 있습니다.")
@@ -697,7 +693,7 @@ class RosterService(
             (before.keys + after.keys).sorted().mapNotNull { date ->
                 val old = before[date].orEmpty()
                 val new = after[date].orEmpty()
-                fun key(slots: List<DbSlot>) = slots.map { Triple(it.shiftTypeId, it.startsAt, it.endsAt) }.sortedBy { it.toString() }
+                fun key(slots: List<DbSlot>) = slots.map(::assignmentKey).sorted()
                 if (key(old) == key(new)) null
                 else PersonalChange(date, old.map(::personal), new.map(::personal))
             }
@@ -745,10 +741,21 @@ class RosterService(
             return NewSlot(slot.date, slot.shiftTypeId, slot.shiftCode, slot.kind, slot.startsAt, slot.endsAt,
                 slot.requiredQualifications.toList(), slot.teamId, slot.seniorRequired)
         }
-        val start = slot.date.atTime(shift.start).atZone(zone).toInstant()
-        val end = (if (shift.spansMidnight) slot.date.plusDays(1) else slot.date).atTime(shift.end).atZone(zone).toInstant()
+        val (start, end) = shiftInterval(slot.date, shift, zone)
         return NewSlot(slot.date, slot.shiftTypeId, shift.code, shift.kind, start, end,
             slot.requiredQualifications.toList(), slot.teamId, slot.seniorRequired)
+    }
+
+    /**
+     * The instants a shift of [shift] on [date] covers in the ward's [zone]. A clock change can make the local times
+     * empty or reversed (02:30–03:30 on a spring-forward day): refused as INVALID_SHIFT_INTERVAL, for new demand and
+     * for a revision draft's copied slots alike.
+     */
+    private fun shiftInterval(date: LocalDate, shift: ShiftDefinition, zone: ZoneId): Pair<Instant, Instant> {
+        val start = date.atTime(shift.start).atZone(zone).toInstant()
+        val end = (if (shift.spansMidnight) date.plusDays(1) else date).atTime(shift.end).atZone(zone).toInstant()
+        if (!start.isBefore(end)) throw BusinessException(ErrorCode.INVALID_SHIFT_INTERVAL)
+        return start to end
     }
 
     /** The active publication and the one published right before it, if any. */

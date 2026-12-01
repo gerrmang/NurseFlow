@@ -1189,6 +1189,49 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `a revision draft refuses a copied shift that the ward's clock change makes empty`() {
+        jdbc.update("UPDATE wards SET time_zone='America/New_York' WHERE ward_id=?", wardId)
+        val published = assign(newRoster("2026-03", LocalDate.of(2026, 3, 8), dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        // 02:30 does not exist on the spring-forward day: both ends land on 03:30 EDT, a zero-length shift.
+        jdbc.update("UPDATE shift_types SET start_time='02:30:00',end_time='03:30:00' WHERE shift_type_id=?", dayTypeId)
+        val refused = assertThrows(BusinessException::class.java) {
+            service.createRoster(wardId, CreateRosterRequest("2026-03"), admin, UUID.randomUUID())
+        }
+        assertEquals("INVALID_SHIFT_INTERVAL", refused.errorCode.name)
+        assertEquals(1, service.listRosters(wardId, "2026-03", admin).size)
+    }
+
+    @Test
+    fun `a nurse sees a shift whose code alone changed`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        jdbc.update("UPDATE shift_types SET code='D2' WHERE shift_type_id=?", dayTypeId)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        assertEquals(listOf(date), service.publishedWardChanges(wardId, "2026-11", admin).changedDates)
+        val mine = service.publishedMineChanges(wardId, "2026-11", "test-nurse").changes.single()
+        assertEquals(listOf("DAY"), mine.before.map { it.shiftType })
+        assertEquals(listOf("D2"), mine.after.map { it.shiftType })
+    }
+
+    @Test
+    fun `a revision draft numbers above every revision the month has had`() {
+        val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val second = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.confirm(second.rosterId, tag(second), UUID.randomUUID(), acknowledgeAll(second.rosterId), admin)
+        // An older publication numbered above the active one (e.g. rows from before A17).
+        jdbc.update("UPDATE rosters SET revision=100 WHERE roster_id=?", first.rosterId)
+        val third = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        assertTrue(third.revision > 100)
+        service.confirm(third.rosterId, tag(third), UUID.randomUUID(), acknowledgeAll(third.rosterId), admin)
+        val revisions = service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision }
+        assertEquals(revisions.size, revisions.toSet().size)
+    }
+
+    @Test
     fun `published comparisons need a published roster and the ward view, and draft changes need an admin`() {
         val none = assertThrows(BusinessException::class.java) { service.publishedWardChanges(wardId, "2026-11", admin) }
         assertEquals("PUBLISHED_ROSTER_NOT_FOUND", none.errorCode.name)

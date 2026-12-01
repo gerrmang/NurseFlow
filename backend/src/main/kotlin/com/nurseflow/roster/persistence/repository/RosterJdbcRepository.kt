@@ -68,6 +68,11 @@ class RosterJdbcRepository(
         { rs, _ -> mapRoster(rs) }, wardId, month,
     ).sortedWith(PUBLICATION_ORDER.reversed())
 
+    /** The highest revision any roster of the ward's month has reached, drafts and replaced publications included. */
+    fun maxRevision(wardId: UUID, month: String): Int = jdbc.queryForObject(
+        "SELECT COALESCE(MAX(revision),0) FROM rosters WHERE ward_id=? AND roster_month=?", Int::class.java, wardId, month,
+    ) ?: 0
+
     fun activePublished(wardId: UUID, month: String): DbRoster? = jdbc.query(
         """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
             WHERE r.ward_id=? AND r.roster_month=? AND r.status='PUBLISHED' AND r.active=TRUE""",
