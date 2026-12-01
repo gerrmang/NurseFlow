@@ -13,6 +13,8 @@ data class CandidateList(val slotId: String, val etag: String, val items: List<C
 data class PendingStart(val rosterId: String, val etag: String, val preserve: Boolean, val key: String)
 data class PendingConfirm(val rosterId: String, val etag: String, val key: String, val body: ConfirmInput)
 data class Published(val month: String, val revision: Int)
+/** Why the last publish request itself was refused; earlier generation or save errors never land here. */
+data class ConfirmFailure(val message: String, val violations: List<RuleDiagnosticDto>)
 
 data class DraftReviewState(
     val month: String = YearMonth.now().plusMonths(1).toString(),
@@ -20,11 +22,14 @@ data class DraftReviewState(
     val nurses: List<DraftNurse> = emptyList(), val teams: Map<String, String> = emptyMap(), val demoMode: Boolean = false,
     val job: GenerationJobDto? = null, val pendingStart: PendingStart? = null,
     val selectedSlotId: String? = null, val candidates: CandidateList? = null, val candidatesLoading: Boolean = false,
-    val precheck: GenerationPrecheckDto? = null, val check: ConfirmationCheckDto? = null, val checkFor: String? = null, val checkFailed: Boolean = false,
+    val precheck: GenerationPrecheckDto? = null, val check: ConfirmationCheckDto? = null, val checkFor: String? = null,
+    /** Placed slots the server names as breaking a hard rule, for the loaded revision; null when not loaded. */
+    val affected: List<AffectedAssignmentDto>? = null, val checkFailed: Boolean = false,
     val ackedSlots: Set<String> = emptySet(), val ackedHours: Set<String> = emptySet(),
     val pendingConfirm: PendingConfirm? = null, val published: Published? = null,
     val loading: Boolean = false, val busy: Boolean = false, val uncertain: Boolean = false, val conflict: Boolean = false,
     val forbidden: Boolean = false, val notice: String? = null, val error: Boolean = false, val violations: List<RuleDiagnosticDto> = emptyList(),
+    val confirmFailure: ConfirmFailure? = null,
 ) {
     val running: Boolean get() = job != null && !job.terminal
     /** Editing waits for any unknown result, conflict acknowledgement or running generation. */
@@ -59,7 +64,7 @@ private val messages = mapOf(
     "CONFIRM_ACK_MISMATCH" to "확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 서버 계산과 달라요. 최신 확인 항목을 다시 확인해 주세요.",
     "UNFILLED_ACK_REQUIRED" to "미충원 칸을 모두 확인해야 확정할 수 있어요.",
     "HOUR_SHORTFALL_ACK_REQUIRED" to "목표시간이 부족한 간호사를 모두 확인해야 확정할 수 있어요.",
-    "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 확정할 수 없어요. 근무 설정에서 필요 인원을 먼저 정해 주세요.",
+    "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 공개할 수 없어요. 웹에서 필요 인원을 먼저 채워 주세요.",
     "IDEMPOTENCY_KEY_REUSED" to "같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.",
 )
 private val conflictCodes = setOf("STALE_ROSTER_REVISION", "NOT_DRAFT")
@@ -152,7 +157,7 @@ class DraftReviewViewModel(
             val tagged = draft?.let { d -> draftCall { api.roster(d.rosterId).taggedBody() } }
             if (e != epoch || !usable()) return false
             tagged?.first?.let { r -> if (r.status != "DRAFT" || r.month != month || r.slots.map { it.slotId }.toSet().size != r.slots.size) throw DraftException(0, "INVALID_RESPONSE") }
-            val (precheck, check) = tagged?.let { (r, _) -> reviewChecks(r.rosterId) } ?: (null to null)
+            val (precheck, check, affected) = tagged?.let { (r, _) -> reviewChecks(r.rosterId, r.revision) } ?: Triple(null, null, null)
             if (e != epoch || !usable()) return false
             val roster = tagged?.first
             val selected = state.value.selectedSlotId?.takeIf { id -> roster?.slots?.any { it.slotId == id } == true }
@@ -160,7 +165,7 @@ class DraftReviewViewModel(
                 s.copy(
                     roster = roster, etag = tagged?.second ?: "", noDraft = roster == null, nurses = eligibility.items, demoMode = eligibility.demoMode,
                     teams = teams.associate { it.teamId to it.name }, loading = false, forbidden = false, selectedSlotId = selected, candidates = null,
-                    precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null,
+                    precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null, affected = affected,
                     // Acknowledgements survive only for items that are still listed unchanged.
                     ackedSlots = check?.let { c -> s.ackedSlots.intersect(slotAckIds(c).toSet()) } ?: emptySet(),
                     ackedHours = check?.let { c -> s.ackedHours.intersect(hourAckIds(c).toSet()) } ?: emptySet(),
@@ -177,12 +182,16 @@ class DraftReviewViewModel(
         }
     }
 
-    /** Pre-generation check and confirmation check. Failures leave the check empty, which keeps confirm disabled. */
-    private suspend fun reviewChecks(rosterId: String): Pair<GenerationPrecheckDto?, ConfirmationCheckDto?> {
+    /**
+     * Pre-generation check, confirmation check and the slots breaking a rule. Failures leave them empty: a missing check
+     * keeps confirm disabled, and missing slots mean rule violations are listed without pointing at a slot.
+     */
+    private suspend fun reviewChecks(rosterId: String, revision: Int): Triple<GenerationPrecheckDto?, ConfirmationCheckDto?, List<AffectedAssignmentDto>?> {
         // Access errors propagate so the caller drops the admin-only draft instead of showing it without checks.
         val precheck = try { draftCall { api.precheck(rosterId) } } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
         val check = try { draftCall { api.confirmationCheck(rosterId) }.takeIf { it.rosterId == rosterId } } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
-        return precheck to check
+        val affected = try { draftCall { api.changes(rosterId) }.takeIf { it.rosterId == rosterId && it.revision == revision }?.affectedAssignments } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
+        return Triple(precheck, check, affected)
     }
 
     fun acknowledge() {
@@ -231,7 +240,7 @@ class DraftReviewViewModel(
                     ex.denied -> denied(ex)
                     ex.uncertain -> {
                         val loaded = load(keep = true)
-                        report { it.copy(error = true, notice = "자동배치 시작 결과가 불명확해요. 서버에 작업이 등록됐을 수 있어 편집을 잠가 두었어요. \"같은 시작 요청으로 확인\"을 눌러 주세요." + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+                        report { it.copy(error = true, notice = "자동배치가 시작됐는지 확인하지 못했어요. 이미 시작됐을 수 있어 편집을 잠가 두었어요. \"자동배치 결과 다시 확인\"을 눌러 주세요." + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
                     }
                     else -> {
                         // A definite refusal: the server did not keep this start.
@@ -428,6 +437,9 @@ class DraftReviewViewModel(
         }
     }
 
+    /** A fresh publish dialog starts without the previous request's refusal. */
+    fun openConfirm() { patch { it.copy(confirmFailure = null) } }
+
     /** Sends exactly the items the server listed, each acknowledged by the admin, with the loaded If-Match revision. */
     fun confirm() {
         val s = state.value
@@ -449,20 +461,20 @@ class DraftReviewViewModel(
     }
 
     private fun sendConfirm(request: PendingConfirm) {
-        patch { it.copy(busy = true, pendingConfirm = request, notice = null, error = false, violations = emptyList()) }
+        patch { it.copy(busy = true, pendingConfirm = request, notice = null, error = false, violations = emptyList(), confirmFailure = null) }
         scope.launch {
             try {
                 val response = draftCall { api.confirm(request.rosterId, request.etag, request.key, request.body).taggedBody() }.first
-                patch { it.copy(busy = false, pendingConfirm = null, published = Published(response.month, response.revision), check = null, checkFor = null, ackedSlots = emptySet(), ackedHours = emptySet()) }
+                patch { it.copy(busy = false, pendingConfirm = null, published = Published(response.month, response.revision), check = null, checkFor = null, affected = null, ackedSlots = emptySet(), ackedHours = emptySet()) }
                 pendingKeys.clear()
-                val notice = "${response.month} 근무표를 확정해 간호사에게 공개했어요 (공개 revision ${response.revision})."
+                val notice = "${draftMonthLabel(response.month)} 근무표를 공개했어요. 간호사 달력에 바로 보여요."
                 val loaded = load(keep = true)
                 patch { it.copy(notice = if (loaded) notice else "$notice 최신 상태는 불러오지 못했어요.", error = !loaded) }
             } catch (ex: CancellationException) { throw ex }
             catch (ex: DraftException) {
                 patch { it.copy(busy = false) }
                 if (ex.uncertain) {
-                    patch { it.copy(error = true, notice = "확정 결과가 불명확해요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. \"같은 확정 요청으로 확인\"을 눌러 주세요.") }
+                    patch { it.copy(error = true, notice = "공개됐는지 확인하지 못했어요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. \"확정 결과 다시 확인\"을 눌러 주세요.") }
                     return@launch
                 }
                 // A definite answer: the server did not publish with this request.
@@ -473,7 +485,8 @@ class DraftReviewViewModel(
                     else -> {
                         load(keep = true)
                         if (ex.code == "CONFIRM_ACK_MISMATCH") report { it.copy(ackedSlots = emptySet(), ackedHours = emptySet()) }
-                        report { it.copy(error = true, violations = ex.violations, notice = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요.") }
+                        val message = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요."
+                        report { it.copy(error = true, violations = ex.violations, notice = message, confirmFailure = ConfirmFailure(message, ex.violations)) }
                     }
                 }
             }
