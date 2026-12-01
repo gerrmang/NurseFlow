@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
-import { ReturnToDraft } from '../ui/ReturnToDraft'
+import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
 import { createHolidaySettingsApi, dayLabels, policyFields, validPolicy, type HolidayDay } from '../api/holidaySettingsApi'
 import { HolidaySettingsStore } from '../holiday/HolidaySettingsStore'
 import { useSessionManager } from '../session/SessionContext'
@@ -11,10 +11,10 @@ import '../holiday/holiday-settings.css'
 
 export function HolidaySettingsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
-  const store = useMemo(() => {
-    const now = new Date()
-    return new HolidaySettingsStore(createHolidaySettingsApi((p, i) => manager.authorizedFetch(p, i), wardId), () => manager.api.getWards(), wardId, `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
-  }, [manager, wardId])
+  // Opened from the roster flow: the draft's month, not this page's own default.
+  const draftMonth = useDraftMonth()
+  const [initialMonth] = useState(() => { const now = new Date(); return draftMonth ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` })
+  const store = useMemo(() => new HolidaySettingsStore(createHolidaySettingsApi((p, i) => manager.authorizedFetch(p, i), wardId), () => manager.api.getWards(), wardId, initialMonth), [manager, wardId, initialMonth])
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [date, setDate] = useState('')
   const [kind, setKind] = useState<HolidayDay['kind']>('WARD_REST_DAY')

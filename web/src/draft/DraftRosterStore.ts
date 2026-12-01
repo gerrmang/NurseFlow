@@ -141,6 +141,12 @@ export class DraftRosterStore {
 
   /** Locks or unlocks editing for a confirm owned by the review store. */
   hold(held: boolean) { if (held !== this.state.held) this.patch({ held }) }
+  /** The server refused admin access while reading review data: the admin-only draft leaves the screen. */
+  accessLost(e: ApiError) {
+    this.stopPolling()
+    this.patch({ roster: null, job: null, pendingStart: null, ward: null, nurses: [], noDraft: false, selectedSlotId: null, candidates: null, held: false,
+      error: true, notice: e.code === 'WARD_ADMIN_REQUIRED' ? '초안 편집은 병동 관리자만 할 수 있어요.' : ACCESS })
+  }
   /** A confirm was refused because the roster changed (412) or is no longer a draft: reload and wait for acknowledgement, as for edits. */
   conflictFrom(error: ApiError) { return conflictCodes.includes(error.code) ? this.onConflict(error) : this.reload(true).then(() => undefined) }
   /** After a confirm, the month has no draft any more; reload and keep the published message. */

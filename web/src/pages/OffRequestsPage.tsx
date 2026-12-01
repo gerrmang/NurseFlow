@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { ReturnToDraft } from '../ui/ReturnToDraft'
+import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
 import { createOffRequestApi, validDate, type Decision, type OffRequest } from '../api/offRequestApi'
 import { deadlinePassed, isAdmin, OffRequestStore, ownCount, type OffData } from '../offrequest/OffRequestStore'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
@@ -20,7 +20,9 @@ function timestamp(value: string) {
 
 export function OffRequestsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
-  const [store] = useState(() => new OffRequestStore(wardId, createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId), manager.api))
+  // Opened from the roster flow: the draft's month, not this page's own default.
+  const draftMonth = useDraftMonth()
+  const [store] = useState(() => new OffRequestStore(wardId, createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId), manager.api, new Date(), draftMonth))
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   const locked = state.loading || state.busy || state.stale || state.uncertain

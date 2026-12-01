@@ -242,3 +242,29 @@ it('never marks a slot as breaking a rule from the date alone', async () => {
   const dialog = await openConfirm(user)
   expect(within(dialog).queryByRole('button', { name: /칸 고치러 가기/ })).toBeNull()
 })
+
+it('drops the admin-only draft when a review read is refused for access', async () => {
+  const app = setup(); const user = userEvent.setup()
+  await screen.findByRole('region', { name: '문제 칸' })
+  // Admin access is revoked: the server refuses the change check on the next read.
+  app.draft.failures.push({ match: '/changes', status: 403, body: { code: 'WARD_ADMIN_REQUIRED' } })
+  await user.click(screen.getByRole('button', { name: '새로고침' }))
+  expect(await screen.findByText('초안 편집은 병동 관리자만 할 수 있어요.')).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '문제 칸' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /가상 간호사 하나/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: '공개 전 확인' })).toBeNull()
+})
+
+it.each([['희망 오프 검토하기'], ['휴일 달력 확인하기']])('opens monthly settings (%s) on the draft month, not the page default', async link => {
+  const app = setup({ draft: false }); const user = userEvent.setup()
+  app.draft.readinessItems = [...app.draft.readinessItems, { key: 'HOLIDAY_CALENDAR', status: 'WARNING', blocking: false, message: '휴일 달력을 확인해 주세요.', missing: [] }]
+  await user.click(await screen.findByRole('button', { name: '다음 달' }))
+  const later = (() => { const [y, m] = app.draft.month.split('-').map(Number) as [number, number]; const d = new Date(Date.UTC(y, m, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` })()
+  await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
+  await user.click(await screen.findByRole('button', { name: /참고할 항목 \d+개 보기/ }))
+  await user.click(await screen.findByRole('link', { name: link }))
+  await screen.findByRole('link', { name: '‹ 근무표 만들기로 돌아가기' })
+  // The settings page asks for the draft's month first (the holiday page reads its calendar by month).
+  if (link === '휴일 달력 확인하기') await waitFor(() => expect(app.draft.requests.filter(r => r.path.endsWith('/holiday-calendar')).at(-1)?.month).toBe(later))
+  else await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
+})
