@@ -18,6 +18,8 @@ interface DraftRosterApi {
     @DELETE("api/v1/rosters/{r}/slots/{s}/assignment") suspend fun unassign(@Path("r") roster: String, @Path("s") slot: String, @Header("If-Match") etag: String): Response<Unit>
     @GET("api/v1/rosters/{r}/generation-precheck") suspend fun precheck(@Path("r") roster: String): GenerationPrecheckDto
     @GET("api/v1/rosters/{r}/confirmation-check") suspend fun confirmationCheck(@Path("r") roster: String): ConfirmationCheckDto
+    /** A17: the draft's assignments that break a hard rule now, each with its own slot. */
+    @GET("api/v1/rosters/{r}/changes") suspend fun changes(@Path("r") roster: String): DraftChangesDto
     @POST("api/v1/rosters/{r}/confirm") suspend fun confirm(@Path("r") roster: String, @Header("If-Match") etag: String, @Header("Idempotency-Key") key: String, @Body body: ConfirmInput): Response<RosterSummaryDto>
 }
 
@@ -39,6 +41,8 @@ interface DraftRosterApi {
 @Serializable data class DraftTeam(val teamId: String, val name: String)
 @Serializable data class DraftTeams(val items: List<DraftTeam>)
 @Serializable data class RuleDiagnosticDto(val code: String, val severity: String, val message: String, val affectedDate: String? = null)
+@Serializable data class AffectedAssignmentDto(val slotId: String, val date: String, val shiftCode: String, val nurseId: String, val displayName: String? = null, val violations: List<RuleDiagnosticDto>)
+@Serializable data class DraftChangesDto(val rosterId: String, val revision: Int, val affectedAssignments: List<AffectedAssignmentDto> = emptyList())
 @Serializable data class StartGeneration(val preserveLockedAssignments: Boolean)
 @Serializable data class GenerationJobDto(
     val jobId: String, val rosterId: String, val status: String, val progressPercent: Int? = null, val sourceRosterRevision: Int,

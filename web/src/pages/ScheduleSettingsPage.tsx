@@ -9,11 +9,13 @@ import { useSessionManager } from '../session/SessionContext'
 import { monthDates } from '../roster/calendar'
 import { Brand } from '../ui/Brand'
 import { ShiftCatalog, DemandSummary } from '../schedule/ScheduleViews'
+import { autoRecognized, defaultFor, durationMinutes, hoursLabel, missingDefaults, spansMidnight } from '../schedule/shiftDefaults'
 import '../schedule/schedule-settings.css'
 
 type Confirm = (label: string, text: string, operation: () => Promise<unknown>, preview?: Preview) => void
 type Run = (label: string, operation: () => Promise<unknown>) => Promise<boolean>
 const patterns: Record<Pattern['workPattern'], string> = { GENERAL: '일반', DAY_EVENING_ONLY: 'D/E 전담', NIGHT_ONLY: 'N 전담' }
+const kindLabel: Record<Shift['kind'], string> = { DAY: '데이', EVENING: '이브닝', NIGHT: '나이트', OTHER: '기타' }
 
 export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
@@ -75,7 +77,29 @@ function ShiftSettings({ data, store, run, confirm }: { data: SettingsData; stor
     if (preview === null) return
     confirm('근무 유형 비활성화', `${shift.code}를 새 수요에서 사용할 수 없게 해요. 기존 초안은 재검증 대상이 되며 공개본은 유지해요.`, () => store.api.deactivateShift(shift.shiftTypeId, data.shifts.etag), preview)
   }
-  return <section className="card settings-shifts"><h2>근무 유형</h2><p className="notice">등록된 유형을 선택해 시간과 환산 기준을 확인해 주세요.</p><div className="settings-shift-layout">
+  const defaults = missingDefaults(data.shifts.value.items)
+  const createDefaults = () => run('기본 근무 유형 만들기', async () => {
+    // Each create returns the next policy tag; send them one after another so none is rejected as stale.
+    let etag = data.shifts.etag
+    for (const input of defaults.create) etag = (await store.api.createShift(input, etag, crypto.randomUUID())).etag
+  })
+  const createAlternate = (input: ShiftInput) => run(`${input.displayName}(${input.code}) 만들기`, async () => { await store.api.createShift(input, data.shifts.etag, crypto.randomUUID()) })
+  return <section className="card settings-shifts"><h2>근무 유형</h2><p className="notice">등록된 유형을 선택해 시간과 환산 기준을 확인해 주세요.</p>
+    {(defaults.create.length > 0 || defaults.reactivate.length > 0 || defaults.conflicts.length > 0) && <div className="settings-defaults" role="group" aria-label="기본 근무 유형">
+      {defaults.create.length > 0 && <>
+        <p><strong>기본 근무 유형 {defaults.create.map(s => s.code).join('·')}을(를) 한 번에 만들 수 있어요.</strong></p>
+        <ul className="hints">{defaults.create.map(s => <li key={s.code}>{s.code} {s.displayName} {s.startTime}~{s.spansMidnight ? '다음 날 ' : ''}{s.endTime}</li>)}</ul>
+        <p className="notice">이미 있는 근무 유형은 바꾸지 않아요. 만든 뒤 시간과 휴게 시간을 고칠 수 있어요.</p>
+        <button type="button" onClick={() => void createDefaults()}>기본 근무 유형 만들기</button>
+      </>}
+      {defaults.reactivate.map(s => <p key={s.shiftTypeId} className="notice">꺼 둔 {s.code} {s.displayName}이(가) 있어요. 아래에서 골라 활성으로 바꿔 주세요.</p>)}
+      {defaults.conflicts.map(c => <div key={c.wanted.kind} className="settings-default-conflict" role="alert">
+        <p><strong>{c.wanted.displayName} 근무 유형이 없어요.</strong> 기본 코드 {c.wanted.code}는 이미 {kindLabel[c.usedBy.kind]} 유형 “{c.usedBy.displayName}”{c.usedBy.active ? '' : '(비활성)'}이(가) 쓰고 있어 그대로 만들 수 없어요.</p>
+        <p className="notice">다른 코드로 만들거나, 아래 근무 유형 생성에서 원하는 코드로 직접 등록해 주세요.</p>
+        <button type="button" className="secondary" onClick={() => void createAlternate(c.alternate)}>{c.alternate.code} 코드로 {c.wanted.displayName} 만들기 ({c.alternate.startTime}~{c.alternate.spansMidnight ? '다음 날 ' : ''}{c.alternate.endTime})</button>
+      </div>)}
+    </div>}
+    <div className="settings-shift-layout">
     <ShiftCatalog shifts={data.shifts.value.items} selected={id} onSelect={setId} />
     <div className="settings-shift-editor">
     <label className="field">편집할 근무 유형<select value={id} onChange={e => setId(e.target.value)}><option value="">새 근무 유형</option>{data.shifts.value.items.map(s => <option value={s.shiftTypeId} key={s.shiftTypeId}>{s.code} · {s.displayName}{s.active ? '' : ' · 비활성'}</option>)}</select></label>
@@ -93,17 +117,35 @@ function shiftInput(shift: Shift, active = shift.active): ShiftInput {
   return { code: shift.code, displayName: shift.displayName, kind: shift.kind, startTime: shift.startTime, endTime: shift.endTime, spansMidnight: shift.spansMidnight, breakMinutes: shift.breakMinutes, recognizedMinutes: shift.recognizedMinutes, targetCreditMinutes: shift.targetCreditMinutes, active }
 }
 function ShiftForm({ shift, submit }: { shift?: Shift; submit: (input: ShiftInput) => Promise<void> }) {
-  const [input, setInput] = useState<ShiftInput>(() => shift ? shiftInput(shift) : { code: '', displayName: '', kind: 'DAY', startTime: '07:00', endTime: '15:00', spansMidnight: false, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, active: true })
+  const [input, setInput] = useState<ShiftInput>(() => shift ? shiftInput(shift) : { ...defaultFor('DAY'), code: '', displayName: '', active: true })
+  // Existing shifts whose credited minutes were set by hand keep that choice; everything else follows start, end and break.
+  const [manual, setManual] = useState(() => !!shift && (shift.recognizedMinutes !== autoRecognized(shift.startTime, shift.endTime, shift.breakMinutes) || shift.targetCreditMinutes !== shift.recognizedMinutes))
   const [error, setError] = useState('')
+  const breakMinutes = input.breakMinutes ?? 0
+  const valid = /^\d{2}:\d{2}$/.test(input.startTime) && /^\d{2}:\d{2}$/.test(input.endTime)
+  const duration = valid ? durationMinutes(input.startTime, input.endTime) : 0
+  const recognized = manual ? input.recognizedMinutes ?? 0 : duration - breakMinutes
+  const target = manual ? input.targetCreditMinutes ?? 0 : recognized
   const text = (key: 'code' | 'displayName' | 'startTime' | 'endTime', label: string, type = 'text') => <label className="field">{label}<input required type={type} value={input[key]} maxLength={key === 'code' ? 32 : key === 'displayName' ? 64 : undefined} pattern={key === 'code' ? '[A-Z0-9_]{1,32}' : undefined} onChange={e => setInput({ ...input, [key]: e.target.value })} /></label>
-  return <form onSubmit={e => { e.preventDefault(); const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3)); const duration = minutes(input.endTime) - minutes(input.startTime) + (input.spansMidnight ? 1440 : 0)
-    if (!input.displayName.trim() || input.spansMidnight !== (input.endTime < input.startTime) || duration <= 0 || (input.breakMinutes ?? 0) >= duration || (input.recognizedMinutes ?? 0) > duration - (input.breakMinutes ?? 0)) { setError('이름·시작/종료·자정 경과·휴게·인정 시간을 확인해 주세요.'); return }
-    setError(''); void submit({ ...input, displayName: input.displayName.trim() })
+  const changeKind = (kind: ShiftInput['kind']) => {
+    // A new shift starts from that kind's usual hours; an existing shift keeps its own times.
+    if (shift) { setInput({ ...input, kind }); return }
+    const base = defaultFor(kind)
+    setInput({ ...input, kind, startTime: base.startTime, endTime: base.endTime })
+  }
+  return <form onSubmit={e => { e.preventDefault()
+    if (!input.displayName.trim() || !valid || input.startTime === input.endTime || breakMinutes >= duration || recognized < 1 || recognized > duration - breakMinutes || target < 0) { setError('이름, 시작·종료 시각, 휴게 시간, 인정 시간을 확인해 주세요.'); return }
+    setError(''); void submit({ ...input, displayName: input.displayName.trim(), spansMidnight: spansMidnight(input.startTime, input.endTime), breakMinutes, recognizedMinutes: recognized, targetCreditMinutes: target })
   }}><div className="staff-grid">{text('code', '근무 코드')}{text('displayName', '표시 이름')}
-    <label className="field">근무 종류<select value={input.kind} onChange={e => setInput({ ...input, kind: e.target.value as ShiftInput['kind'] })}><option value="DAY">Day</option><option value="EVENING">Evening</option><option value="NIGHT">Night</option></select></label>
+    <label className="field">근무 종류<select value={input.kind} onChange={e => changeKind(e.target.value as ShiftInput['kind'])}><option value="DAY">Day</option><option value="EVENING">Evening</option><option value="NIGHT">Night</option></select></label>
     {text('startTime', '시작 시각', 'time')}{text('endTime', '종료 시각', 'time')}
-    {([['breakMinutes', '휴게 시간(분)', 0, 240], ['recognizedMinutes', '실제 인정시간(분)', 1, 1440], ['targetCreditMinutes', '월 환산시간(분)', 0, 1440]] as const).map(([key, label, min, max]) => <label className="field" key={key}>{label}<input required type="number" min={min} max={max} step={1} value={input[key] ?? ''} onChange={e => setInput({ ...input, [key]: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>)}
-    </div><label className="check"><input type="checkbox" checked={input.spansMidnight} onChange={e => setInput({ ...input, spansMidnight: e.target.checked })} />종료는 다음 날</label>
+    <label className="field">휴게 시간(분)<input required type="number" min={0} max={240} step={1} value={input.breakMinutes} onChange={e => setInput({ ...input, breakMinutes: e.target.value === '' ? 0 : Number(e.target.value) })} /></label>
+    </div>
+    {valid && input.startTime !== input.endTime && <p className="settings-shift-hours" role="status" aria-label="근무 시간 계산">{spansMidnight(input.startTime, input.endTime) ? `종료는 다음 날 ${input.endTime} · ` : ''}근무 {hoursLabel(duration)} − 휴게 {hoursLabel(breakMinutes)} = {hoursLabel(Math.max(duration - breakMinutes, 0))}{manual
+      ? <> · 직접 정한 인정 {hoursLabel(Math.max(recognized, 0))} · 월 환산 {hoursLabel(Math.max(target, 0))}</>
+      : <> · 이 시간을 인정 시간과 월 목표 시간에 그대로 써요</>}</p>}
+    <label className="check"><input type="checkbox" checked={manual} onChange={e => { setManual(e.target.checked); if (e.target.checked) setInput({ ...input, recognizedMinutes: recognized, targetCreditMinutes: target }) }} />인정·환산 시간 직접 정하기</label>
+    {manual && <div className="staff-grid">{([['recognizedMinutes', '실제 인정시간(분)', 1, 1440], ['targetCreditMinutes', '월 환산시간(분)', 0, 1440]] as const).map(([key, label, min, max]) => <label className="field" key={key}>{label}<input required type="number" min={min} max={max} step={1} value={input[key] ?? ''} onChange={e => setInput({ ...input, [key]: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>)}</div>}
     {shift && <label className="check"><input type="checkbox" checked={input.active} onChange={e => setInput({ ...input, active: e.target.checked })} />활성 (비활성 유형은 체크하여 재활성화)</label>}
     {error && <p role="alert" className="error">{error}</p>}<button>{shift ? '변경 영향 확인' : '근무 유형 생성'}</button>
   </form>
