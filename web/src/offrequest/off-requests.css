@@ -67,3 +67,49 @@
  .off-grid a.off-grid-request { display: inline-flex; min-width: 24px; min-height: 24px; align-items: center; justify-content: center; border-radius: 5px; font-size: 9px; text-decoration: none; }
  .off-page-admin .off-deadline { margin-bottom: 16px; }
 }
+
+/* Nurse request screen (Figma L2-1, L2-3): 신청 tabs, deadline card, marked calendar, sticky submit, history list. */
+.off-header h1 { margin: 0; }
+.off-page .off-tabs { margin: 12px 0 8px; }
+.off-page .off-month { margin: 4px 0 8px; }
+.off-page .off-deadline, .off-page .off-deadline-late { background: var(--surface); border-color: var(--border); }
+.off-page .off-deadline-late { border-color: var(--warning); }
+.off-page .off-deadline h2 { font-size: var(--fs-section); line-height: var(--lh-section); }
+.off-page .off-deadline [role=status] { color: var(--warning); font-size: var(--fs-body); }
+.off-facts { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; }
+.off-facts > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.off-facts dt { color: var(--muted); }
+.off-facts dd { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-weight: 700; }
+.off-limit-dots { display: inline-flex; gap: 4px; }
+.off-limit-dots > span { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--brand); }
+.off-limit-dots > span.used { background: var(--brand); }
+.off-entry-nurse { margin-top: 12px; padding: 12px 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.off-entry-nurse .off-calendar-wrap { margin-top: 0; }
+.off-page button.off-calendar-day { align-items: center; gap: 2px; min-height: 52px; font-size: var(--fs-body); font-weight: 700; }
+.off-calendar-day.weekday-0 > span:first-child { color: var(--error); }
+.off-calendar-day.weekday-6 > span:first-child { color: var(--info); }
+.off-page button.off-calendar-day.off-day-submitted { background: var(--info-soft); color: var(--info); }
+.off-page button.off-calendar-day.off-day-confirmed { background: var(--brand-soft); color: var(--brand-deep); }
+.off-page button.off-calendar-day[aria-pressed=true] { background: var(--brand-soft); border: 2px dashed var(--brand); }
+.off-day-mark { display: inline-flex; font-size: 11px; font-weight: 500; line-height: 14px; color: var(--brand-deep); }
+.off-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 8px 0; }
+.off-legend > span { display: inline-flex; align-items: center; gap: 4px; }
+.off-submit-bar { position: sticky; bottom: calc(var(--shell-tabbar) + 8px); margin-top: 16px; }
+.off-submit-bar > button { width: 100%; min-height: 52px; border-radius: 14px; box-shadow: 0 4px 12px #0f172920; }
+.off-history-month { margin: 12px 0 8px; color: var(--muted); font-size: var(--fs-label); font-weight: 500; }
+.off-history-list { list-style: none; margin: 0 0 12px; padding: 4px 16px; }
+.off-history-list > li { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); scroll-margin-top: 16px; }
+.off-history-list > li:last-child { border-bottom: 0; }
+.off-history-copy { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.off-history-copy strong { font-size: var(--fs-strong); font-weight: 500; }
+.off-history-list .badge { flex-shrink: 0; }
+.off-history-list .compact-button { min-height: 32px; padding: 4px 10px; font-size: var(--fs-label); margin: 0; }
+.off-history .off-confirmation { margin-top: 0; }
+@media (min-width: 1024px) {
+  .off-submit-bar { bottom: 16px; }
+}
+.off-history-list .badge.off-status-submitted { background: var(--info-soft); color: var(--info); }
+.off-history-list .badge.off-status-confirmed { background: var(--brand-soft); color: var(--brand-deep); }
+.off-history-list .badge.off-status-rejected, .off-history-list .badge.off-status-withdrawn { background: var(--subtle); color: var(--muted); }
+.off-history-list .badge.off-exception { background: var(--warning-soft); color: var(--warning); }
+.off-history { margin-top: 8px; }

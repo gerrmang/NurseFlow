@@ -128,3 +128,14 @@ it('lists Monday-start weeks across month edges', () => {
   expect(weekOf('2026-12-01')).toEqual(['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'])
   expect(weekOf('2026-12-06')[0]).toBe('2026-11-30')
 })
+
+it('shows a nurse who is signed in where on 더보기, with ward switch and logout but no admin links', async () => {
+  setup({ at: `${home}/more` })
+  const profile = await screen.findByRole('region', { name: '내 계정' })
+  expect(profile).toHaveTextContent(USER_A.displayName)
+  await waitFor(() => expect(profile).toHaveTextContent(WARD_1.wardName))
+  expect(screen.getByRole('link', { name: '병동 바꾸기 · 초대 링크로 가입' })).toHaveAttribute('href', '/wards')
+  expect(screen.queryByRole('region', { name: '병동 관리' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: '병동 메뉴' })).getByRole('link', { name: '더보기' })).toHaveAttribute('aria-current', 'page')
+})
