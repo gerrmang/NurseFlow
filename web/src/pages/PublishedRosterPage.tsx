@@ -125,7 +125,7 @@ function RosterContent({ result, selected, onSelect, changedDates }: { result: R
       </button>)}
     </div>
     </div>
-    {result.mode === 'ward' && <WardMonthTable calendar={result.calendar} selected={selected} onSelect={onSelect} />}
+    {result.mode === 'ward' && <WardMonthTable calendar={result.calendar} selected={selected} onSelect={onSelect} changedDates={changedDates} />}
     <aside className="roster-day-panel">
     <section className="card" aria-label="선택 날짜 근무">
       <h2>{koreanDay(selected)}</h2>
@@ -147,7 +147,7 @@ function RosterContent({ result, selected, onSelect, changedDates }: { result: R
   </section>
 }
 
-function WardMonthTable({ calendar, selected, onSelect }: { calendar: WardCalendar; selected: string; onSelect: (date: string) => void }) {
+function WardMonthTable({ calendar, selected, onSelect, changedDates }: { calendar: WardCalendar; selected: string; onSelect: (date: string) => void; changedDates: string[] }) {
   const dates = monthDates(calendar.month).filter(date => date !== null)
   const nurses = new Map<string, { name: string; days: Map<string, WardCalendar['slots']> }>()
   for (const slot of calendar.slots) {
@@ -159,8 +159,8 @@ function WardMonthTable({ calendar, selected, onSelect }: { calendar: WardCalend
   }
   return <div className="desktop-ward-grid" tabIndex={0} aria-label="병동 월간 근무표 가로 스크롤">
     <table>
-      <thead><tr><th scope="col">간호사</th>{dates.map(date => <th key={date} scope="col">
-        <button type="button" aria-label={`${date} 선택`} aria-pressed={date === selected} onClick={() => onSelect(date)}>{Number(date.slice(-2))}</button>
+      <thead><tr><th scope="col">간호사</th>{dates.map(date => <th key={date} scope="col" className={changedDates.includes(date) ? 'revision-changed' : ''}>
+        <button type="button" aria-label={`${date} 선택${changedDates.includes(date) ? ' · 변경됨' : ''}`} aria-pressed={date === selected} onClick={() => onSelect(date)}>{Number(date.slice(-2))}{changedDates.includes(date) && <span className="revision-marker">변경</span>}</button>
       </th>)}</tr></thead>
       <tbody>{[...nurses].sort(([idA, a], [idB, b]) => a.name.localeCompare(b.name, 'ko') || idA.localeCompare(idB)).map(([id, nurse]) => <tr key={id}>
         <th scope="row">{nurse.name}</th>{dates.map(date => <td key={date} className={date === selected ? 'selected-column' : ''}>
