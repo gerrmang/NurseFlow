@@ -1,6 +1,8 @@
 package com.nurseflow.app.feature.draft
 
+import com.nurseflow.app.core.network.AffectedAssignmentDto
 import com.nurseflow.app.core.network.ConfirmationCheckDto
+import com.nurseflow.app.core.network.RuleDiagnosticDto
 import com.nurseflow.app.core.network.DraftRoster
 import java.time.LocalDate
 import java.time.YearMonth
@@ -22,25 +24,27 @@ fun draftStep(roster: DraftRoster?, running: Boolean, confirming: Boolean, publi
 
 enum class ProblemKind { RULE, SENIOR, GENERAL }
 
-/** One thing to look at before publishing. Rule violations carry only a date; the slot is the first placed one on that date. */
+/** One thing to look at before publishing. A rule problem is a placed slot the server names as breaking a rule. */
 data class DraftProblem(val kind: ProblemKind, val date: String, val slotId: String?, val shiftCode: String?, val teamId: String?, val message: String)
 
-/** Rule violations first (they block publishing), then empty slots by date with senior gaps first on each date. */
-fun draftProblems(check: ConfirmationCheckDto?, roster: DraftRoster?): List<DraftProblem> {
+/**
+ * Rule violations first (they block publishing), one per slot in [affected] as the server names it; a date alone
+ * never marks a slot. Then empty slots by date with senior gaps first on each date.
+ */
+fun draftProblems(check: ConfirmationCheckDto?, roster: DraftRoster?, affected: List<AffectedAssignmentDto>? = null): List<DraftProblem> {
     if (check == null) return emptyList()
-    val rules = check.blockingViolations.map { d ->
-        val date = d.affectedDate.orEmpty()
-        DraftProblem(ProblemKind.RULE, date, slotOnDate(roster, date), null, null, d.message)
-    }
+    val teamOf = { id: String -> roster?.slots?.firstOrNull { it.slotId == id }?.teamId }
+    val rules = affected.orEmpty().map { a -> DraftProblem(ProblemKind.RULE, a.date, a.slotId, a.shiftCode, teamOf(a.slotId), a.violations.joinToString(" ") { it.message }) }
+        .sortedBy { it.date }
     val slots = check.seniorUnfilled.items.map { DraftProblem(ProblemKind.SENIOR, it.date, it.slotId, it.shiftCode, it.teamId, it.message) } +
         check.generalUnfilled.items.map { DraftProblem(ProblemKind.GENERAL, it.date, it.slotId, it.shiftCode, it.teamId, it.message) }
     return rules + slots.sortedWith(compareBy<DraftProblem> { it.date }.thenBy { it.kind.ordinal })
 }
 
-/** The slot to open for a date-only finding: the earliest placed slot on that date, else the earliest slot. */
-fun slotOnDate(roster: DraftRoster?, date: String?): String? {
-    val day = roster?.slots?.filter { it.date == date }.orEmpty().sortedWith(compareBy({ it.startAt }, { it.slotId }))
-    return (day.firstOrNull { it.assignment != null } ?: day.firstOrNull())?.slotId
+/** The slot the server names for a blocking or refused reason: same date and rule code. Null when none does. */
+fun slotForViolation(affected: List<AffectedAssignmentDto>?, d: RuleDiagnosticDto): String? {
+    val date = d.affectedDate ?: return null
+    return affected.orEmpty().firstOrNull { a -> a.date == date && a.violations.any { it.code == d.code } }?.slotId
 }
 
 /** The problem after [slotId] in the list, wrapping around; null when nothing else is left. */

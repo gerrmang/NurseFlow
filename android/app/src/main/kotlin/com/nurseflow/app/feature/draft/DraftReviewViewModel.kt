@@ -20,7 +20,9 @@ data class DraftReviewState(
     val nurses: List<DraftNurse> = emptyList(), val teams: Map<String, String> = emptyMap(), val demoMode: Boolean = false,
     val job: GenerationJobDto? = null, val pendingStart: PendingStart? = null,
     val selectedSlotId: String? = null, val candidates: CandidateList? = null, val candidatesLoading: Boolean = false,
-    val precheck: GenerationPrecheckDto? = null, val check: ConfirmationCheckDto? = null, val checkFor: String? = null, val checkFailed: Boolean = false,
+    val precheck: GenerationPrecheckDto? = null, val check: ConfirmationCheckDto? = null, val checkFor: String? = null,
+    /** Placed slots the server names as breaking a hard rule, for the loaded revision; null when not loaded. */
+    val affected: List<AffectedAssignmentDto>? = null, val checkFailed: Boolean = false,
     val ackedSlots: Set<String> = emptySet(), val ackedHours: Set<String> = emptySet(),
     val pendingConfirm: PendingConfirm? = null, val published: Published? = null,
     val loading: Boolean = false, val busy: Boolean = false, val uncertain: Boolean = false, val conflict: Boolean = false,
@@ -152,7 +154,7 @@ class DraftReviewViewModel(
             val tagged = draft?.let { d -> draftCall { api.roster(d.rosterId).taggedBody() } }
             if (e != epoch || !usable()) return false
             tagged?.first?.let { r -> if (r.status != "DRAFT" || r.month != month || r.slots.map { it.slotId }.toSet().size != r.slots.size) throw DraftException(0, "INVALID_RESPONSE") }
-            val (precheck, check) = tagged?.let { (r, _) -> reviewChecks(r.rosterId) } ?: (null to null)
+            val (precheck, check, affected) = tagged?.let { (r, _) -> reviewChecks(r.rosterId, r.revision) } ?: Triple(null, null, null)
             if (e != epoch || !usable()) return false
             val roster = tagged?.first
             val selected = state.value.selectedSlotId?.takeIf { id -> roster?.slots?.any { it.slotId == id } == true }
@@ -160,7 +162,7 @@ class DraftReviewViewModel(
                 s.copy(
                     roster = roster, etag = tagged?.second ?: "", noDraft = roster == null, nurses = eligibility.items, demoMode = eligibility.demoMode,
                     teams = teams.associate { it.teamId to it.name }, loading = false, forbidden = false, selectedSlotId = selected, candidates = null,
-                    precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null,
+                    precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null, affected = affected,
                     // Acknowledgements survive only for items that are still listed unchanged.
                     ackedSlots = check?.let { c -> s.ackedSlots.intersect(slotAckIds(c).toSet()) } ?: emptySet(),
                     ackedHours = check?.let { c -> s.ackedHours.intersect(hourAckIds(c).toSet()) } ?: emptySet(),
@@ -177,12 +179,16 @@ class DraftReviewViewModel(
         }
     }
 
-    /** Pre-generation check and confirmation check. Failures leave the check empty, which keeps confirm disabled. */
-    private suspend fun reviewChecks(rosterId: String): Pair<GenerationPrecheckDto?, ConfirmationCheckDto?> {
+    /**
+     * Pre-generation check, confirmation check and the slots breaking a rule. Failures leave them empty: a missing check
+     * keeps confirm disabled, and missing slots mean rule violations are listed without pointing at a slot.
+     */
+    private suspend fun reviewChecks(rosterId: String, revision: Int): Triple<GenerationPrecheckDto?, ConfirmationCheckDto?, List<AffectedAssignmentDto>?> {
         // Access errors propagate so the caller drops the admin-only draft instead of showing it without checks.
         val precheck = try { draftCall { api.precheck(rosterId) } } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
         val check = try { draftCall { api.confirmationCheck(rosterId) }.takeIf { it.rosterId == rosterId } } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
-        return precheck to check
+        val affected = try { draftCall { api.changes(rosterId) }.takeIf { it.rosterId == rosterId && it.revision == revision }?.affectedAssignments } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
+        return Triple(precheck, check, affected)
     }
 
     fun acknowledge() {
@@ -453,7 +459,7 @@ class DraftReviewViewModel(
         scope.launch {
             try {
                 val response = draftCall { api.confirm(request.rosterId, request.etag, request.key, request.body).taggedBody() }.first
-                patch { it.copy(busy = false, pendingConfirm = null, published = Published(response.month, response.revision), check = null, checkFor = null, ackedSlots = emptySet(), ackedHours = emptySet()) }
+                patch { it.copy(busy = false, pendingConfirm = null, published = Published(response.month, response.revision), check = null, checkFor = null, affected = null, ackedSlots = emptySet(), ackedHours = emptySet()) }
                 pendingKeys.clear()
                 val notice = "${draftMonthLabel(response.month)} 근무표를 공개했어요. 간호사 달력에 바로 보여요."
                 val loaded = load(keep = true)

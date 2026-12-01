@@ -24,25 +24,29 @@ class DraftFlowTest {
 
     @Test fun rulesComeFirstThenEachDateWithSeniorGapsFirst() {
         val r = roster(slot("x", "2027-01-03", "2027-01-03T08:00:00Z", assigned = true), slot("y", "2027-01-03", "2027-01-03T00:00:00Z", assigned = true))
+        val rule = RuleDiagnosticDto("REST_AFTER_NIGHT", "HARD", "Night 다음 날에는 휴식이 필요합니다.", "2027-01-03")
         val problems = draftProblems(check(
-            blocking = listOf(RuleDiagnosticDto("REST_AFTER_NIGHT", "HARD", "Night 다음 날에는 휴식이 필요합니다.", "2027-01-03")),
+            blocking = listOf(rule),
             general = listOf(item("g2", "2027-01-02", "UNFILLED_SLOT"), item("g1", "2027-01-01", "UNFILLED_SLOT")),
             senior = listOf(item("s2", "2027-01-02", "SENIOR_UNFILLED")),
-        ), r)
+        ), r, listOf(AffectedAssignmentDto("x", "2027-01-03", "D", "n-1", "가상 간호사 하나", listOf(rule))))
         assertEquals(listOf(ProblemKind.RULE, ProblemKind.GENERAL, ProblemKind.SENIOR, ProblemKind.GENERAL), problems.map { it.kind })
-        assertEquals("y", problems.first().slotId) // the earliest slot on the violation's date
-        assertEquals(listOf("y", "g1", "s2", "g2"), problems.map { it.slotId })
+        assertEquals(listOf("x", "g1", "s2", "g2"), problems.map { it.slotId })
         assertEquals(emptyList<DraftProblem>(), draftProblems(null, r))
     }
 
-    @Test fun ruleFindingOpensThePlacedSlotOnItsDate() {
-        val r = roster(slot("empty", "2027-01-05", "2027-01-05T00:00:00Z"), slot("placed", "2027-01-05", "2027-01-05T08:00:00Z", assigned = true), slot("other", "2027-01-06", assigned = true))
-        assertEquals("placed", slotOnDate(r, "2027-01-05"))
-        assertEquals("empty", slotOnDate(roster(slot("empty", "2027-01-05")), "2027-01-05"))
-        assertNull(slotOnDate(r, "2027-01-09"))
-        assertNull(slotOnDate(r, null))
-        val problems = draftProblems(check(blocking = listOf(RuleDiagnosticDto("MAX_CONSECUTIVE", "HARD", "연속 근무가 너무 길어요.", "2027-01-05"))), r)
-        assertEquals("placed", problems.single().slotId)
+    @Test fun aDateAloneNeverMarksASlot() {
+        val r = roster(slot("x", "2027-01-03", assigned = true), slot("y", "2027-01-03", assigned = true))
+        val rule = RuleDiagnosticDto("REST_DAY_CONFLICT", "HARD", "연차와 겹쳐요.", "2027-01-03")
+        // The server names only y; x on the same date is not a rule problem.
+        val affected = listOf(AffectedAssignmentDto("y", "2027-01-03", "D", "n-2", null, listOf(rule)))
+        assertEquals(listOf("y"), draftProblems(check(blocking = listOf(rule)), r, affected).map { it.slotId })
+        // Without the server's slots nothing is marked.
+        assertTrue(draftProblems(check(blocking = listOf(rule)), r, null).isEmpty())
+        assertEquals("y", slotForViolation(affected, rule))
+        assertNull(slotForViolation(affected, rule.copy(code = "OTHER")))
+        assertNull(slotForViolation(null, rule))
+        assertNull(slotForViolation(affected, rule.copy(affectedDate = null)))
     }
 
     @Test fun nextProblemWrapsAndStopsWhenNothingElseIsLeft() {

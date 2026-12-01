@@ -112,6 +112,8 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         listOf(ReadinessItemDto("NIGHT_POLICY", "DEFAULT", false, "Night 정책 기본값을 써요.")), 22,
         listOf(SeniorCoverageDto("t-a", "가상 A팀", "NIGHT", 31, 1, 22, 31, true, listOf("MONTHLY_CAPACITY"))))
     override suspend fun confirmationCheck(roster: String): ConfirmationCheckDto { before("check"); return checkDto() }
+    var ruleSlots: Map<String, List<RuleDiagnosticDto>> = emptyMap()
+    override suspend fun changes(roster: String): DraftChangesDto { before("changes"); return DraftChangesDto(roster, revision, ruleSlots.map { (id, v) -> AffectedAssignmentDto(id, v.first().affectedDate ?: "", "D", "n-1", "가상 간호사 하나", v) }) }
     override suspend fun confirm(roster: String, etag: String, key: String, body: ConfirmInput): Response<RosterSummaryDto> {
         writes += Triple("confirm", etag, key); confirmBodies += body; before("confirm")
         confirmReplays[key]?.let { return Response.success(it, Headers.headersOf("ETag", "\"roster-r-1-r${it.revision}\"")) }
@@ -351,6 +353,15 @@ class DraftReviewViewModelTest {
         model.selectMonth(moveDraftMonth(api.month, 1))
         assertNull(model.s.published)
         assertEquals(moveDraftMonth(api.month, 1), model.s.month)
+    }
+
+    @Test fun loadsTheSlotsTheServerNamesForRuleViolations() {
+        val (api, model) = setup()
+        val rule = RuleDiagnosticDto("REST_DAY_CONFLICT", "HARD", "연차와 겹쳐요.", "${api.month}-02")
+        api.blocking = listOf(rule); api.ruleSlots = mapOf("s-2" to listOf(rule))
+        model.reload()
+        assertEquals(listOf("s-2"), model.s.affected?.map { it.slotId })
+        assertEquals("s-2", slotForViolation(model.s.affected, rule))
     }
 
     @Test fun blockingViolationKeepsConfirmDisabled() {

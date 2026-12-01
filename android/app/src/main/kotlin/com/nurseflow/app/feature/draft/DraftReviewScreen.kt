@@ -58,7 +58,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
     fun teamOf(teamId: String?) = teamId?.let { s.teams[it] ?: "삭제된 팀" }
     val roster = s.roster
     val placed = roster?.slots?.any { it.assignment != null } == true
-    val problems = if (roster != null && s.checkFor == s.etag) draftProblems(s.check, roster) else emptyList()
+    val problems = if (roster != null && s.checkFor == s.etag) draftProblems(s.check, roster, s.affected) else emptyList()
     val publishedHere = s.published?.takeIf { it.month == s.month }
     val step = draftStep(roster, s.running, asking == "confirm", publishedHere != null && roster == null)
     val badge = when { publishedHere != null && roster == null -> "공개됨"; roster != null -> "작성 중"; s.noDraft -> "초안 없음"; else -> null }
@@ -165,7 +165,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
     when (asking) {
         "generate" -> GenerateDialog(s, placed, onDismiss = { asking = null }, onStart = { preserve -> asking = null; model.startGeneration(preserve) })
         "confirm" -> ConfirmDialog(s, model, monthNumber, ::teamOf, onClose = { asking = null },
-            onGoToDate = { date -> asking = null; slotOnDate(roster, date)?.let(model::selectSlot) })
+            onGoToSlot = { slotId -> asking = null; model.selectSlot(slotId) })
     }
 }
 
@@ -240,7 +240,14 @@ private fun ProblemCard(problems: List<DraftProblem>, s: DraftReviewState, teamO
     Card(Modifier.fillMaxWidth().semantics { contentDescription = "문제 칸" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val rules = problems.count { it.kind == ProblemKind.RULE }
         val slotProblems = problems.size - rules
-        if (problems.isEmpty()) { Text("문제 칸", style = SectionStyle); Text("비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.", style = BodyStyle); return@Column }
+        val blocking = s.check?.blockingViolations.orEmpty()
+        if (problems.isEmpty() && blocking.isEmpty()) { Text("문제 칸", style = SectionStyle); Text("비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.", style = BodyStyle); return@Column }
+        // The server blocks publishing but no slot was named for it: show the reasons, never guess a slot from the date.
+        if (rules == 0 && blocking.isNotEmpty()) {
+            Text("꼭 고쳐야 할 규칙 위반 ${blocking.size}건", style = SectionStyle, color = MaterialTheme.colorScheme.error)
+            blocking.forEach { d -> Text("· ${d.affectedDate?.let { "${draftDayLabel(it)} " } ?: ""}${d.message}", style = BodyStyle) }
+            Text("어느 칸이 어긋났는지 불러오지 못했어요. 새로고침해 주세요.", style = CaptionStyle)
+        }
         if (rules > 0) {
             Text("꼭 고쳐야 할 규칙 위반 ${rules}건", style = SectionStyle, color = MaterialTheme.colorScheme.error)
             Text("고치기 전에는 공개할 수 없어요.", style = CaptionStyle)
@@ -328,7 +335,7 @@ private fun DetailedChecks(s: DraftReviewState) {
 
 /** Step 5: acknowledge what stays as it is, then publish. A refusal stays here with a way back to the problems. */
 @Composable
-private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, month: Int, teamOf: (String?) -> String?, onClose: () -> Unit, onGoToDate: (String) -> Unit) {
+private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, month: Int, teamOf: (String?) -> String?, onClose: () -> Unit, onGoToSlot: (String) -> Unit) {
     Dialog(onDismissRequest = { if (!s.busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(16.dp).semantics { contentDescription = "확정 전 확인" }, shape = MaterialTheme.shapes.large) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -356,14 +363,15 @@ private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, mont
                     Text("공개하지 못했어요. ${s.notice}", style = BodyStyle, color = MaterialTheme.colorScheme.error)
                     s.violations.forEach { d ->
                         Text("· ${d.affectedDate?.let { "${draftDayLabel(it)} " } ?: ""}${d.message}", style = BodyStyle, color = MaterialTheme.colorScheme.error)
-                        d.affectedDate?.let { date -> TextButton(onClick = { onGoToDate(date) }, enabled = !s.busy) { Text("${draftDayLabel(date)} 칸 고치러 가기") } }
+                        // Only a slot the server names for this rule on this date; a date alone never picks a slot.
+                        slotForViolation(s.affected, d)?.let { id -> TextButton(onClick = { onGoToSlot(id) }, enabled = !s.busy) { Text("${draftDayLabel(d.affectedDate!!)} 칸 고치러 가기") } }
                     }
                 }
                 // A refusal leads back to the first slot it names; without a date it returns to the problem list.
-                val firstRefused = if (failed) (s.violations.mapNotNull { it.affectedDate } + c?.blockingViolations.orEmpty().mapNotNull { it.affectedDate }).firstOrNull() else null
+                val firstRefused = if (failed) (s.violations + c?.blockingViolations.orEmpty()).firstNotNullOfOrNull { slotForViolation(s.affected, it) } else null
                 if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    TextButton(onClick = { firstRefused?.let(onGoToDate) ?: onClose() }, enabled = !s.busy) { Text(if (failed) "문제 칸으로 돌아가기" else "취소") }
+                    TextButton(onClick = { firstRefused?.let(onGoToSlot) ?: onClose() }, enabled = !s.busy) { Text(if (failed) "문제 칸으로 돌아가기" else "취소") }
                     Button(onClick = model::confirm, enabled = !s.locked && s.confirmReady) { Text(if (s.busy) "공개하는 중…" else "${month}월 근무표 공개하기") }
                 }
             }
