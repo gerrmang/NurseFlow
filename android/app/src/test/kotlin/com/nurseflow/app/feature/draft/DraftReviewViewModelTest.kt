@@ -206,6 +206,24 @@ class DraftReviewViewModelTest {
         assertTrue(model.s.notice!!.contains("관리 권한"))
     }
 
+    @Test fun onlyThePublishRequestsOwnRefusalIsAPublishFailure() {
+        val (api, model) = setup()
+        // An earlier generation refusal leaves an error notice, but it is not a publish failure.
+        api.fail = "start" to api.problem(422, "GENERATION_PRECHECK_FAILED")
+        model.startGeneration(true)
+        assertTrue(model.s.error)
+        model.openConfirm()
+        assertNull(model.s.confirmFailure)
+        // The publish request's own refusal is kept for the dialog.
+        model.ackAll()
+        api.fail = "confirm" to api.problem(422, "CONFIRM_BLOCKED")
+        model.confirm()
+        assertNotNull(model.s.confirmFailure)
+        // Reopening the dialog later starts clean.
+        model.openConfirm()
+        assertNull(model.s.confirmFailure)
+    }
+
     @Test fun listsCandidatesWithServerReasonsAllowedFirst() {
         val (api, model) = setup()
         model.selectSlot("s-1")

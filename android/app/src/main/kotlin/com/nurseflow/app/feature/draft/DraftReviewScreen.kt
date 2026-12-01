@@ -130,7 +130,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("필요 ${roster.staffing.required} · 배치 ${roster.staffing.assigned} · 빈 칸 ${roster.staffing.unfilled}" +
                 (roster.staffing.seniorUnfilled?.takeIf { it > 0 }?.let { " (선임 $it)" } ?: "") + " · 고정 ${slots.count { it.assignment?.locked == true }}", style = BodyStyle)
-            Button(onClick = { asking = "confirm" }, enabled = !s.locked && s.check != null && s.checkFor == s.etag, modifier = Modifier.fillMaxWidth()) { Text("공개 전 확인") }
+            Button(onClick = { model.openConfirm(); asking = "confirm" }, enabled = !s.locked && s.check != null && s.checkFor == s.etag, modifier = Modifier.fillMaxWidth()) { Text("공개 전 확인") }
             Text(if (s.checkFailed) "공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요." else "남은 빈 칸을 확인하고 ${monthNumber}월 근무표를 공개해요.",
                 style = CaptionStyle, color = if (s.checkFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         } }
@@ -242,11 +242,13 @@ private fun ProblemCard(problems: List<DraftProblem>, s: DraftReviewState, teamO
         val slotProblems = problems.size - rules
         val blocking = s.check?.blockingViolations.orEmpty()
         if (problems.isEmpty() && blocking.isEmpty()) { Text("문제 칸", style = SectionStyle); Text("비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.", style = BodyStyle); return@Column }
-        // The server blocks publishing but no slot was named for it: show the reasons, never guess a slot from the date.
-        if (rules == 0 && blocking.isNotEmpty()) {
-            Text("꼭 고쳐야 할 규칙 위반 ${blocking.size}건", style = SectionStyle, color = MaterialTheme.colorScheme.error)
-            blocking.forEach { d -> Text("· ${d.affectedDate?.let { "${draftDayLabel(it)} " } ?: ""}${d.message}", style = BodyStyle) }
-            Text("어느 칸이 어긋났는지 불러오지 못했어요. 새로고침해 주세요.", style = CaptionStyle)
+        // Reasons the server blocks publishing on that no slot was named for (e.g. rest days against the next
+        // published month) stay listed beside the slot-linked ones; a slot is never guessed from the date.
+        val unlinked = unlinkedBlocking(s.check, s.affected)
+        if (unlinked.isNotEmpty()) {
+            Text(if (rules == 0) "꼭 고쳐야 할 규칙 위반 ${unlinked.size}건" else "칸으로 찾을 수 없는 공개 차단 사유 ${unlinked.size}건", style = SectionStyle, color = MaterialTheme.colorScheme.error)
+            unlinked.forEach { d -> Text("· ${d.affectedDate?.let { "${draftDayLabel(it)} " } ?: ""}${d.message}", style = BodyStyle) }
+            Text(if (s.affected == null) "어느 칸이 어긋났는지 불러오지 못했어요. 새로고침해 주세요." else "특정 칸에 묶이지 않은 사유예요. 앞뒤 달 근무표와 함께 확인해 주세요.", style = CaptionStyle)
         }
         if (rules > 0) {
             Text("꼭 고쳐야 할 규칙 위반 ${rules}건", style = SectionStyle, color = MaterialTheme.colorScheme.error)
@@ -358,17 +360,19 @@ private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, mont
                     if (c.generalUnfilled.count + c.seniorUnfilled.count + c.hourShortfalls.count == 0 && c.blockingViolations.isEmpty()) Text("확인할 빈 칸이나 목표 시간 부족이 없어요.", style = BodyStyle)
                     if (!s.confirmReady && c.confirmable && c.blockingViolations.isEmpty() && !s.error) Text("모든 항목을 확인하면 공개할 수 있어요.", style = CaptionStyle)
                 }
-                val failed = s.error && s.notice != null && s.pendingConfirm == null
-                if (failed) {
-                    Text("공개하지 못했어요. ${s.notice}", style = BodyStyle, color = MaterialTheme.colorScheme.error)
-                    s.violations.forEach { d ->
+                // Only the publish request's own refusal; an earlier generation or save error is not a publish failure.
+                val failure = s.confirmFailure?.takeIf { s.pendingConfirm == null }
+                val failed = failure != null
+                if (failure != null) {
+                    Text("공개하지 못했어요. ${failure.message}", style = BodyStyle, color = MaterialTheme.colorScheme.error)
+                    failure.violations.forEach { d ->
                         Text("· ${d.affectedDate?.let { "${draftDayLabel(it)} " } ?: ""}${d.message}", style = BodyStyle, color = MaterialTheme.colorScheme.error)
                         // Only a slot the server names for this rule on this date; a date alone never picks a slot.
                         slotForViolation(s.affected, d)?.let { id -> TextButton(onClick = { onGoToSlot(id) }, enabled = !s.busy) { Text("${draftDayLabel(d.affectedDate!!)} 칸 고치러 가기") } }
                     }
                 }
                 // A refusal leads back to the first slot it names; without a date it returns to the problem list.
-                val firstRefused = if (failed) (s.violations + c?.blockingViolations.orEmpty()).firstNotNullOfOrNull { slotForViolation(s.affected, it) } else null
+                val firstRefused = if (failure != null) (failure.violations + c?.blockingViolations.orEmpty()).firstNotNullOfOrNull { slotForViolation(s.affected, it) } else null
                 if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     TextButton(onClick = { firstRefused?.let(onGoToSlot) ?: onClose() }, enabled = !s.busy) { Text(if (failed) "문제 칸으로 돌아가기" else "취소") }

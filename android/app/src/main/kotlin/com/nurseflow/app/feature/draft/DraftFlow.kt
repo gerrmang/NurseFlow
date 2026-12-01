@@ -47,6 +47,10 @@ fun slotForViolation(affected: List<AffectedAssignmentDto>?, d: RuleDiagnosticDt
     return affected.orEmpty().firstOrNull { a -> a.date == date && a.violations.any { it.code == d.code } }?.slotId
 }
 
+/** Blocking reasons the server reported that no affected slot accounts for; all of them while slots are unknown. */
+fun unlinkedBlocking(check: ConfirmationCheckDto?, affected: List<AffectedAssignmentDto>?): List<RuleDiagnosticDto> =
+    check?.blockingViolations.orEmpty().filter { slotForViolation(affected, it) == null }
+
 /** The problem after [slotId] in the list, wrapping around; null when nothing else is left. */
 fun nextProblemSlot(problems: List<DraftProblem>, slotId: String?): String? {
     val ids = problems.mapNotNull { it.slotId }.distinct()

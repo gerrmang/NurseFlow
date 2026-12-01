@@ -49,6 +49,17 @@ class DraftFlowTest {
         assertNull(slotForViolation(affected, rule.copy(affectedDate = null)))
     }
 
+    @Test fun blockingReasonsWithoutASlotStayListedBesideLinkedOnes() {
+        val linked = RuleDiagnosticDto("REST_DAY_CONFLICT", "HARD", "연차와 겹쳐요.", "2027-01-03")
+        // A rest-day conflict against the next published month names no slot in this draft.
+        val adjacent = RuleDiagnosticDto("MIN_REST_ACROSS_MONTH", "HARD", "다음 달 첫 근무와 휴식 시간이 부족해요.", "2027-01-31")
+        val affected = listOf(AffectedAssignmentDto("y", "2027-01-03", "D", "n-2", null, listOf(linked)))
+        val c = check(blocking = listOf(linked, adjacent))
+        assertEquals(listOf(adjacent), unlinkedBlocking(c, affected))
+        assertEquals(listOf(linked, adjacent), unlinkedBlocking(c, null))
+        assertTrue(unlinkedBlocking(null, affected).isEmpty())
+    }
+
     @Test fun nextProblemWrapsAndStopsWhenNothingElseIsLeft() {
         val problems = draftProblems(check(general = listOf(item("a", "2027-01-01", "UNFILLED_SLOT"), item("b", "2027-01-02", "UNFILLED_SLOT"))), null)
         assertEquals("b", nextProblemSlot(problems, "a"))
