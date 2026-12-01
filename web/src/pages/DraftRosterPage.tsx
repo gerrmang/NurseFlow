@@ -11,6 +11,9 @@ import { Brand } from '../ui/Brand'
 import { ShiftChip } from '../ui/ShiftChip'
 import { ConfirmDialog, DetailedChecks, PrepareCard, ProblemList, ReadinessList, blockingItems } from './DraftReviewPanel'
 import { RequirementTemplateCard } from './RequirementTemplateCard'
+import { PendingOffRequestsCard, UnmetOffRequestsCard, useDraftOffRequests, type DraftOffRequests } from './DraftOffRequests'
+import { createOffRequestApi } from '../api/offRequestApi'
+import { dayTotals } from '../draft/offRequests'
 import '../offrequest/off-requests.css'
 import '../draft/draft-roster.css'
 
@@ -26,6 +29,8 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const [confirmFor, setConfirmFor] = useState<string | null>(null)
   // Bumped by the page's refresh so cards that load their own data (the requirement template) load again.
   const [reloadTick, setReloadTick] = useState(0)
+  const [offApi] = useState(() => createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId))
+  const off = useDraftOffRequests(offApi, state.month, reloadTick)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   useEffect(() => { review.activate(); return () => review.dispose() }, [review])
   // Review sections follow the loaded revision: any edit, generation result or conflict reload re-reads them.
@@ -105,9 +110,11 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
 
       {showPrepare && !publishedHere && <PrepareCard state={reviewState} wardId={wardId} month={state.month} revising={state.publishedExists}
         disabled={locked || state.conflict || review.holding} onCreate={() => void store.createDraft()} />}
+      {showPrepare && !publishedHere && <PendingOffRequestsCard off={off} wardId={wardId} month={state.month} disabled={locked} onDecided={() => void refresh()} />}
       {state.roster && state.roster.value.slots.length === 0 && <RequirementTemplateCard key={`template-${state.roster.value.rosterId}`} reloadTick={reloadTick} api={api} wardId={wardId} month={state.roster.value.month} teams={state.teams}
         disabled={locked || state.conflict} onSave={items => void store.saveRequirements(items)} />}
       {state.roster && state.roster.value.slots.length > 0 && <DraftContent key={`content-${state.roster.value.rosterId}`} wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
+        off={off} onOffDecided={() => void refresh()}
         onConfirm={() => setConfirmFor(state.roster!.value.rosterId)} confirmDisabled={(locked && !state.held) || state.conflict || reviewState.loading || !reviewState.check || reviewState.loadedFor !== `${state.roster.value.rosterId}:${state.roster.etag}`} month={month} />}
       {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks key={`details-${state.roster.value.rosterId}`} state={reviewState} wardId={wardId} month={state.month} />}
       {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)}
@@ -134,8 +141,9 @@ function Diagnostics({ title, intro, items }: { title: string; intro?: string; i
 const slotLabel = (slot: Slot, team: string | null) =>
   `${dayLabel(slot.date)} ${team ? `${team} ` : ''}${slot.shiftCode} ${slot.assignment ? slot.assignment.displayName : '빈 칸'}${slot.seniorRequired ? ' 선임 필요' : ''}${slot.assignment?.locked ? ' 고정' : ''}`
 
-function DraftContent({ wardId, state, store, review, locked, running, onConfirm, confirmDisabled, month }: {
+function DraftContent({ wardId, state, store, review, locked, running, onConfirm, confirmDisabled, month, off, onOffDecided }: {
   wardId: string; state: DraftState; store: DraftRosterStore; review: ReviewState; locked: boolean; running: boolean; onConfirm: () => void; confirmDisabled: boolean; month: number
+  off: DraftOffRequests; onOffDecided: () => void
 }) {
   const roster = state.roster!.value
   const [onlyProblems, setOnlyProblems] = useState(false)
@@ -151,6 +159,8 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
   const teamName = (slot: Slot) => slot.teamId ? state.teams[slot.teamId] ?? '삭제된 팀' : null
   const unfilled = roster.staffing.unfilled
   return <>
+    {/* Readiness for placing: undecided preferred days off are settled before the first auto placement. */}
+    {!placed && !running && <PendingOffRequestsCard off={off} wardId={wardId} month={roster.month} disabled={locked} onDecided={onOffDecided} />}
     <GenerationCard wardId={wardId} state={state} store={store} review={review} locked={locked} running={running} placed={placed} />
     {state.review.length > 0 && <Diagnostics title="자동배치 결과에서 확인할 내용" intro="배치는 끝났어요. 공개하기 전에 아래 날짜를 한 번 살펴봐 주세요." items={state.review} />}
     <>
@@ -178,15 +188,25 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
               aria-label={slotLabel(slot, teamName(slot))} disabled={running} onClick={() => store.selectSlot(slot.slotId === state.selectedSlotId ? null : slot.slotId)}>
               <ShiftChip code={slot.shiftCode} />{teamName(slot) && <span className="draft-team">{teamName(slot)}</span>}<span>{slot.assignment ? slot.assignment.displayName : '빈 칸'}</span>{slot.assignment?.locked && <span aria-hidden="true">🔒</span>}{slot.seniorRequired && <span className="draft-senior" aria-hidden="true">선임</span>}
             </button>)}
+            <DayTotals slots={slots} date={date} />
           </div>)}
         </div>
         <aside className="draft-panel">
+          {placed && <UnmetOffRequestsCard off={off} slots={slots} disabled={running} onSelect={id => store.selectSlot(id)} />}
           {selected && <SlotPanel key={selected.slotId} slot={selected} team={teamName(selected)} state={state} store={store} locked={locked} timeZone={roster.timeZone} problems={problems} />}
           <ProblemList problems={problems} violations={fresh ? review.check?.blockingViolations ?? [] : []} teams={state.teams} selectedSlotId={state.selectedSlotId} disabled={running} onSelect={id => store.selectSlot(id)} />
         </aside>
       </div>
     </>
   </>
+}
+
+/** The day's placed / required count per shift code, under the day's slots (all slots, whatever the filter shows). */
+function DayTotals({ slots, date }: { slots: readonly Slot[]; date: string }) {
+  const totals = dayTotals(slots, date)
+  if (totals.length === 0) return null
+  const text = totals.map(t => `${t.code} ${t.assigned}/${t.required}`).join(' · ')
+  return <p className="draft-day-totals" aria-label={`${dayLabel(date)} 인원 ${text}`}>{totals.map(t => <span key={t.code} className={t.assigned < t.required ? 'draft-day-short' : ''}>{t.code} {t.assigned}/{t.required}</span>)}</p>
 }
 
 /** Step 2, and a secondary "run again" once people are placed. */

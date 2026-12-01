@@ -230,3 +230,43 @@ it('locks saving after a failed reload so stale holidays never shape the demand,
   await waitFor(() => expect(app.draft.savedRequirements).not.toBeNull())
   expect(app.draft.savedRequirements!.some(i => i.date === `${app.draft.month}-04` && i.requiredCount === 3)).toBe(false)
 })
+
+const offRequest = (requestId: string, nurseId: string, date: string, status: 'SUBMITTED' | 'CONFIRMED' = 'SUBMITTED') =>
+  ({ requestId, nurseId, date, status, source: 'NURSE' as const, submittedAt: '2026-11-01T00:00:00Z', afterDeadline: false, decidedAt: null })
+
+it('settles undecided preferred days off in the readiness step before placing', async () => {
+  const app = setup(); const user = userEvent.setup()
+  app.draft.offRequests = [offRequest('o-1', 'n-1', `${app.draft.month}-03`), offRequest('o-2', 'n-2', `${app.draft.month}-04`)]
+  const card = await screen.findByRole('region', { name: '검토할 희망 오프' })
+  expect(card).toHaveTextContent('검토할 희망 오프 2건')
+  expect(card).toHaveTextContent(`가상 간호사 하나 · ${dayLabel(`${app.draft.month}-03`)}`)
+  await user.click(within(card).getByRole('button', { name: `가상 간호사 하나 ${dayLabel(`${app.draft.month}-03`)} 희망 오프 확정` }))
+  await waitFor(() => expect(card).toHaveTextContent('검토할 희망 오프 1건'))
+  expect(app.draft.offRequests[0]!.status).toBe('CONFIRMED')
+  await user.click(within(card).getByRole('button', { name: `가상 간호사 둘 ${dayLabel(`${app.draft.month}-04`)} 희망 오프 반려` }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: '검토할 희망 오프' })).toBeNull())
+  expect(app.draft.offRequests[1]!.status).toBe('REJECTED')
+  // The decision refreshes the readiness and draft so the next run uses it.
+  expect(app.draft.requests.filter(r => r.path.endsWith('/generation-precheck')).length).toBeGreaterThan(1)
+})
+
+it('lists preferred days off the placement could not keep and opens the slot', async () => {
+  const app = setup(); const user = userEvent.setup()
+  const r = app.draft.roster!
+  r.slots[1]!.assignment = { nurseId: 'n-1', displayName: '가상 간호사 하나', locked: false }; r.slots[1]!.status = 'FILLED'; app.draft.bump()
+  app.draft.offRequests = [offRequest('o-1', 'n-1', `${app.draft.month}-02`), offRequest('o-2', 'n-2', `${app.draft.month}-02`)]
+  const card = await screen.findByRole('region', { name: '반영하지 못한 희망 오프' })
+  expect(card).toHaveTextContent('반영하지 못한 희망 오프 1건')
+  // Placed already: the undecided-request card belongs to the readiness step only.
+  expect(screen.queryByRole('region', { name: '검토할 희망 오프' })).toBeNull()
+  await user.click(within(card).getByRole('button', { name: /가상 간호사 하나/ }))
+  expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent('지금 배치: 가상 간호사 하나')
+})
+
+it('shows placed and required counts per shift under each day', async () => {
+  const app = setup()
+  const r = app.draft.roster!
+  r.slots[1]!.assignment = { nurseId: 'n-1', displayName: '가상 간호사 하나', locked: false }; r.slots[1]!.status = 'FILLED'; app.draft.bump()
+  expect(await screen.findByLabelText(`${dayLabel(`${app.draft.month}-02`)} 인원 D 1/1`)).toBeInTheDocument()
+  expect(screen.getByLabelText(`${dayLabel(`${app.draft.month}-01`)} 인원 D 0/1`)).toBeInTheDocument()
+})
