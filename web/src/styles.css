@@ -249,3 +249,4 @@ button.roster-day:hover { background: var(--subtle); }
   .desktop-ward-grid .notice { padding: 12px; }
 }
 @media (prefers-reduced-motion: no-preference) { button, a.button { transition: background-color .15s, border-color .15s; } }
+.return-to-draft { margin: 0 0 8px; font-weight: 700; }

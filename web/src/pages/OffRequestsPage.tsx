@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { Link } from 'react-router'
+import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
 import { createOffRequestApi, validDate, type Decision, type OffRequest } from '../api/offRequestApi'
 import { deadlinePassed, isAdmin, OffRequestStore, ownCount, type OffData } from '../offrequest/OffRequestStore'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
@@ -19,7 +20,9 @@ function timestamp(value: string) {
 
 export function OffRequestsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
-  const [store] = useState(() => new OffRequestStore(wardId, createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId), manager.api))
+  // Opened from the roster flow: the draft's month, not this page's own default.
+  const draftMonth = useDraftMonth()
+  const [store] = useState(() => new OffRequestStore(wardId, createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId), manager.api, new Date(), draftMonth))
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   const locked = state.loading || state.busy || state.stale || state.uncertain
@@ -27,6 +30,7 @@ export function OffRequestsPage({ wardId }: { wardId: string }) {
     <aside className="off-sidebar" aria-label="병동 메뉴"><Brand /><Link className="off-ward-switch" to="/wards">{state.data?.ward.hospitalName}<strong>{state.data?.ward.wardName ?? '내 병동'}</strong><span>병동 선택 ▾</span></Link><span className="off-sidebar-current">신청</span></aside>
     <div className="off-main">
     <Link className="off-back" to="/wards">‹ 내 병동으로</Link>
+    <ReturnToDraft wardId={wardId} />
     <header className="toolbar"><div><h1>{isAdmin(state.data) ? '희망 오프 취합' : '희망 오프'}</h1>{state.data && <p className="off-subtitle">{state.data.ward.hospitalName && `${state.data.ward.hospitalName} · `}{state.data.ward.wardName}</p>}</div><button type="button" className="link" onClick={() => void manager.logout()}>로그아웃</button></header>
     <p className="notice off-intro">희망 오프는 승인 연차·반차와 별도예요. 신청만으로 휴무가 보장되지 않으며 관리자가 확정해야 해당 근무 시작일의 배치가 금지됩니다.</p>
     <div className="actions off-month">
