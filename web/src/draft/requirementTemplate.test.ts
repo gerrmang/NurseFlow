@@ -1,5 +1,5 @@
 import type { ShiftType } from './draftApi'
-import { emptyCounts, expandTemplate, offDays, shiftForKind } from './requirementTemplate'
+import { emptyCounts, expandTemplate, offDays, shiftForKind, templateOverLimit } from './requirementTemplate'
 import { currentStep, problemSlots, slotForViolation } from './flow'
 
 const shift = (id: string, code: string, kind: ShiftType['kind'], start: string, active = true): ShiftType => ({
@@ -55,4 +55,11 @@ it('derives the step from the roster and orders senior gaps first on each date',
   expect(slotForViolation(affected as never, violation as never)).toBe('p1')
   expect(slotForViolation(affected as never, { ...violation, code: 'OTHER' } as never)).toBeNull()
   expect(slotForViolation(null, violation as never)).toBeNull()
+})
+
+it('reports a demand over the server limits on entries and total slots', () => {
+  const item = (n: number, count = 1) => ({ date: `2027-01-${String(n % 28 + 1).padStart(2, '0')}`, shiftTypeId: `s-${n}`, teamId: null, requiredCount: count, requiredQualifications: [] })
+  expect(templateOverLimit(Array.from({ length: 1000 }, (_, n) => item(n)))).toBeNull()
+  expect(templateOverLimit(Array.from({ length: 1001 }, (_, n) => item(n)))).toContain('1,001개')
+  expect(templateOverLimit(Array.from({ length: 101 }, (_, n) => item(n, 100)))).toContain('10,100칸')
 })
