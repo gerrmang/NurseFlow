@@ -59,7 +59,7 @@ private val messages = mapOf(
     "CONFIRM_ACK_MISMATCH" to "확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 서버 계산과 달라요. 최신 확인 항목을 다시 확인해 주세요.",
     "UNFILLED_ACK_REQUIRED" to "미충원 칸을 모두 확인해야 확정할 수 있어요.",
     "HOUR_SHORTFALL_ACK_REQUIRED" to "목표시간이 부족한 간호사를 모두 확인해야 확정할 수 있어요.",
-    "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 확정할 수 없어요. 근무 설정에서 필요 인원을 먼저 정해 주세요.",
+    "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 공개할 수 없어요. 웹에서 필요 인원을 먼저 채워 주세요.",
     "IDEMPOTENCY_KEY_REUSED" to "같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.",
 )
 private val conflictCodes = setOf("STALE_ROSTER_REVISION", "NOT_DRAFT")
@@ -231,7 +231,7 @@ class DraftReviewViewModel(
                     ex.denied -> denied(ex)
                     ex.uncertain -> {
                         val loaded = load(keep = true)
-                        report { it.copy(error = true, notice = "자동배치 시작 결과가 불명확해요. 서버에 작업이 등록됐을 수 있어 편집을 잠가 두었어요. \"같은 시작 요청으로 확인\"을 눌러 주세요." + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
+                        report { it.copy(error = true, notice = "자동배치가 시작됐는지 확인하지 못했어요. 이미 시작됐을 수 있어 편집을 잠가 두었어요. \"자동배치 결과 다시 확인\"을 눌러 주세요." + if (loaded) "" else " 최신 근무표도 불러오지 못했어요.") }
                     }
                     else -> {
                         // A definite refusal: the server did not keep this start.
@@ -455,14 +455,14 @@ class DraftReviewViewModel(
                 val response = draftCall { api.confirm(request.rosterId, request.etag, request.key, request.body).taggedBody() }.first
                 patch { it.copy(busy = false, pendingConfirm = null, published = Published(response.month, response.revision), check = null, checkFor = null, ackedSlots = emptySet(), ackedHours = emptySet()) }
                 pendingKeys.clear()
-                val notice = "${response.month} 근무표를 확정해 간호사에게 공개했어요 (공개 revision ${response.revision})."
+                val notice = "${draftMonthLabel(response.month)} 근무표를 공개했어요. 간호사 달력에 바로 보여요."
                 val loaded = load(keep = true)
                 patch { it.copy(notice = if (loaded) notice else "$notice 최신 상태는 불러오지 못했어요.", error = !loaded) }
             } catch (ex: CancellationException) { throw ex }
             catch (ex: DraftException) {
                 patch { it.copy(busy = false) }
                 if (ex.uncertain) {
-                    patch { it.copy(error = true, notice = "확정 결과가 불명확해요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. \"같은 확정 요청으로 확인\"을 눌러 주세요.") }
+                    patch { it.copy(error = true, notice = "공개됐는지 확인하지 못했어요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. \"확정 결과 다시 확인\"을 눌러 주세요.") }
                     return@launch
                 }
                 // A definite answer: the server did not publish with this request.

@@ -11,209 +11,378 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nurseflow.app.core.network.DraftSlot
 import com.nurseflow.app.core.network.RuleDiagnosticDto
 import com.nurseflow.app.core.network.UnfilledItemDto
 
-private val readinessLabels = mapOf("COMPLETE" to "설정됨", "DEFAULT" to "기본값 사용", "WARNING" to "주의", "MISSING" to "필수 설정 없음")
-private val shortageReasons = mapOf("NO_SENIOR" to "가용 선임이 없어요", "MONTHLY_CAPACITY" to "이 달 선임 근무일이 모자라요", "SAME_DAY" to "같은 시간 선임 칸이 선임 수보다 많아요")
+// Agreed type scale: 18 for screen and card titles, 15 for body, 13 for supporting text.
+private val TitleStyle = TextStyle(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+private val SectionStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+private val BodyStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp)
+private val CaptionStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
 
+private val readinessLabels = mapOf("COMPLETE" to "설정됨", "DEFAULT" to "기본값 사용", "WARNING" to "확인 필요", "MISSING" to "설정 필요")
+private val shortageReasons = mapOf("NO_SENIOR" to "근무할 수 있는 선임이 없어요", "MONTHLY_CAPACITY" to "이 달 선임 근무일이 모자라요", "SAME_DAY" to "같은 시간 선임 칸이 선임 수보다 많아요")
+private val kindLabels = mapOf("DAY" to "Day", "EVENING" to "Evening", "NIGHT" to "Night")
+
+/**
+ * Admin review of a draft made on the web: find the problem slots, fix one, then publish.
+ * The next action is always the one primary button on screen; details open only when asked for.
+ */
 @Composable
 fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () -> Unit, onForbidden: () -> Unit) {
     val s by model.state.collectAsStateWithLifecycle()
     val activity = generateSequence(LocalContext.current) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
     DisposableEffect(model) { model.activate(); onDispose { if (activity?.isChangingConfigurations != true) model.deactivate() } }
     LaunchedEffect(s.forbidden) { if (s.forbidden) onForbidden() }
-    var month by rememberSaveable(s.month) { mutableStateOf(s.month) }
-    var preserve by rememberSaveable { mutableStateOf(true) }
     var asking by rememberSaveable { mutableStateOf<String?>(null) }
+    var onlyProblems by rememberSaveable { mutableStateOf(false) }
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    // A confirm waiting to be recovered, or one that published, is handled on the screen, not in the dialog.
+    LaunchedEffect(s.published, s.pendingConfirm, s.busy) {
+        if (asking == "confirm" && (s.published != null || (s.pendingConfirm != null && !s.busy))) asking = null
+    }
     // Leaving while a write's outcome is unknown would drop the recovery; the admin must resolve it here.
     val canLeave = !s.busy && s.pendingStart == null && s.pendingConfirm == null
     BackHandler { if (canLeave) onBack() }
-    fun teamOf(slot: DraftSlot) = slot.teamId?.let { s.teams[it] ?: "삭제된 팀" }
+    fun teamOf(teamId: String?) = teamId?.let { s.teams[it] ?: "삭제된 팀" }
+    val roster = s.roster
+    val placed = roster?.slots?.any { it.assignment != null } == true
+    val problems = if (roster != null && s.checkFor == s.etag) draftProblems(s.check, roster) else emptyList()
+    val publishedHere = s.published?.takeIf { it.month == s.month }
+    val step = draftStep(roster, s.running, asking == "confirm", publishedHere != null && roster == null)
+    val badge = when { publishedHere != null && roster == null -> "공개됨"; roster != null -> "작성 중"; s.noDraft -> "초안 없음"; else -> null }
+    val monthNumber = s.month.takeLast(2).toIntOrNull() ?: 0
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row {
-            TextButton(onClick = onBack, enabled = canLeave) { Text("뒤로") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, enabled = canLeave) { Text("‹ 내 병동") }
+            Spacer(Modifier.weight(1f))
             TextButton(onClick = model::reload, enabled = !s.busy && !s.loading && !s.running) { Text("새로고침") }
         }
-        Text("$wardName · 근무표 초안", style = MaterialTheme.typography.titleLarge)
-        Text("초안은 확정 전까지 간호사에게 공개되지 않아요. 배치 가능 여부와 확정은 서버가 최종 판단해요. 여러 칸을 한 번에 바꾸는 편집은 웹에서 해 주세요.")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(month, { month = it }, label = { Text("대상 월 (YYYY-MM)") }, singleLine = true, enabled = !s.locked, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { model.selectMonth(month) }, enabled = !s.locked) { Text("월 조회") }
+            Text("${draftMonthLabel(s.month)} 근무표 검토", style = TitleStyle, modifier = Modifier.weight(1f, fill = false).semantics { heading() })
+            badge?.let { AssistChip(onClick = {}, enabled = false, label = { Text(it, style = CaptionStyle) }) }
         }
+        Text(wardName, style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { model.selectMonth(moveDraftMonth(s.month, -1)) }, enabled = !s.locked, modifier = Modifier.semantics { contentDescription = "이전 달" }) { Text("‹") }
+            Text(draftMonthLabel(s.month), style = BodyStyle)
+            OutlinedButton(onClick = { model.selectMonth(moveDraftMonth(s.month, 1)) }, enabled = !s.locked, modifier = Modifier.semantics { contentDescription = "다음 달" }) { Text("›") }
+        }
+        if (step < draftSteps.size) Text("단계 ${step + 1}/${draftSteps.size} · ${draftSteps[step]}", style = CaptionStyle, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { contentDescription = "지금 단계: ${draftSteps[step]}" })
         if (s.loading || s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        s.notice?.let { Text(it, color = if (s.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
-        if (s.violations.isNotEmpty()) Diagnostics("서버가 알려 준 사유", s.violations)
-        s.published?.let { p ->
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text("${p.month} 근무표를 공개했어요", style = MaterialTheme.typography.titleMedium)
-                Text("공개 revision ${p.revision}. 내 병동의 공개 근무표에서 간호사에게 보이는 내용을 확인해 주세요.")
-                TextButton(onClick = model::clearPublished) { Text("닫기") }
-            } }
-        }
+        s.notice?.takeIf { asking != "confirm" }?.let { Text(it, style = BodyStyle, color = if (s.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
+        if (s.violations.isNotEmpty() && asking != "confirm") Diagnostics("처리하지 못한 이유", s.violations)
+
         s.pendingStart?.let {
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text("자동배치 시작 요청의 결과를 받지 못했어요. 같은 요청을 다시 보내면 등록된 작업을 찾아 이어서 보여 줘요(중복으로 시작되지 않아요).")
-                Button(onClick = model::recoverGeneration, enabled = !s.busy && !s.loading) { Text("같은 시작 요청으로 확인") }
-            } }
+            NoticeCard("자동배치가 시작됐는지 확인이 필요해요", "응답을 받지 못해 편집을 잠시 막아 두었어요. 아래 버튼을 누르면 이미 시작된 배치를 찾아 이어서 보여 줘요. 두 번 시작되지 않아요.") {
+                Button(onClick = model::recoverGeneration, enabled = !s.busy && !s.loading) { Text("자동배치 결과 다시 확인") }
+            }
         }
-        s.pendingConfirm?.let {
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text("확정 요청의 결과를 받지 못했어요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. 같은 요청을 다시 보내면 처음 결과를 돌려받아요(두 번 공개되지 않아요).")
-                Button(onClick = model::recoverConfirm, enabled = !s.busy) { Text("같은 확정 요청으로 확인") }
-            } }
+        s.pendingConfirm?.takeIf { !s.busy }?.let {
+            NoticeCard("근무표가 공개됐는지 확인이 필요해요", "응답을 받지 못해 편집과 월 이동을 잠시 막아 두었어요. 아래 버튼을 누르면 처음 요청의 결과를 다시 받아요. 두 번 공개되지 않아요.") {
+                Button(onClick = model::recoverConfirm, enabled = !s.busy) { Text("확정 결과 다시 확인") }
+            }
         }
         if (s.pendingStart == null && s.pendingConfirm == null && (s.uncertain || s.conflict)) {
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text(if (s.conflict) "다른 변경이 먼저 저장돼 요청을 보내지 않았어요. 최신 근무표를 확인한 뒤 다시 편집해 주세요." else "요청이 처리됐을 수 있어요. 최신 근무표에서 결과를 확인한 뒤 편집을 재개해 주세요.")
-                Button(onClick = model::acknowledge, enabled = !s.loading && !s.busy) { Text("최신 근무표를 확인했어요") }
-            } }
+            NoticeCard(
+                if (s.conflict) "다른 곳에서 근무표가 먼저 바뀌었어요" else "방금 한 작업이 저장됐는지 확인이 필요해요",
+                if (s.conflict) "최신 근무표를 불러왔어요. 바뀐 내용을 확인한 뒤 다시 해 주세요." else "이미 저장됐을 수 있어요. 최신 근무표에서 결과를 확인한 뒤 이어서 해 주세요.",
+            ) { Button(onClick = model::acknowledge, enabled = !s.loading && !s.busy) { Text("최신 근무표를 확인했어요") } }
         }
-        if (!s.loading && s.noDraft && !s.forbidden) Text("${s.month} 초안이 없어요. 웹 관리자 화면에서 초안을 만든 뒤 여기서 검토할 수 있어요.")
-        val roster = s.roster ?: return@Column
+        // Only the month that was published shows it; another month starts from its own state.
+        publishedHere?.let { p ->
+            NoticeCard("${draftMonthLabel(p.month)} 근무표를 공개했어요", "간호사 달력에 바로 보여요. 고칠 일이 생기면 웹에서 수정 초안을 만들어 다시 공개해요.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { model.selectMonth(moveDraftMonth(p.month, 1)) }, enabled = !s.locked) { Text("${draftMonthLabel(moveDraftMonth(p.month, 1)).substringAfter(' ')} 근무표 보기") }
+                    OutlinedButton(onClick = model::clearPublished) { Text("닫기") }
+                }
+            }
+        }
+        if (!s.loading && s.noDraft && !s.forbidden && publishedHere == null) {
+            NoticeCard("${monthNumber}월 초안이 아직 없어요", "초안 만들기와 필요 인원 입력은 웹 관리자 화면에서 해 주세요. 만들고 나면 여기서 칸을 고치고 공개할 수 있어요.") {}
+        }
+        if (roster == null) return@Column
         val slots = roster.slots.sortedWith(compareBy<DraftSlot> { it.date }.thenBy { it.startAt }.thenBy { it.shiftCode }.thenBy { it.slotId })
-        Text("${roster.month} 초안 · revision ${roster.revision}", style = MaterialTheme.typography.titleMedium)
-        Text("필요 ${roster.staffing.required} · 배정 ${roster.staffing.assigned} · 미충원 ${roster.staffing.unfilled}" + (roster.staffing.seniorUnfilled?.takeIf { it > 0 }?.let { " (선임 $it)" } ?: "") + " · 고정 ${slots.count { it.assignment?.locked == true }}")
-        if (roster.needsRevalidation) Text("근무 유형이 바뀌어 이 초안은 다시 검증이 필요해요.")
-
-        // Generation
-        Text("자동배치", style = MaterialTheme.typography.titleMedium)
-        s.job?.let { job ->
-            Text("상태: ${jobLabels[job.status] ?: job.status}" + (job.progressPercent?.takeIf { job.status !in setOf("CANCELLED", "FAILED") }?.let { " · $it%" } ?: ""))
-            if (s.running) LinearProgressIndicator(progress = { (job.progressPercent ?: 0) / 100f }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "자동배치 진행률" })
+        if (slots.isEmpty()) {
+            NoticeCard("필요 인원이 아직 없어요", "웹에서 필요 인원을 채우면 여기서 자동배치하고 검토할 수 있어요.") {}
+            return@Column
         }
-        if (s.running) {
-            Text("진행 중에는 초안을 편집할 수 없어요. 취소하면 기존 배정은 바뀌지 않아요.")
-            OutlinedButton(onClick = model::cancelGeneration, enabled = !s.busy) { Text("자동배치 취소") }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(preserve, { preserve = it }, enabled = !s.locked); Text("고정한 배치 유지") }
-            Button(onClick = { asking = "generate" }, enabled = !s.locked && slots.isNotEmpty()) { Text("자동배치 시작") }
+        if (roster.needsRevalidation) Text("근무 유형이 바뀌어 배치를 다시 확인해야 해요.", style = BodyStyle)
+
+        GenerationCard(s, placed, onStart = { asking = "generate" }, onCancel = model::cancelGeneration)
+        // With nobody placed the slots stay visible, so an empty auto placement can be filled by hand.
+        if (s.running) return@Column
+
+        // Step 4: where things stand, and the one action that moves on.
+        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("필요 ${roster.staffing.required} · 배치 ${roster.staffing.assigned} · 빈 칸 ${roster.staffing.unfilled}" +
+                (roster.staffing.seniorUnfilled?.takeIf { it > 0 }?.let { " (선임 $it)" } ?: "") + " · 고정 ${slots.count { it.assignment?.locked == true }}", style = BodyStyle)
+            Button(onClick = { asking = "confirm" }, enabled = !s.locked && s.check != null && s.checkFor == s.etag, modifier = Modifier.fillMaxWidth()) { Text("공개 전 확인") }
+            Text(if (s.checkFailed) "공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요." else "남은 빈 칸을 확인하고 ${monthNumber}월 근무표를 공개해요.",
+                style = CaptionStyle, color = if (s.checkFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        } }
+
+        ProblemCard(problems, s, ::teamOf) { id -> model.selectSlot(id) }
+        s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot.teamId), s, model, nextProblemSlot(problems, slot.slotId)) }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("근무 칸", style = SectionStyle, modifier = Modifier.weight(1f).semantics { heading() })
+            Text("문제 칸만 보기", style = CaptionStyle)
+            Switch(onlyProblems, { onlyProblems = it }, modifier = Modifier.padding(start = 8.dp).semantics { contentDescription = "문제 칸만 보기" })
         }
-
-        // Selected slot
-        s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot), s, model) }
-
-        Text("근무 칸", style = MaterialTheme.typography.titleMedium)
-        if (slots.isEmpty()) Text("근무 칸이 없어요. 근무 설정에서 필요 인원을 먼저 정해 주세요.")
-        slots.groupBy { it.date }.forEach { (date, daySlots) ->
-            Text(date, style = MaterialTheme.typography.labelLarge)
+        val problemIds = problems.mapNotNull { it.slotId }.toSet()
+        slots.filter { !onlyProblems || it.assignment == null || it.slotId in problemIds }.groupBy { it.date }.forEach { (date, daySlots) ->
+            Text(draftDayLabel(date), style = CaptionStyle, fontWeight = FontWeight.Bold)
             daySlots.forEach { slot ->
-                val team = teamOf(slot)
-                val label = "$date ${team?.let { "$it " } ?: ""}${slot.shiftCode} ${slot.assignment?.displayName ?: "미충원"}${if (slot.seniorRequired) " 선임 필수" else ""}${if (slot.assignment?.locked == true) " 고정" else ""}"
+                val team = teamOf(slot.teamId)
+                val label = "${draftDayLabel(date)} ${team?.let { "$it " } ?: ""}${slot.shiftCode} ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.seniorRequired) " 선임 필요" else ""}${if (slot.assignment?.locked == true) " 고정" else ""}"
                 OutlinedButton(
                     onClick = { model.selectSlot(if (slot.slotId == s.selectedSlotId) null else slot.slotId) }, enabled = !s.running,
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = label; selected = slot.slotId == s.selectedSlotId },
-                ) { Text("${slot.shiftCode}${team?.let { " · $it" } ?: ""} · ${slot.assignment?.displayName ?: "미충원"}${if (slot.assignment?.locked == true) " · 고정" else ""}${if (slot.seniorRequired) " · 선임" else ""}") }
+                ) {
+                    Text("${slot.shiftCode}${team?.let { " · $it" } ?: ""} · ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.assignment?.locked == true) " · 고정" else ""}${if (slot.seniorRequired) " · 선임" else ""}",
+                        color = if (slot.assignment == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, style = BodyStyle)
+                }
             }
         }
 
-        // Pre-confirm review
-        if (!s.running) ReviewSection(s, model, onAskConfirm = { asking = "confirm" }, teamName = { id -> id?.let { s.teams[it] ?: "삭제된 팀" } })
+        TextButton(onClick = { showDetails = !showDetails }) { Text(if (showDetails) "자세한 점검 접기" else "자세한 점검 보기") }
+        if (showDetails) DetailedChecks(s)
     }
     when (asking) {
-        "generate" -> AlertDialog(onDismissRequest = { asking = null }, title = { Text("자동배치 시작") },
-            text = { Text(if (preserve) "고정한 칸을 제외한 기존 배정을 지우고 다시 배치해요. 결과는 비공개 초안으로만 저장돼요." else "고정 여부와 관계없이 기존 배정을 모두 지우고 다시 배치해요. 결과는 비공개 초안으로만 저장돼요.") },
-            confirmButton = { TextButton(onClick = { asking = null; model.startGeneration(preserve) }) { Text("시작") } },
-            dismissButton = { TextButton(onClick = { asking = null }) { Text("취소") } })
-        "confirm" -> AlertDialog(onDismissRequest = { asking = null }, title = { Text("확정하고 공개") },
-            text = { Text("${s.month} 근무표를 확정하면 간호사 달력에 바로 공개돼요. 서버가 필수 규칙과 확인 항목을 다시 계산해 다르면 거부해요.") },
-            confirmButton = { TextButton(onClick = { asking = null; model.confirm() }) { Text("확정") } },
-            dismissButton = { TextButton(onClick = { asking = null }) { Text("취소") } })
+        "generate" -> GenerateDialog(s, placed, onDismiss = { asking = null }, onStart = { preserve -> asking = null; model.startGeneration(preserve) })
+        "confirm" -> ConfirmDialog(s, model, monthNumber, ::teamOf, onClose = { asking = null },
+            onGoToDate = { date -> asking = null; slotOnDate(roster, date)?.let(model::selectSlot) })
     }
 }
 
 @Composable
-private fun Diagnostics(title: String, items: List<RuleDiagnosticDto>) {
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        items.forEach { d -> Text("${if (d.severity == "HARD") "필수 규칙" else "참고"} · ${d.affectedDate?.let { "$it " } ?: ""}${d.message}") }
+private fun NoticeCard(title: String, body: String, actions: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = SectionStyle, modifier = Modifier.semantics { heading() })
+        Text(body, style = BodyStyle)
+        actions()
     } }
 }
 
 @Composable
-private fun SlotPanel(slot: DraftSlot, team: String?, s: DraftReviewState, model: DraftReviewViewModel) {
+private fun Diagnostics(title: String, items: List<RuleDiagnosticDto>) {
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = SectionStyle)
+        items.forEach { d -> Text("${if (d.severity == "HARD") "꼭 지킬 규칙" else "참고"} · ${d.affectedDate?.let { "${draftDayLabel(it)} " } ?: ""}${d.message}", style = BodyStyle) }
+    } }
+}
+
+/** Step 3 as the main action before anyone is placed; afterwards a quiet "run again". */
+@Composable
+private fun GenerationCard(s: DraftReviewState, placed: Boolean, onStart: () -> Unit, onCancel: () -> Unit) {
+    val roster = s.roster ?: return
+    val blocking = s.precheck?.items?.filter { it.blocking && it.status == "MISSING" }.orEmpty()
+    if (s.running) {
+        val job = s.job
+        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("자동배치하고 있어요", style = TitleStyle)
+            LinearProgressIndicator(progress = { (job?.progressPercent ?: 0) / 100f }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "자동배치 진행률" })
+            Text(if (job?.status == "QUEUED") "곧 시작해요. 진행 중에는 초안을 고칠 수 없어요." else "${job?.progressPercent ?: 0}% 진행됐어요. 진행 중에는 초안을 고칠 수 없어요.", style = BodyStyle)
+            OutlinedButton(onClick = onCancel, enabled = !s.busy) { Text("자동배치 취소") }
+            Text("취소하면 기존 배치는 그대로 남아요.", style = CaptionStyle)
+        } }
+        return
+    }
+    if (!placed) {
+        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("필요 인원 ${roster.staffing.required}칸을 자동으로 채워요", style = TitleStyle)
+            Text("근무 규칙, 승인된 휴가와 희망 오프를 지키며 배치해요. 결과는 공개 전까지 관리자에게만 보여요.", style = BodyStyle)
+            if (blocking.isNotEmpty()) {
+                Text("자동배치 전에 웹에서 설정할 항목이 있어요.", style = BodyStyle, color = MaterialTheme.colorScheme.error)
+                blocking.forEach { Text("· ${it.message}", style = BodyStyle) }
+            }
+            Button(onClick = onStart, enabled = !s.locked && blocking.isEmpty(), modifier = Modifier.fillMaxWidth()) { Text("자동배치 시작") }
+            Text("자동배치 대신 아래 목록에서 칸을 골라 직접 배치할 수도 있어요.", style = CaptionStyle)
+        } }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("배치를 처음부터 다시 하고 싶다면", style = CaptionStyle, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = onStart, enabled = !s.locked && blocking.isEmpty()) { Text("다시 자동배치") }
+        }
+    }
+}
+
+@Composable
+private fun GenerateDialog(s: DraftReviewState, placed: Boolean, onDismiss: () -> Unit, onStart: (Boolean) -> Unit) {
+    var preserve by rememberSaveable { mutableStateOf(true) }
+    val lockedCount = s.roster?.slots?.count { it.assignment?.locked == true } ?: 0
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (placed) "다시 자동배치할까요?" else "자동배치를 시작할까요?") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (placed) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(preserve, { preserve = it }); Text("고정한 배치는 그대로 두기", style = BodyStyle) }
+            Text(when { !placed -> "빈 칸을 모두 자동으로 채워요."; preserve -> "고정한 ${lockedCount}칸을 빼고 지금 배치를 지운 뒤 다시 채워요."; else -> "고정 여부와 관계없이 지금 배치를 모두 지우고 다시 채워요." }, style = BodyStyle)
+        } },
+        confirmButton = { TextButton(onClick = { onStart(preserve) }) { Text("시작") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } })
+}
+
+/** Problems in working order. Tapping one opens that slot below. */
+@Composable
+private fun ProblemCard(problems: List<DraftProblem>, s: DraftReviewState, teamOf: (String?) -> String?, onSelect: (String) -> Unit) {
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "문제 칸" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val rules = problems.count { it.kind == ProblemKind.RULE }
+        val slotProblems = problems.size - rules
+        if (problems.isEmpty()) { Text("문제 칸", style = SectionStyle); Text("비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.", style = BodyStyle); return@Column }
+        if (rules > 0) {
+            Text("꼭 고쳐야 할 규칙 위반 ${rules}건", style = SectionStyle, color = MaterialTheme.colorScheme.error)
+            Text("고치기 전에는 공개할 수 없어요.", style = CaptionStyle)
+        }
+        problems.filter { it.kind == ProblemKind.RULE }.forEach { p -> ProblemRow(p, "규칙", "${draftDayLabel(p.date)} · ${p.message}", s, onSelect) }
+        if (slotProblems > 0) {
+            Text("문제 칸 ${slotProblems}개", style = SectionStyle)
+            Text(if (problems.any { it.kind == ProblemKind.SENIOR }) "선임이 필요한 빈 칸을 먼저 채워 주세요." else "빈 칸을 채우거나, 비워 둔 채 공개할 수도 있어요.", style = CaptionStyle)
+        }
+        problems.filter { it.kind != ProblemKind.RULE }.forEach { p ->
+            ProblemRow(p, if (p.kind == ProblemKind.SENIOR) "선임 필요" else "빈 칸", "${draftDayLabel(p.date)}${teamOf(p.teamId)?.let { " · $it" } ?: ""} · ${p.shiftCode}", s, onSelect)
+        }
+    } }
+}
+
+@Composable
+private fun ProblemRow(p: DraftProblem, kind: String, text: String, s: DraftReviewState, onSelect: (String) -> Unit) {
+    val id = p.slotId
+    OutlinedButton(onClick = { id?.let(onSelect) }, enabled = id != null && !s.running,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$text $kind"; selected = id != null && id == s.selectedSlotId }) {
+        Text(text, style = BodyStyle, modifier = Modifier.weight(1f))
+        Text(kind, style = CaptionStyle, color = if (p.kind == ProblemKind.GENERAL) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun SlotPanel(slot: DraftSlot, team: String?, s: DraftReviewState, model: DraftReviewViewModel, next: String?) {
     var showBlocked by rememberSaveable(slot.slotId) { mutableStateOf(false) }
     val candidates = s.candidates?.takeIf { it.slotId == slot.slotId }?.items
     val allowed = candidates?.filter { it.allowed && it.nurseId != slot.assignment?.nurseId }.orEmpty()
     val blocked = candidates?.filter { !it.allowed && it.nurseId != slot.assignment?.nurseId }.orEmpty()
-    Card(Modifier.fillMaxWidth().semantics { contentDescription = "선택한 근무 칸" }) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("${slot.date} ${slot.shiftCode}${team?.let { " · $it" } ?: ""}${if (slot.seniorRequired) " · 선임 필수" else ""}", style = MaterialTheme.typography.titleSmall)
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "선택한 근무 칸" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("${draftDayLabel(slot.date)} ${slot.shiftCode}${team?.let { " · $it" } ?: ""}${if (slot.seniorRequired) " · 선임 필요" else ""}", style = SectionStyle)
         slot.assignment?.let { a ->
-            Text("현재 배치: ${a.displayName}${if (a.locked) " · 고정" else ""}")
+            Text("지금 배치: ${a.displayName}${if (a.locked) " · 고정" else ""}", style = BodyStyle)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = model::toggleLock, enabled = !s.locked) { Text(if (a.locked) "고정 해제" else "고정") }
-                OutlinedButton(onClick = model::unassign, enabled = !s.locked) { Text("배정 해제") }
+                OutlinedButton(onClick = model::unassign, enabled = !s.locked) { Text("배치 해제") }
             }
-        } ?: Text("미충원 칸이에요.")
-        Text(if (slot.assignment != null) "다른 간호사로 바꾸기" else "배치할 간호사", style = MaterialTheme.typography.labelLarge)
-        if (s.candidatesLoading) Text("후보 사유를 확인하고 있어요…")
-        if (candidates != null && allowed.isEmpty()) Text("지금 배치 가능한 간호사가 없어요. 아래 불가 사유를 확인해 주세요.")
+            Text("고정한 배치는 다시 자동배치해도 바뀌지 않아요.", style = CaptionStyle)
+        } ?: Text("아직 아무도 배치되지 않은 칸이에요.", style = BodyStyle)
+        Text(if (slot.assignment != null) "다른 간호사로 바꾸기" else "배치할 간호사", style = SectionStyle)
+        if (s.candidatesLoading) Text("배치할 수 있는 간호사를 확인하고 있어요…", style = CaptionStyle)
+        if (candidates != null && allowed.isEmpty()) Text("지금 배치할 수 있는 간호사가 없어요. 아래 이유를 확인해 주세요.", style = BodyStyle)
         allowed.forEach { c ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(c.displayName)
-                    c.soft.forEach { Text("참고: ${it.message}", style = MaterialTheme.typography.bodySmall) }
+                    Text(c.displayName, style = BodyStyle)
+                    c.soft.forEach { Text("참고: ${it.message}", style = CaptionStyle) }
                 }
                 Button(onClick = { model.assign(c.nurseId) }, enabled = !s.locked, modifier = Modifier.semantics { contentDescription = "${c.displayName} 배치" }) { Text("배치") }
             }
         }
         if (blocked.isNotEmpty()) {
-            TextButton(onClick = { showBlocked = !showBlocked }) { Text("배치 불가 ${blocked.size}명 ${if (showBlocked) "숨기기" else "사유 보기"}") }
-            if (showBlocked) blocked.forEach { c -> Text("${c.displayName}: ${c.hard.joinToString(" · ") { it.message }}", color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = { showBlocked = !showBlocked }) { Text("배치할 수 없는 ${blocked.size}명 ${if (showBlocked) "숨기기" else "이유 보기"}") }
+            if (showBlocked) blocked.forEach { c -> Text("${c.displayName}: ${c.hard.joinToString(" · ") { it.message }}", style = CaptionStyle, color = MaterialTheme.colorScheme.error) }
         }
-        if (s.demoMode) Text("시연 모드 · 가상 간호사가 후보에 포함돼요.", style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = { model.selectSlot(null) }) { Text("닫기") }
+        if (s.demoMode) Text("시연 모드예요. 가상 간호사가 후보에 들어 있어요.", style = CaptionStyle)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (next != null) Button(onClick = { model.selectSlot(next) }, enabled = !s.locked) { Text("다음 문제 칸") }
+            TextButton(onClick = { model.selectSlot(null) }) { Text("닫기") }
+        }
     } }
 }
 
+/** Senior shortage and readiness detail behind one toggle; for reference only. */
 @Composable
-private fun ReviewSection(s: DraftReviewState, model: DraftReviewViewModel, onAskConfirm: () -> Unit, teamName: (String?) -> String?) {
-    s.precheck?.let { p ->
-        Text("자동배치 전 점검", style = MaterialTheme.typography.titleMedium)
-        Text(if (p.ready) "필수 설정이 있어 자동배치를 시작할 수 있어요." else "필수 설정이 빠져 자동배치가 거부돼요.")
-        p.items.filter { it.status != "COMPLETE" }.sortedByDescending { it.blocking }.forEach { Text("${readinessLabels[it.status] ?: it.status} · ${it.message}") }
-        p.seniorCoverage.filter { it.shortage }.forEach { c ->
-            Text("선임 부족 예상 · ${c.teamName} ${c.shiftKind ?: "전체"}: ${c.reasons.joinToString(" · ") { shortageReasons[it] ?: it }}. 필요 ${c.requiredSeniorDays}일 · 가능 ${c.seniorShiftCapacity}일 (선임 ${c.availableSeniors}명)${c.firstShortDate?.let { " · 처음 부족한 날 $it" } ?: ""}")
+private fun DetailedChecks(s: DraftReviewState) {
+    val p = s.precheck ?: run { Text("자세한 점검을 불러오지 못했어요.", style = CaptionStyle); return }
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("설정 점검", style = SectionStyle)
+        val open = p.items.filter { it.status != "COMPLETE" }.sortedByDescending { it.blocking }
+        if (open.isEmpty()) Text("모든 항목이 설정돼 있어요.", style = BodyStyle)
+        open.forEach { Text("${readinessLabels[it.status] ?: it.status} · ${it.message}", style = BodyStyle) }
+        val shortages = p.seniorCoverage.filter { it.shortage }
+        if (shortages.isNotEmpty()) {
+            Text("선임 부족 예상", style = SectionStyle)
+            shortages.forEach { c ->
+                Text("${c.teamName} ${c.shiftKind?.let { kindLabels[it] ?: it } ?: "전체"}: ${c.reasons.joinToString(" · ") { shortageReasons[it] ?: it }}. 필요 ${c.requiredSeniorDays}일 · 가능 ${c.seniorShiftCapacity}일 (선임 ${c.availableSeniors}명)${c.firstShortDate?.let { " · 처음 부족한 날 ${draftDayLabel(it)}" } ?: ""}", style = BodyStyle)
+            }
+            Text("부족이 없어도 휴식·연차 때문에 선임 칸이 빌 수 있어요. 참고용이라 공개를 막지 않아요.", style = CaptionStyle)
         }
-    }
-    Text("확정 전 확인", style = MaterialTheme.typography.titleMedium)
-    val c = s.check
-    if (c == null) { Text(if (s.checkFailed) "확정 전 확인 항목을 불러오지 못해 확정할 수 없어요. 새로고침해 주세요." else "확인 항목을 불러오고 있어요…"); return }
-    val enabled = !s.locked
-    if (c.blockingViolations.isNotEmpty()) Diagnostics("필수 근무 규칙 위반 ${c.blockingViolations.size}건 · 확인해도 확정할 수 없어요", c.blockingViolations)
-    AckGroup("일반 미충원", "general", c.generalUnfilled.items, s, model, enabled, teamName)
-    AckGroup("선임 미충원", "senior", c.seniorUnfilled.items, s, model, enabled, teamName)
-    if (c.hourShortfalls.count > 0) {
-        Text("목표시간 미달 ${c.hourShortfalls.count}명 · 합계 ${draftHours(c.hourShortfalls.totalShortfallMinutes)}", style = MaterialTheme.typography.titleSmall)
-        CheckRow("목표시간 미달 모두 확인", hourAckIds(c).all { it in s.ackedHours }, enabled) { model.setGroup("hours", it) }
-        c.hourShortfalls.items.forEach { h ->
-            CheckRow("${h.displayName} 목표 ${draftHours(h.targetMinutes)} · 환산 ${draftHours(h.creditMinutes)} · ${draftHours(h.shortfallMinutes)} 부족", hourKey(h.nurseId, h.shortfallMinutes) in s.ackedHours, enabled) { model.toggleHourAck(h.nurseId, h.shortfallMinutes) }
+    } }
+}
+
+/** Step 5: acknowledge what stays as it is, then publish. A refusal stays here with a way back to the problems. */
+@Composable
+private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, month: Int, teamOf: (String?) -> String?, onClose: () -> Unit, onGoToDate: (String) -> Unit) {
+    Dialog(onDismissRequest = { if (!s.busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth().padding(16.dp).semantics { contentDescription = "확정 전 확인" }, shape = MaterialTheme.shapes.large) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${draftMonthLabel(s.month)} 근무표를 공개할까요?", style = TitleStyle, modifier = Modifier.semantics { heading() })
+                Text("공개하면 간호사 달력에 바로 보여요. 남은 항목을 확인했다고 체크해 주세요.", style = BodyStyle)
+                val c = s.check
+                if (c == null) Text(if (s.checkFailed) "확인 항목을 불러오지 못해 공개할 수 없어요. 새로고침해 주세요." else "확인 항목을 불러오고 있어요…", style = BodyStyle)
+                else {
+                    val enabled = !s.locked
+                    if (c.blockingViolations.isNotEmpty()) Diagnostics("지켜야 하는 근무 규칙을 어긴 곳이 ${c.blockingViolations.size}곳 있어 공개할 수 없어요", c.blockingViolations)
+                    AckGroup("선임 빈 칸", "senior", c.seniorUnfilled.items, s, model, enabled, teamOf)
+                    AckGroup("빈 칸", "general", c.generalUnfilled.items, s, model, enabled, teamOf)
+                    if (c.hourShortfalls.count > 0) {
+                        Text("목표 시간보다 적은 간호사 ${c.hourShortfalls.count}명 · 합계 ${draftHours(c.hourShortfalls.totalShortfallMinutes)}", style = SectionStyle)
+                        CheckRow("목표 시간 부족 모두 확인", hourAckIds(c).all { it in s.ackedHours }, enabled) { model.setGroup("hours", it) }
+                        c.hourShortfalls.items.forEach { h ->
+                            CheckRow("${h.displayName} 목표 ${draftHours(h.targetMinutes)} · 환산 ${draftHours(h.creditMinutes)} · ${draftHours(h.shortfallMinutes)} 부족", hourKey(h.nurseId, h.shortfallMinutes) in s.ackedHours, enabled) { model.toggleHourAck(h.nurseId, h.shortfallMinutes) }
+                        }
+                    }
+                    if (c.generalUnfilled.count + c.seniorUnfilled.count + c.hourShortfalls.count == 0 && c.blockingViolations.isEmpty()) Text("확인할 빈 칸이나 목표 시간 부족이 없어요.", style = BodyStyle)
+                    if (!s.confirmReady && c.confirmable && c.blockingViolations.isEmpty() && !s.error) Text("모든 항목을 확인하면 공개할 수 있어요.", style = CaptionStyle)
+                }
+                val failed = s.error && s.notice != null && s.pendingConfirm == null
+                if (failed) {
+                    Text("공개하지 못했어요. ${s.notice}", style = BodyStyle, color = MaterialTheme.colorScheme.error)
+                    s.violations.forEach { d ->
+                        Text("· ${d.affectedDate?.let { "${draftDayLabel(it)} " } ?: ""}${d.message}", style = BodyStyle, color = MaterialTheme.colorScheme.error)
+                        d.affectedDate?.let { date -> TextButton(onClick = { onGoToDate(date) }, enabled = !s.busy) { Text("${draftDayLabel(date)} 칸 고치러 가기") } }
+                    }
+                }
+                // A refusal leads back to the first slot it names; without a date it returns to the problem list.
+                val firstRefused = if (failed) (s.violations.mapNotNull { it.affectedDate } + c?.blockingViolations.orEmpty().mapNotNull { it.affectedDate }).firstOrNull() else null
+                if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = { firstRefused?.let(onGoToDate) ?: onClose() }, enabled = !s.busy) { Text(if (failed) "문제 칸으로 돌아가기" else "취소") }
+                    Button(onClick = model::confirm, enabled = !s.locked && s.confirmReady) { Text(if (s.busy) "공개하는 중…" else "${month}월 근무표 공개하기") }
+                }
+            }
         }
-    }
-    if (c.generalUnfilled.count + c.seniorUnfilled.count + c.hourShortfalls.count == 0 && c.blockingViolations.isEmpty()) Text("확인할 미충원이나 목표시간 미달이 없어요.")
-    if (s.pendingConfirm == null) {
-        Button(onClick = onAskConfirm, enabled = enabled && s.confirmReady) { Text("확정하고 공개") }
-        if (!s.confirmReady && c.confirmable && c.blockingViolations.isEmpty()) Text("모든 항목을 확인하면 확정할 수 있어요.")
     }
 }
 
 @Composable
-private fun AckGroup(title: String, group: String, items: List<UnfilledItemDto>, s: DraftReviewState, model: DraftReviewViewModel, enabled: Boolean, teamName: (String?) -> String?) {
+private fun AckGroup(title: String, group: String, items: List<UnfilledItemDto>, s: DraftReviewState, model: DraftReviewViewModel, enabled: Boolean, teamOf: (String?) -> String?) {
     if (items.isEmpty()) return
-    Text("$title ${items.size}칸", style = MaterialTheme.typography.titleSmall)
+    Text("$title ${items.size}개", style = SectionStyle)
     CheckRow("$title 모두 확인", items.all { it.slotId in s.ackedSlots }, enabled) { model.setGroup(group, it) }
-    items.forEach { i -> CheckRow("${i.date} ${teamName(i.teamId)?.let { "$it " } ?: ""}${i.shiftCode} · ${i.message}", i.slotId in s.ackedSlots, enabled) { model.toggleSlotAck(i.slotId) } }
+    items.forEach { i -> CheckRow("${draftDayLabel(i.date)} ${teamOf(i.teamId)?.let { "$it " } ?: ""}${i.shiftCode} · ${i.message}", i.slotId in s.ackedSlots, enabled) { model.toggleSlotAck(i.slotId) } }
 }
 
 @Composable
 private fun CheckRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Checkbox(checked, onChange, enabled = enabled, modifier = Modifier.semantics { contentDescription = label })
-        Text(label, Modifier.weight(1f))
+        Text(label, Modifier.weight(1f), style = BodyStyle)
     }
 }

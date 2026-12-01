@@ -343,6 +343,16 @@ class DraftReviewViewModelTest {
         assertTrue(model.s.noDraft)
     }
 
+    @Test fun publishedStateDoesNotFollowIntoTheNextMonth() {
+        val (api, model) = setup()
+        model.ackAll(); model.confirm()
+        assertEquals(Published(api.month, 2), model.s.published)
+        assertTrue(model.s.notice.orEmpty().startsWith(draftMonthLabel(api.month)))
+        model.selectMonth(moveDraftMonth(api.month, 1))
+        assertNull(model.s.published)
+        assertEquals(moveDraftMonth(api.month, 1), model.s.month)
+    }
+
     @Test fun blockingViolationKeepsConfirmDisabled() {
         val (api, model) = setup()
         api.blocking = listOf(RuleDiagnosticDto("REST_AFTER_NIGHT", "HARD", "Night 다음 날에는 휴식이 필요합니다."))
