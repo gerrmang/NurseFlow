@@ -99,6 +99,8 @@ export class DraftRosterStore {
   private ticket = 0
   private pollTicket = 0
   private candidateTicket = 0
+  /** Bumped when admin access is lost: any write or job answer started before it is dropped on arrival. */
+  private access = 0
   private disposed = false
   private timer: unknown = null
   private listeners = new Set<() => void>()
@@ -136,6 +138,7 @@ export class DraftRosterStore {
     this.state = { ...this.state, roster: null, candidates: null, selectedSlotId: null, busy: false, loading: true }
   }
   private current(ticket: number) { return !this.disposed && ticket === this.ticket }
+  private alive(access: number) { return !this.disposed && access === this.access }
   get running() { const job = this.state.job; return job !== null && !isTerminal(job) }
   get locked() { return this.state.held || this.state.loading || this.state.busy || this.state.uncertain || this.state.pendingStart !== null || this.running }
 
@@ -144,9 +147,9 @@ export class DraftRosterStore {
   /** The server refused admin access while reading review data: the admin-only draft leaves the screen. */
   accessLost(e: ApiError) {
     // Reads already on the way (draft reload, candidates, job progress) belong to the revoked access: their late answers are dropped.
-    ++this.ticket; ++this.candidateTicket; ++this.pollTicket
+    ++this.ticket; ++this.candidateTicket; ++this.pollTicket; ++this.access
     this.stopPolling()
-    this.patch({ roster: null, job: null, pendingStart: null, ward: null, nurses: [], noDraft: false, selectedSlotId: null, candidates: null, candidatesLoading: false, loading: false, held: false,
+    this.patch({ roster: null, job: null, pendingStart: null, ward: null, nurses: [], noDraft: false, selectedSlotId: null, candidates: null, candidatesLoading: false, loading: false, busy: false, held: false,
       error: true, notice: e.code === 'WARD_ADMIN_REQUIRED' ? '초안 편집은 병동 관리자만 할 수 있어요.' : ACCESS })
   }
   /** A confirm was refused because the roster changed (412) or is no longer a draft: reload and wait for acknowledgement, as for edits. */
@@ -244,17 +247,18 @@ export class DraftRosterStore {
   private async sendStart(start: PendingStart): Promise<boolean> {
     if (this.disposed || this.state.busy || this.running) return false
     ++this.candidateTicket
+    const access = this.access
     // Recorded before sending: until a definite answer, editing stays locked so a manual save cannot overtake the job.
     this.patch({ busy: true, pendingStart: start, notice: null, error: false, violations: [], review: [], candidates: null, candidatesLoading: false })
     try {
       const job = await this.api.startGeneration(start.rosterId, start.preserve, start.etag, start.key)
-      if (this.disposed) return false
+      if (!this.alive(access)) return false
       this.patch({ busy: false, pendingStart: null, uncertain: false, job, notice: '자동배치를 시작했어요. 진행 중에는 초안을 편집할 수 없어요.' })
       if (isTerminal(job)) await this.finishJob(job)
       else this.schedulePoll()
       return true
     } catch (error) {
-      if (this.disposed) return false
+      if (!this.alive(access)) return false
       const e = asApiError(error)
       this.patch({ busy: false })
       if (accessError(e)) { this.stopPolling(); this.patch({ pendingStart: null, roster: null, job: null, error: true, notice: e.code === 'WARD_ADMIN_REQUIRED' ? '초안 편집은 병동 관리자만 할 수 있어요.' : ACCESS }); return false }
@@ -281,10 +285,11 @@ export class DraftRosterStore {
     const keyName = `cancel:${job.jobId}`
     const key = this.pendingKeys.get(keyName) ?? this.key()
     this.pendingKeys.set(keyName, key)
+    const access = this.access
     this.patch({ busy: true, notice: null, error: false })
     try {
       const next = await this.api.cancel(job.jobId, key)
-      if (this.disposed) return false
+      if (!this.alive(access)) return false
       this.pendingKeys.delete(keyName)
       ++this.pollTicket
       if (this.settled(job.jobId)) { this.patch({ busy: false }); return true }
@@ -294,7 +299,7 @@ export class DraftRosterStore {
       else this.schedulePoll()
       return true
     } catch (error) {
-      if (this.disposed) return false
+      if (!this.alive(access)) return false
       const e = asApiError(error)
       if (accessError(e)) { this.stopPolling(); this.patch({ busy: false, job: null, roster: null, error: true, notice: ACCESS }); return false }
       // A finished job cannot be cancelled: read its result instead. Otherwise polling continues and shows the outcome.
@@ -336,8 +341,9 @@ export class DraftRosterStore {
   private async finishJob(job: GenerationJob) {
     this.stopPolling()
     const notice = jobNotice(job)
+    const access = this.access
     const loaded = await this.reload(true)
-    if (this.disposed) return
+    if (!this.alive(access)) return
     this.patch({
       notice: loaded ? notice : `${notice} 최신 근무표는 불러오지 못했어요. 새로고침해 주세요.`,
       error: job.status === 'FAILED' || !loaded,
@@ -388,8 +394,10 @@ export class DraftRosterStore {
     if (!roster || !slotId) return Promise.resolve(false)
     const name = this.state.nurses.find(n => n.nurseId === nurseId)?.displayName ?? '간호사'
     return this.write(`assign:${slotId}:${nurseId}:${locked}:${roster.etag}`, '배치', async key => {
+      const access = this.access
       const next = await this.api.assign(roster.value.rosterId, slotId, nurseId, locked, roster.etag, key)
-      this.patch({ roster: next })
+      // A placement answered after access was lost must not bring the removed draft back.
+      if (this.alive(access)) this.patch({ roster: next })
       return `${name}을(를) 배치했어요.`
     })
   }
@@ -423,6 +431,7 @@ export class DraftRosterStore {
   private async write(keyName: string, label: string, operation: (key: string) => Promise<string>, options: { reloadAfter?: boolean } = {}): Promise<boolean> {
     if (this.disposed || this.locked || this.state.conflict) return false
     const ticket = ++this.ticket
+    const access = this.access
     const key = this.pendingKeys.get(keyName) ?? this.key()
     this.pendingKeys.set(keyName, key)
     ++this.candidateTicket
@@ -430,10 +439,10 @@ export class DraftRosterStore {
     let notice: string
     try {
       notice = await operation(key)
-      if (this.disposed) return false
+      if (!this.alive(access)) return false
       this.pendingKeys.delete(keyName)
     } catch (error) {
-      if (this.disposed) return false
+      if (!this.alive(access)) return false
       const e = asApiError(error)
       this.patch({ busy: false })
       if (accessError(e)) { this.stopPolling(); this.patch({ roster: null, job: null, error: true, notice: e.code === 'WARD_ADMIN_REQUIRED' ? '초안 편집은 병동 관리자만 할 수 있어요.' : ACCESS }); return false }
@@ -442,7 +451,7 @@ export class DraftRosterStore {
       if (!uncertain) this.pendingKeys.delete(keyName)
       const violations = e instanceof DraftApiError ? e.violations : []
       const loaded = await this.reload(true)
-      if (this.disposed) return false
+      if (!this.alive(access)) return false
       this.patch({
         uncertain, error: true, violations,
         notice: (uncertain ? `${label} 결과가 불명확해요. 이미 처리됐을 수 있으니 최신 근무표에서 결과를 확인해 주세요.` : messages[e.code] ?? `${label}을(를) 처리하지 못했어요. 최신 상태를 확인해 주세요.`) +
@@ -454,7 +463,7 @@ export class DraftRosterStore {
     this.patch({ busy: false })
     if (options.reloadAfter === false) { this.patch({ notice }); return true }
     const loaded = await this.reload(true)
-    if (this.disposed) return false
+    if (!this.alive(access)) return false
     this.patch({ notice: loaded ? notice : `${notice} 최신 근무표는 불러오지 못했어요. 새로고침해 주세요.`, error: !loaded })
     return true
   }
