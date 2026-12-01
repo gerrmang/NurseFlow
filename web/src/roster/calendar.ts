@@ -16,6 +16,12 @@ function fixedOffsetSeconds(timeZone: string): number | null {
   return offset[1] === '-' ? -seconds : seconds
 }
 
+/** Same Java ZoneId offset handling as the public calendar's shift labels. */
+export function publicationTime(instant: string, timeZone: string): string {
+  const offset = fixedOffsetSeconds(timeZone)
+  return new Intl.DateTimeFormat('ko-KR', { timeZone: offset === null ? timeZone : 'UTC', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.parse(instant) + (offset ?? 0) * 1000))
+}
+
 export function shiftTime(start: string, end: string, timeZone: string): string {
   const offset = fixedOffsetSeconds(timeZone)
   // Format shifted instants in UTC so this works without Intl offset-zone support.

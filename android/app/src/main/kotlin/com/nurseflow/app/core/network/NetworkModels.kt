@@ -52,6 +52,8 @@ data class PublishedWardCalendarDto(
     val month: String,
     val timeZone: String,
     val slots: List<StaffingSlotDto>,
+    val wardId: String? = null,
+    val revision: Int? = null,
 )
 
 @Serializable
@@ -72,6 +74,8 @@ data class PublishedPersonalCalendarDto(
     val month: String,
     val timeZone: String,
     val assignments: List<PersonalAssignmentDto>,
+    val wardId: String? = null,
+    val revision: Int? = null,
 )
 
 @Serializable

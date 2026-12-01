@@ -44,12 +44,17 @@ class PublishedRosterViewModel(
     val canViewWard: Boolean,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     initialMonth: YearMonth = YearMonth.now(),
+    revisionApi: RevisionApi? = null,
 ) : ViewModel(scope) {
     private val scope = scope
     private val mutable = MutableStateFlow(RosterScreenState(initialMonth, RosterMode.MINE, RosterContent.Loading))
     val state: StateFlow<RosterScreenState> = mutable.asStateFlow()
     private var request: Job? = null
     private var ticket = 0
+    val revisions = revisionApi?.let { PublishedRevisionModel(it, wardId, scope) {
+        request?.cancel(); ++ticket
+        mutable.value = mutable.value.copy(content = RosterContent.Forbidden)
+    } }
 
     init { load() }
 
@@ -67,6 +72,12 @@ class PublishedRosterViewModel(
 
     fun retry() = load()
 
+    fun leave() {
+        ++ticket
+        request?.cancel()
+        revisions?.clear()
+    }
+
     private var handledEntry: Int? = null
 
     /** Called once per user entry into this ward. The first entry is served by init; a re-entry refetches. */
@@ -79,6 +90,7 @@ class PublishedRosterViewModel(
 
     private fun load() {
         request?.cancel()
+        revisions?.clear()
         val mine = ++ticket
         val target = mutable.value
         mutable.value = target.copy(content = RosterContent.Loading)
@@ -86,8 +98,14 @@ class PublishedRosterViewModel(
             val content = try {
                 val month = target.month.toString()
                 when (target.mode) {
-                    RosterMode.MINE -> apiCall { api.publishedMine(wardId, month) }.toContent()
-                    RosterMode.WARD -> apiCall { api.publishedWard(wardId, month) }.toContent()
+                    RosterMode.MINE -> apiCall { api.publishedMine(wardId, month) }.also {
+                        if (revisions != null) require(it.wardId == wardId && it.month == month && it.revision != null)
+                        if (mine == ticket) revisions?.load(month, target.mode, it.revision)
+                    }.toContent()
+                    RosterMode.WARD -> apiCall { api.publishedWard(wardId, month) }.also {
+                        if (revisions != null) require(it.wardId == wardId && it.month == month && it.revision != null)
+                        if (mine == ticket) revisions?.load(month, target.mode, it.revision)
+                    }.toContent()
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -8,9 +8,12 @@ import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
 import sidebarMark from '../assets/sidebar-mark.svg'
 import rosterIcon from '../assets/nav-roster.svg'
+import { createRevisionApi, type RevisionApi } from '../api/revisionApi'
+import { RevisionPanel } from '../roster/RevisionPanel'
 
 export function PublishedRosterPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
+  const [revisionApi] = useState(() => createRevisionApi((path, init) => manager.authorizedFetch(path, init)))
   // `?month=YYYY-MM` opens a given month, e.g. the one just published from the draft page.
   const [params] = useSearchParams()
   const [store] = useState(() => new PublishedRosterStore(wardId, createPublishedRosterApi((path, init) => manager.authorizedFetch(path, init)), manager.api, new Date(), params.get('month')))
@@ -47,7 +50,7 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         {state.error?.code === 'NURSE_IDENTITY_REQUIRED' && state.ward?.canViewWardCalendar && <button type="button" onClick={() => store.selectMode('ward')}>전체 보기</button>}
         <button type="button" className="secondary" onClick={() => void store.load()}>다시 시도</button>
       </section>}
-      {state.result && <RosterContent result={state.result} selected={selectedDates[state.month] ?? `${state.month}-01`} onSelect={date => setSelectedDates(current => ({ ...current, [state.month]: date }))} />}
+      {state.result && <RosterWithChanges key={`${state.month}:${state.mode}:${state.result.calendar.revision}`} result={state.result} api={revisionApi} onDenied={store.deny} onReload={() => void store.load()} selected={selectedDates[state.month] ?? `${state.month}-01`} onSelect={date => setSelectedDates(current => ({ ...current, [state.month]: date }))} />}
       </div>
     </main>
   )
@@ -61,7 +64,12 @@ function rosterError(code: string, status: number, month: string) {
   return errorMessage(code, status)
 }
 
-function RosterContent({ result, selected, onSelect }: { result: RosterResult; selected: string; onSelect: (date: string) => void }) {
+function RosterWithChanges({ result, api, onReload, onDenied, selected, onSelect }: { result: RosterResult; api: RevisionApi; onReload: () => void; onDenied: () => void; selected: string; onSelect: (date: string) => void }) {
+  const [changedDates, setChangedDates] = useState<string[]>([])
+  return <><RevisionPanel result={result} api={api} onDates={setChangedDates} onSelect={onSelect} onReload={onReload} onDenied={onDenied} /><RosterContent result={result} selected={selected} onSelect={onSelect} changedDates={changedDates} /></>
+}
+
+function RosterContent({ result, selected, onSelect, changedDates }: { result: RosterResult; selected: string; onSelect: (date: string) => void; changedDates: string[] }) {
   const { calendar } = result
   const items = result.mode === 'mine'
     ? result.calendar.assignments.map((item, i) => ({ id: `mine-${i}`, date: item.date, code: item.shiftType, start: item.startsAt, end: item.endsAt, name: null }))
@@ -75,8 +83,9 @@ function RosterContent({ result, selected, onSelect }: { result: RosterResult; s
     <div className={result.mode === 'ward' ? 'mobile-roster-calendar' : ''}>
     <div className="roster-calendar" aria-label={`${calendar.month} 날짜 선택`}>
       {['일', '월', '화', '수', '목', '금', '토'].map(day => <span className="roster-weekday" key={day}>{day}</span>)}
-      {monthDates(calendar.month).map((date, i) => date === null ? <span key={`blank-${i}`} /> : <button type="button" key={date} className="roster-day" aria-label={`${date} 보기`} aria-pressed={date === selected} onClick={() => onSelect(date)}>
+      {monthDates(calendar.month).map((date, i) => date === null ? <span key={`blank-${i}`} /> : <button type="button" key={date} className={`roster-day${changedDates.includes(date) ? ' revision-changed' : ''}`} aria-label={`${date} 보기${changedDates.includes(date) ? ' · 변경됨' : ''}`} aria-pressed={date === selected} onClick={() => onSelect(date)}>
         <span>{Number(date.slice(-2))}</span>
+        {changedDates.includes(date) && <span className="revision-marker">변경</span>}
         <span className="roster-day-code">{items.some(item => item.date === date) ? [...new Set(items.filter(item => item.date === date).map(item => item.code))].map(code => <ShiftChip key={code} code={code} />) : '—'}</span>
         {result.mode === 'mine' && <span className="desktop-shift-times">{items.filter(item => item.date === date).map(item => <span key={item.id}>{shiftTime(item.start, item.end, calendar.timeZone)}</span>)}</span>}
       </button>)}

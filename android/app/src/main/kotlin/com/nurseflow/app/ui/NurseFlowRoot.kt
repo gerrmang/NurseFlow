@@ -248,7 +248,7 @@ fun NurseFlowRoot(container: AppContainer) {
                                 else -> {
                                     BackHandler { selectedWardId = null }
                                     val roster = viewModel(key = "roster-${ward.wardId}") {
-                                        PublishedRosterViewModel(container.api, ward.wardId, ward.canViewWardCalendar)
+                                        PublishedRosterViewModel(container.api, ward.wardId, ward.canViewWardCalendar, revisionApi = container.revisionApi())
                                     }
                                     PublishedRosterScreen(ward.wardName, wardEntry, roster) { selectedWardId = null }
                                 }

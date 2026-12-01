@@ -48,6 +48,18 @@ class PublishedRosterViewModelTest {
         assertEquals("07:00–15:00", days.single().timeLabel)
     }
 
+    @Test fun leavingCancelsAReadAndReentryLoadsAgain() {
+        val api = FakeApi(); val model = vm(api)
+        model.enter(1)
+        val first = api.mine.single().second
+        model.leave(); first.complete(personal("2026-11", "2026-11-10"))
+        assertEquals(RosterContent.Loading, model.state.value.content)
+        model.enter(2)
+        assertEquals(2, api.mine.size)
+        api.mine.last().second.complete(personal("2026-11"))
+        assertEquals(RosterContent.Mine(emptyList()), model.state.value.content)
+    }
+
     @Test fun emptyOwnAssignmentsIsDistinctFromNotPublished() {
         val api = FakeApi()
         val model = vm(api)
