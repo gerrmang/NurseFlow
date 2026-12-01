@@ -1,11 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { createOffRequestApi } from '../api/offRequestApi'
 import { createPublishedRosterApi, type WardCalendar } from '../api/publishedRosterApi'
 import { errorMessage } from '../messages'
 import { koreanDay, koreanMonth, localDate, monthDates, nextRefreshMs, nextShift, shiftTime } from '../roster/calendar'
 import { moveMonth, PublishedRosterStore, validMonth, type RosterResult } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
+import { MyOffRequestsCard } from './MyOffRequests'
 import sidebarMark from '../assets/sidebar-mark.svg'
 import rosterIcon from '../assets/nav-roster.svg'
 
@@ -15,6 +17,9 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
   const [params] = useSearchParams()
   const [store] = useState(() => new PublishedRosterStore(wardId, createPublishedRosterApi((path, init) => manager.authorizedFetch(path, init)), manager.api, new Date(), params.get('month')))
   const state = useSyncExternalStore(store.subscribe, store.getState)
+  const [offApi] = useState(() => createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId))
+  const [offReload, setOffReload] = useState(0)
+  const reload = () => { void store.load(); setOffReload(n => n + 1) }
   const [selectedDates, setSelectedDates] = useState<Record<string, string>>({})
   useEffect(() => { void store.load(); return store.stop }, [store])
   return (
@@ -34,7 +39,7 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         <button type="button" className="month-arrow" aria-label="이전 달" disabled={!validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))}>‹</button>
         <label className="month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} onChange={event => store.selectMonth(event.target.value)} /></label>
         <button type="button" className="month-arrow" aria-label="다음 달" disabled={!validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))}>›</button>
-        <button type="button" className="secondary compact-button" onClick={() => void store.load()} disabled={state.status === 'loading'}>새로고침</button>
+        <button type="button" className="secondary compact-button" onClick={reload} disabled={state.status === 'loading'}>새로고침</button>
       </div>
       {state.ward && <div className="actions segmented" role="group" aria-label="근무표 보기">
         <button type="button" className="secondary" aria-pressed={state.mode === 'mine'} onClick={() => store.selectMode('mine')}>본인</button>
@@ -49,10 +54,12 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
           {/* Not published yet: a member can still send preferred days off for this or a later month. */}
           {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && state.month >= localDate(new Date()).slice(0, 7) && <Link className="button" to={`/wards/${encodeURIComponent(wardId)}/off-requests?month=${state.month}`}>희망 오프 내기</Link>}
           {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && validMonth(moveMonth(state.month, -1)) && <button type="button" className="secondary" onClick={() => store.selectMonth(moveMonth(state.month, -1))}>{Number(moveMonth(state.month, -1).slice(5))}월 근무표 보기</button>}
-          <button type="button" className="secondary" onClick={() => void store.load()}>다시 불러오기</button>
+          <button type="button" className="secondary" onClick={reload}>다시 불러오기</button>
         </div>
       </section>}
       {state.result && <RosterContent result={state.result} selected={selectedDates[state.month] ?? `${state.month}-01`} onSelect={date => setSelectedDates(current => ({ ...current, [state.month]: date }))} />}
+      {/* A nurse sees their own preferred days off for this month, published or not; admins review them on the off-request page. */}
+      {state.ward && state.ward.roles.includes('WARD_MEMBER') && !state.ward.roles.includes('WARD_ADMIN') && <MyOffRequestsCard api={offApi} wardId={wardId} month={state.month} reloadKey={offReload} />}
       </div>
     </main>
   )

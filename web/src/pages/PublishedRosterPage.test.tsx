@@ -3,17 +3,29 @@ import userEvent from '@testing-library/user-event'
 import { setupApp } from '../test/harness'
 import { json, USER_A, USER_B } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
+import type { OffRequest } from '../api/offRequestApi'
+import { OFF_ITEM } from '../test/offRequestFixtures'
 
 const path = `/wards/${WARD_1.wardId}/published-roster`
-function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean; at?: string } = {}) {
+function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean; at?: string; offs?: (Pick<OffRequest, 'requestId' | 'date' | 'status'> & Partial<Pick<OffRequest, 'nurseId'>>)[]; offFailure?: boolean } = {}) {
   const requests: string[] = []
   let failure = options.code
+  let offFailure = !!options.offFailure
+  const offReads: string[] = []
   let reverseSlots = false
+  let offs = options.offs ?? []
   const app = setupApp(options.at ?? path, { configure: ({ server, backend }) => {
     server.signInAs(USER_A)
     const base = backend.fetch
     vi.spyOn(backend, 'fetch').mockImplementation(async (input, init) => {
       if (input.endsWith('/wards')) return json(200, { items: [{ ...WARD_1, roles: [options.admin ? 'WARD_ADMIN' : 'WARD_MEMBER'], canViewWardCalendar: options.permission !== false }] })
+      if (input.includes('/off-requests?')) {
+        offReads.push(input)
+        if (offFailure) return json(503, { code: 'SERVICE_UNAVAILABLE' })
+        const month = new URL(input, 'http://local').searchParams.get('month')!
+        const items = offs.filter(o => o.date.startsWith(`${month}-`)).map(o => ({ ...OFF_ITEM, ...o }))
+        return json(200, { items, deadline: `${month}-01T00:00:00Z`, monthlyLimit: 4 })
+      }
       if (input.includes('/published-rosters')) {
         requests.push(input)
         if (failure) return json(options.status ?? 404, { code: failure })
@@ -34,7 +46,7 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
       return base(input, init)
     })
   } })
-  return { ...app, requests, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
+  return { ...app, requests, offReads, recoverOff: () => { offFailure = false }, failOff: () => { offFailure = true }, setOffs: (next: typeof offs) => { offs = next }, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
 }
 
 it('offers published roster entry for both nurses and admins on the ward list', async () => {
@@ -179,6 +191,76 @@ it('does not keep a shift that already ended as the next one', async () => {
     expect(screen.queryByLabelText('다음 근무')).not.toBeInTheDocument()
   } finally { vi.useRealTimers() }
 })
+
+describe('own preferred days off', () => {
+  it('shows each own request with its status, withdrawn ones left out', async () => {
+    setup({ at: `${path}?month=2031-07`, offs: [
+      { requestId: 'r3', date: '2031-07-20', status: 'REJECTED' },
+      { requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' },
+      { requestId: 'r2', date: '2031-07-12', status: 'SUBMITTED' },
+      { requestId: 'r4', date: '2031-07-25', status: 'WITHDRAWN' },
+    ] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await waitFor(() => expect(within(card).getAllByRole('listitem')).toHaveLength(3))
+    expect(within(card).getAllByRole('listitem').map(li => li.textContent)).toEqual(['7월 5일 (토)확정됨', '7월 12일 (토)검토 중', '7월 20일 (일)반려됨'])
+    expect(card).toHaveTextContent('관리자가 확정해야')
+    expect(within(card).getByRole('link', { name: '희망 오프 화면에서 보기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/off-requests?month=2031-07`)
+  })
+  it('follows the month and shows none for an empty one', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await within(card).findByText('확정됨')
+    await userEvent.click(screen.getByRole('button', { name: '다음 달' }))
+    await waitFor(() => expect(screen.getByRole('region', { name: '내 희망 오프' })).toHaveTextContent('8월에 낸 희망 오프가 없어요.'))
+    expect(app.offReads.at(-1)).toContain('month=2031-08')
+    expect(screen.queryByText('확정됨')).not.toBeInTheDocument()
+  })
+  it('offers a retry when the status could not be loaded', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offFailure: true, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'SUBMITTED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    expect(await within(card).findByRole('alert')).toHaveTextContent('불러오지 못했어요')
+    app.recoverOff()
+    await userEvent.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+    expect(await within(card).findByText('검토 중')).toBeInTheDocument()
+  })
+  it('reloads the status with the page so a decision made meanwhile shows up', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'SUBMITTED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await within(card).findByText('검토 중')
+    app.setOffs([{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }])
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    expect(await within(screen.getByRole('region', { name: '내 희망 오프' })).findByText('확정됨')).toBeInTheDocument()
+    expect(screen.queryByText('검토 중')).not.toBeInTheDocument()
+  })
+  it('says a failed reload happened instead of passing the earlier list off as current', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await within(card).findByText('확정됨')
+    app.failOff()
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    expect(await within(card).findByRole('alert')).toHaveTextContent('이전에 불러온 상태라 지금과 다를 수 있어요')
+    app.recoverOff(); app.setOffs([{ requestId: 'r1', date: '2031-07-05', status: 'REJECTED' }])
+    await userEvent.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+    expect(await within(card).findByText('반려됨')).toBeInTheDocument()
+    expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
+  })
+  it('shows nothing as the nurse\'s own when the answer spans the whole ward after a role change', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await within(card).findByText('확정됨')
+    // Made an admin meanwhile: the server now answers with every nurse's requests.
+    app.setOffs([{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }, { requestId: 'r9', date: '2031-07-09', status: 'SUBMITTED', nurseId: 'another-nurse' }])
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '내 희망 오프' })).not.toBeInTheDocument())
+  })
+  it('is not shown to an admin, who reviews requests on the off-request page', async () => {
+    const app = setup({ admin: true, at: `${path}?month=2031-07` })
+    await screen.findByRole('region', { name: /공개 근무표/ })
+    expect(screen.queryByRole('region', { name: '내 희망 오프' })).not.toBeInTheDocument()
+    expect(app.offReads).toHaveLength(0)
+  })
+})
+
 it('moves on from a shift once it ends while the page stays open', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
   try {

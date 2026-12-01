@@ -1,6 +1,8 @@
 package com.nurseflow.app.feature.roster
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -8,6 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -86,10 +91,11 @@ fun PublishedRosterScreen(
                 FilterChip(state.mode == RosterMode.WARD, { viewModel.selectMode(RosterMode.WARD) }, { Text("병동 전체", style = BodyStyle) })
             }
         }
+        MyOffCard(state.myOff, state.month, viewModel::retryOff)
         when (val content = state.content) {
             RosterContent.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "근무표 불러오는 중" })
             RosterContent.NotPublished -> Notice("${m}월 근무표가 아직 공개되지 않았어요", "관리자가 공개하면 여기에 바로 보여요.") {
-                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = { onOffRequests(state.month) }) { Text("희망 오프 내기") }
+                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = { viewModel.leavingForOffRequests(); onOffRequests(state.month) }) { Text("희망 오프 내기") }
                 OutlinedButton(onClick = { viewModel.changeMonth(-1) }) { Text("${state.month.minusMonths(1).monthValue}월 근무표 보기") }
             }
             RosterContent.NurseIdentityRequired -> Notice("내 근무를 찾지 못했어요", "계정이 이 병동의 간호사 정보와 연결되지 않았어요. 병동 관리자에게 연결을 요청해 주세요.") {
@@ -108,6 +114,48 @@ fun PublishedRosterScreen(
             is RosterContent.Ward -> WardContent(content.days, today)
         }
     }
+}
+
+/** About five rows; more scroll inside the card. */
+private val MyOffListMaxHeight = 136.dp
+
+/** The nurse's own preferred days off for the month: a one-line summary that opens into dates and statuses. */
+@Composable
+private fun MyOffCard(off: MyOffState, month: YearMonth, onRetry: () -> Unit) {
+    if (off == MyOffState.Hidden) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "내 희망 오프" }) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        when (off) {
+            MyOffState.Loading -> Text("${month.monthValue}월 내 희망 오프 불러오는 중…", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MyOffState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("희망 오프 상태를 불러오지 못했어요.", style = BodyStyle, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRetry) { Text("다시 불러오기") }
+            }
+            is MyOffState.Loaded -> {
+                val summary = myOffSummary(off.items)
+                if (off.items.isEmpty()) Text("${month.monthValue}월에 낸 희망 오프가 없어요.", style = BodyStyle)
+                else {
+                    TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) {
+                        Text("${month.monthValue}월 내 희망 오프 · $summary", style = BodyStyle, modifier = Modifier.weight(1f))
+                        Text(if (open) "접기" else "보기", style = CaptionStyle)
+                    }
+                    if (open) {
+                        // A long list scrolls inside the card so the roster below keeps its space.
+                        Column(Modifier.fillMaxWidth().heightIn(max = MyOffListMaxHeight).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            off.items.forEach { o -> Row(Modifier.fillMaxWidth()) {
+                                Text(dateLabel(o.date), style = BodyStyle, modifier = Modifier.weight(1f))
+                                Text(myOffLabels[o.status].orEmpty(), style = BodyStyle, fontWeight = FontWeight.SemiBold,
+                                    color = if (o.status == "CONFIRMED") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            } }
+                        }
+                        if (off.items.any { it.status == "SUBMITTED" }) Text("검토 중인 날은 관리자가 확정해야 근무에서 빠져요.", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            MyOffState.Hidden -> Unit
+        }
+    } }
 }
 
 @Composable

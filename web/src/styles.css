@@ -249,4 +249,12 @@ button.roster-day:hover { background: var(--subtle); }
   .desktop-ward-grid .notice { padding: 12px; }
 }
 @media (prefers-reduced-motion: no-preference) { button, a.button { transition: background-color .15s, border-color .15s; } }
+.roster-my-off { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.roster-my-off h2 { font-size: 15px; margin: 0; }
+.roster-my-off-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.roster-my-off-list li { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
+.off-state { padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+.off-state-submitted { background: var(--warning-soft); color: var(--warning); }
+.off-state-confirmed { background: var(--brand-soft); color: var(--brand-deep); }
+.off-state-rejected { background: var(--subtle); color: var(--muted); }
 .return-to-draft { margin: 0 0 8px; font-weight: 700; }

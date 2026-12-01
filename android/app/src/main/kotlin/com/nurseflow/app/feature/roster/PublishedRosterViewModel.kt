@@ -38,7 +38,31 @@ sealed interface RosterContent {
     data class Failed(val message: String) : RosterContent
 }
 
-data class RosterScreenState(val month: YearMonth, val mode: RosterMode, val content: RosterContent)
+/** One of the nurse's own preferred days off and where it stands; withdrawn ones are left out. */
+data class MyOff(val date: LocalDate, val status: String)
+
+sealed interface MyOffState {
+    /** Not shown: admins review requests on the off-request screen. */
+    data object Hidden : MyOffState
+    data object Loading : MyOffState
+    data class Loaded(val month: YearMonth, val items: List<MyOff>) : MyOffState
+    data object Failed : MyOffState
+}
+
+/** What the nurse reads for each status. */
+val myOffLabels = mapOf("SUBMITTED" to "검토 중", "CONFIRMED" to "확정됨", "REJECTED" to "반려됨")
+
+/** Own requests that still mean something to the nurse, by date. */
+fun myOffRequests(items: List<OffRequest>): List<MyOff> =
+    items.filter { it.status in myOffLabels }.sortedWith(compareBy({ it.date }, { it.requestId })).map { MyOff(LocalDate.parse(it.date), it.status) }
+
+/** "확정 2 · 검토 중 1 · 반려 1", in that order, leaving out statuses with none. */
+fun myOffSummary(items: List<MyOff>): String =
+    listOf("CONFIRMED" to "확정", "SUBMITTED" to "검토 중", "REJECTED" to "반려")
+        .mapNotNull { (status, label) -> items.count { it.status == status }.takeIf { it > 0 }?.let { "$label $it" } }
+        .joinToString(" · ")
+
+data class RosterScreenState(val month: YearMonth, val mode: RosterMode, val content: RosterContent, val myOff: MyOffState = MyOffState.Hidden)
 
 class PublishedRosterViewModel(
     private val api: NurseFlowApi,
@@ -46,14 +70,18 @@ class PublishedRosterViewModel(
     val canViewWard: Boolean,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     initialMonth: YearMonth = YearMonth.now(),
+    /** Given only for a nurse member, whose own preferred days off show beside the roster. */
+    private val offApi: OffRequestApi? = null,
 ) : ViewModel(scope) {
     private val scope = scope
     private val mutable = MutableStateFlow(RosterScreenState(initialMonth, RosterMode.MINE, RosterContent.Loading))
     val state: StateFlow<RosterScreenState> = mutable.asStateFlow()
     private var request: Job? = null
     private var ticket = 0
+    private var offRequest: Job? = null
+    private var offTicket = 0
 
-    init { load() }
+    init { load(); loadOff() }
 
     fun selectMode(mode: RosterMode) {
         if (mode == RosterMode.WARD && !canViewWard) return
@@ -64,19 +92,49 @@ class PublishedRosterViewModel(
 
     fun changeMonth(delta: Long) {
         mutable.value = mutable.value.copy(month = mutable.value.month.plusMonths(delta))
-        load()
+        load(); loadOff()
     }
 
     fun retry() = load()
+    fun retryOff() = loadOff()
+
+    private fun loadOff() {
+        val off = offApi ?: return
+        offRequest?.cancel()
+        val mine = ++offTicket
+        val month = mutable.value.month
+        mutable.value = mutable.value.copy(myOff = MyOffState.Loading)
+        offRequest = scope.launch {
+            val result = try {
+                val items = apiCall { off.list(wardId, month.toString()) }.items
+                // The server answers an admin with the whole ward. More than one nurse means the role changed since
+                // this screen was built, so nothing is shown as the nurse's own.
+                if (items.map { it.nurseId }.distinct().size > 1) MyOffState.Hidden
+                else MyOffState.Loaded(month, myOffRequests(items.filter { it.date.startsWith("$month-") }))
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { MyOffState.Failed }
+            // A newer month owns the card; a late answer for another month never shows.
+            if (mine == offTicket) mutable.value = mutable.value.copy(myOff = result)
+        }
+    }
 
     private var handledEntry: Int? = null
+    /** Set when the nurse leaves for the off-request screen, where they may submit or withdraw requests. */
+    private var offStale = false
+
+    /** The nurse is opening the off-request screen; their own status is read again when they come back. */
+    fun leavingForOffRequests() { offStale = true }
 
     /** Called once per user entry into this ward. The first entry is served by init; a re-entry refetches. */
     fun enter(token: Int) {
-        if (token == handledEntry) return // recomposition or Activity recreation of the same entry
+        if (token == handledEntry) {
+            // Recomposition or Activity recreation of the same entry, or coming back from the off-request screen.
+            if (offStale) { offStale = false; loadOff() }
+            return
+        }
+        offStale = false
         val first = handledEntry == null
         handledEntry = token
-        if (!first) load()
+        if (!first) { load(); loadOff() }
     }
 
     private fun load() {
