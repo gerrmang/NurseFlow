@@ -132,6 +132,29 @@ class TargetHourJdbcRepository(private val jdbc: JdbcTemplate) {
         }, rosterId,
     )
 
+    /**
+     * Every slot of a roster, assigned or not, with the credit minutes of its shift type (A19b): what placing a
+     * nurse there would add toward the target. Same defaults as [assignedShifts].
+     */
+    fun slotShifts(rosterId: UUID): Map<UUID, HourShift> = jdbc.query(
+        """SELECT s.slot_id,s.shift_date,s.starts_at,s.ends_at,COALESCE(s.shift_kind,t.kind) AS kind,t.start_time,t.end_time,
+            t.spans_midnight,t.break_minutes,t.recognized_minutes,t.target_credit_minutes
+            FROM roster_slots s JOIN shift_types t ON t.shift_type_id=s.shift_type_id
+            WHERE s.roster_id=?""",
+        { rs, _ ->
+            val duration = ShiftTypeService.durationMinutes(
+                rs.getTime("start_time").toLocalTime(), rs.getTime("end_time").toLocalTime(), rs.getBoolean("spans_midnight"),
+            )
+            val recognized = rs.getObject("recognized_minutes") as Int? ?: (duration - rs.getInt("break_minutes")).coerceAtLeast(1)
+            val credit = rs.getObject("target_credit_minutes") as Int? ?: recognized
+            UUID.fromString(rs.getString("slot_id")) to HourShift(
+                UNASSIGNED, rs.getDate("shift_date").toLocalDate(),
+                ShiftKind.valueOf(rs.getString("kind")), Instant.parse(rs.getString("starts_at")),
+                Instant.parse(rs.getString("ends_at")), recognized, credit,
+            )
+        }, rosterId,
+    ).toMap()
+
     fun absences(rosterId: UUID): List<HourAbsence> = jdbc.query(
         "SELECT nurse_id,kind,starts_at,ends_at FROM approved_absences WHERE roster_id=?",
         { rs, _ ->
@@ -148,4 +171,9 @@ class TargetHourJdbcRepository(private val jdbc: JdbcTemplate) {
             HourRestDay(UUID.fromString(rs.getString("nurse_id")), rs.getDate("rest_date").toLocalDate(), RestDayKind.valueOf(rs.getString("kind")))
         }, rosterId,
     )
+
+    companion object {
+        /** Placeholder nurse of [slotShifts] rows; callers copy the row with the nurse they place. */
+        val UNASSIGNED: UUID = UUID(0, 0)
+    }
 }

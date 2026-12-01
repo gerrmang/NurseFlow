@@ -1,5 +1,6 @@
 package com.nurseflow.roster.domain.readiness
 
+import com.nurseflow.policy.domain.NightPolicy
 import com.nurseflow.roster.domain.model.ShiftKind
 import com.nurseflow.roster.domain.model.WorkPattern
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -148,5 +149,61 @@ class SetupReadinessEvaluatorTest {
         val slots = listOf(slot(teamA, 3, ShiftKind.NIGHT, "22:00", "07:30"), slot(teamA, 4, ShiftKind.DAY, "07:00", "15:30"))
         val coverage = SetupReadinessEvaluator.seniorCoverage(ward(nurses = listOf(nurse(teamA, senior = true))), roster(slots))
         assertEquals(listOf(SeniorShortageReason.SAME_DAY), coverage.single { it.shiftKind == null }.reasons)
+    }
+
+    @Test
+    fun `night policy is reported as default until saved`() {
+        val unsaved = SetupReadinessEvaluator.ward(ward()).of(ReadinessKey.NIGHT_POLICY)
+        assertEquals(ReadinessStatus.DEFAULT, unsaved.status)
+        assertFalse(unsaved.blocking)
+        assertTrue(unsaved.message.contains("전담 2명"), unsaved.message)
+        val saved = SetupReadinessEvaluator.ward(ward().copy(nightPolicy = NightPolicy(dedicatedHeadcount = 1)))
+            .of(ReadinessKey.NIGHT_POLICY)
+        assertEquals(ReadinessStatus.COMPLETE, saved.status)
+        assertTrue(saved.message.contains("전담 1명"), saved.message)
+    }
+
+    @Test
+    fun `night dedicated headcount warns when none, short or over and completes when met`() {
+        val a = nurse(teamA, pattern = WorkPattern.NIGHT_ONLY)
+        val b = nurse(teamB, pattern = WorkPattern.NIGHT_ONLY)
+        val c = nurse(teamA, senior = true)
+        val w = ward(nurses = listOf(a, b, c))
+        fun item(dedicated: Set<UUID>, policy: NightPolicy? = null) = SetupReadinessEvaluator
+            .roster(w.copy(nightPolicy = policy), roster().copy(dedicatedNurseIds = dedicated)).of(ReadinessKey.NIGHT_DEDICATED)
+
+        val none = item(emptySet())
+        assertEquals(ReadinessStatus.WARNING, none.status)
+        assertFalse(none.blocking)
+        assertEquals(setOf(a.id.toString(), b.id.toString()), none.missing.toSet())
+
+        val short = item(setOf(a.id))
+        assertEquals(ReadinessStatus.WARNING, short.status)
+        assertTrue(short.message.contains("1/2"), short.message)
+        assertEquals(listOf(b.id.toString()), short.missing)
+
+        val met = item(setOf(a.id, b.id))
+        assertEquals(ReadinessStatus.COMPLETE, met.status)
+        assertEquals(emptyList<String>(), met.missing)
+
+        val over = item(setOf(a.id, b.id, c.id))
+        assertEquals(ReadinessStatus.WARNING, over.status)
+        assertTrue(over.message.contains("3/2"), over.message)
+
+        // A term of a nurse who is no longer rosterable does not count.
+        assertEquals(ReadinessStatus.WARNING, item(setOf(a.id, UUID.randomUUID())).status)
+
+        val notUsed = item(emptySet(), NightPolicy(dedicatedHeadcount = 0))
+        assertEquals(ReadinessStatus.WARNING, notUsed.status, "NIGHT_ONLY nurses without a term still warn")
+        val noneNeeded = SetupReadinessEvaluator.roster(ward().copy(nightPolicy = NightPolicy(dedicatedHeadcount = 0)), roster())
+            .of(ReadinessKey.NIGHT_DEDICATED)
+        assertEquals(ReadinessStatus.COMPLETE, noneNeeded.status)
+    }
+
+    @Test
+    fun `night items never block generation`() {
+        val items = SetupReadinessEvaluator.roster(ward(), roster())
+        assertTrue(items.none { it.blocking })
+        assertEquals(ReadinessStatus.WARNING, items.of(ReadinessKey.NIGHT_DEDICATED).status)
     }
 }

@@ -2285,7 +2285,8 @@ paths:
       summary: 병동 SOF·Night 전담 정책 변경
       description: |
         전체 교체한다. SOF 필요와 전담 Night 횟수는 조회할 때 계산하는 진단이라 초안 revision을 올리거나 재검증 표시를 하지 않는다.
-        sofDays=0이면 SOF 필요 진단을 끈다. SOF 이월은 지원하지 않는다. 현재 값과 같은 요청도 정책 ETag를 확인하며 revision은 올리지 않는다.
+        sofDays=0이면 SOF 필요 진단을 끈다. SOF 이월은 지원하지 않는다. 저장된 정책과 같은 요청도 정책 ETag를 확인하며 revision은 올리지 않는다.
+        아직 저장된 정책이 없는 병동이 기본값과 같은 값을 보내면 정책을 저장하고 revision을 올린다(준비 상태 NIGHT_POLICY가 COMPLETE가 된다).
       x-required-role: WARD_ADMIN
       parameters:
         - $ref: '#/components/parameters/PolicyIfMatch'
@@ -2706,7 +2707,10 @@ paths:
       summary: 월간 draft 생성
       description: |
         같은 ward/month에 유효한 draft가 있으면 기존 draft를 덮지 않고 conflict를 반환한다.
-        같은 달에 활성 공개본이 있으면 새 수정 초안에 공개본의 휴식일을 복사한다.
+        A17(결정 사항 18): 같은 달에 활성 공개본이 있으면 관리자가 만드는 새 초안은 수정 초안이다. 공개본의 근무 칸(수요)과 배치·고정 여부,
+        승인 휴가·반차, 휴식일을 복사해 시작하고, revision은 그 달의 모든 근무표가 가졌던 revision 중 가장 큰 값보다 크게 시작한다. 공개본은 수정 초안이 확정될 때까지 그대로 유지된다.
+        복사한 칸의 근무 코드·종류·시작/종료 시각은 근무 유형의 현재 설정에서 함께 계산한다(비활성화된 유형은 공개 당시 값 셋을 그대로 쓴다).
+        현재 설정으로 계산한 시각이 병동 시간대의 시각 변경(일광절약시간 등) 때문에 0분이거나 거꾸로 되면, 인력 수요 등록과 같이 INVALID_SHIFT_INTERVAL로 거부한다.
       x-required-role: WARD_ADMIN
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -2995,7 +2999,11 @@ paths:
       tags: [Absences]
       operationId: createApprovedAbsence
       summary: 이미 승인된 휴가/반차를 일정으로 등록
-      description: 승인 연차에 해당하는 시간이 이미 지정된 OF·SOF의 병동 현지 날짜와 겹치면 거부한다. absenceReason, diagnosis, medicalDetails 필드는 받지 않는다.
+      description: |
+        승인 연차에 해당하는 시간이 이미 지정된 OF·SOF의 병동 현지 날짜와 겹치면 거부한다. absenceReason, diagnosis, medicalDetails 필드는 받지 않는다.
+        초안의 배정이나 인접 월 공개 근무와 시간이 겹치면 ABSENCE_ASSIGNMENT_OVERLAP으로 거부한다. 단, 공개본에서 만든 수정 초안(A17)에서는
+        공개 뒤 승인된 휴가·반차가 그 초안의 배정과 겹쳐도 등록한다. 겹친 배정은 GET /rosters/{rosterId}/changes의 affectedAssignments에 나타나고,
+        옮기기 전에는 확정되지 않는다(APPROVED_LEAVE_OVERLAP·APPROVED_HALF_DAY_OVERLAP). 인접 월 공개 근무와 겹치는 것은 계속 거부한다.
       x-required-role: WARD_ADMIN
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -3203,7 +3211,8 @@ paths:
         blocking=true는 MISSING 항목뿐이며, 이 항목이 하나라도 있으면 ready=false이고 자동배치 시작이 SETUP_INCOMPLETE로 거부된다.
         필수 항목: SHIFT_TYPES(활성 D/E/N 근무 유형이 하나도 없으면 MISSING, 일부 종류만 없으면 WARNING),
         STAFF(편성 가능한 간호사가 없으면 MISSING, 팀이 있는 병동에서 팀 미지정 간호사가 있으면 WARNING).
-        알림 항목: TEAM_SENIORS(선임 가능자가 없는 팀), WORK_RULES, OFF_REQUEST_POLICY, TARGET_HOURS(정책 미입력이면 DEFAULT).
+        알림 항목: TEAM_SENIORS(선임 가능자가 없는 팀), WORK_RULES, OFF_REQUEST_POLICY, TARGET_HOURS(정책 미입력이면 DEFAULT),
+        NIGHT_POLICY(Night 정책을 저장하지 않았으면 DEFAULT이며 기본값 Night 6회 이상 SOF 1일·전담 2명·3개월 순환·월 최소 15회를 message에 보여준다. A18b).
         규칙을 완화하지 않고 알리기만 한다. 결과가 여러 설정에 달려 있어 ETag를 주지 않는다.
       x-required-role: WARD_ADMIN
       responses:
@@ -3213,6 +3222,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WardSetupReadiness'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /rosters/{rosterId}/changes:
+    parameters:
+      - name: rosterId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Rosters]
+      operationId: getDraftChanges
+      summary: 수정 초안의 영향 범위 (A17)
+      description: |
+        수정 초안을 복사해 온 공개본과 비교해 배정 간호사나 코드·시각이 달라진 근무(날짜·근무 유형별)와,
+        지금 필수 규칙에 어긋나는 초안 배정(공개 뒤 승인된 휴가, 확정 희망 오프, 비활성화, 정책 변경 등)을 돌려준다.
+        changedDates와 affectedNurses는 두 목록을 합친 것이다. 첫 초안처럼 비교할 공개본이 없으면 baseRevision은 null이고 changes는 비어 있다.
+        관리자 전용 조회이며 부재 사유는 응답하지 않는다.
+      x-required-role: WARD_ADMIN
+      responses:
+        '200':
+          description: 수정 초안의 변경과 영향
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftChanges'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3232,6 +3273,9 @@ paths:
         이 달 항목: REQUIREMENTS(필요 인원 칸이 없으면 MISSING, 설정 변경으로 재검증이 필요하면 WARNING),
         HOLIDAY_CALENDAR(이 달 공휴일을 불러오지 않았고 병동 달력 입력도 없으면 WARNING),
         PENDING_OFF_REQUESTS(확정하지 않은 희망 오프가 있으면 WARNING. 자동배치에서 선호로만 반영).
+        NIGHT_DEDICATED(A18b, 알림만): 이 달을 덮는 취소되지 않은 전담 기간이 있는 편성 가능 간호사 수를 Night 정책의 전담 인원과 비교한다.
+        기록 0명(정책 인원 > 0)·부족·초과이면 WARNING이고, 근무 형태가 NIGHT_ONLY인데 이 달 전담 기간이 없는 간호사가 있으면 WARNING이며 missing에 그 간호사 id를 담는다.
+        정책 인원이 0이고 그런 간호사가 없거나, 인원이 정확히 맞으면 COMPLETE. Night 진단(night-diagnostics)과 같은 기준으로 센다.
         seniorCoverage는 팀별 선임 필수 칸 수요와 가용 선임 공급을 근무 종류별(shiftKind)과 팀 전체(shiftKind=null)로 비교한다.
         가용 선임은 그 팀의 편성 가능한 선임 자격자 중 근무 형태가 그 종류를 허용하는 사람이다. 팀 간 지원 허용은 공급에 넣지 않는다.
         배치 규칙과 같게, 한 간호사는 시간이 겹치지 않는(반열린 구간) 여러 칸을 같은 날 맡을 수 있고 연속근무 상한은 근무일 수로 센다.
@@ -3272,6 +3316,31 @@ paths:
         선임 부족 등 알림 항목은 생성을 막지 않는다.
         작업이 대기하는 동안 필수 항목이 사라지면(예: 마지막 편성 대상 간호사 비활성화) 실행 단계에서 병동 잠금 아래 다시 검사해
         작업을 FAILED로 끝내고(diagnostics에 SETUP_<항목 키>) 기존 배정을 지우지 않는다.
+        A19a: 배치는 서비스와 분리된 결정적 엔진(HEURISTIC_V3, A19b부터)이 한다. 같은 근무표 revision·정책 revision·설정이면 같은 결과다.
+        1단계는 날짜·시작 시각·선임 칸 우선 순서의 탐욕 배치이고, 후보 간호사는 다음 순서로 고른다(A19b 소프트 목표).
+        팀 소속 우선, 미확정 희망 오프는 뒤로, Night는 Night 전담(그 달 전담 기간이 있거나 근무 형태 NIGHT_ONLY) 먼저·Day/Evening은 전담 아닌 간호사 먼저,
+        이 근무로 월 목표시간을 넘는 간호사는 뒤로, 같은 날·근무 유형·팀 근무조에 아직 없는 경력층(팀 수동 순서의 상위 절반/하위 절반) 먼저,
+        주말·공휴일 칸은 주말 근무가 적은 순, 목표시간까지 남은 시간이 많은 순, 배정 수·Night 수 적은 순이다.
+        경력층은 관리자가 팀 안에서 정한 수동 순서로 나누며 병원 입사 연월은 순서를 정하지 않은 간호사끼리만 가른다(결정 사항 12).
+        목표시간은 A13 계산과 같다(휴가·반차·관리자 SOF·전월 말일 Night 인정 포함, 다음 달로 넘어가는 근무 시간은 제외). SOF를 제안받을 간호사는
+        SOF Night 기준에 닿는 순간 그 SOF 인정 시간을 미리 더해 계산하되, SOF가 실제로 인정될 수 있는 날(목표 일수에 들고 휴가·반차·휴식일·확정 희망 오프·근무가 없는 날) 수만큼만 더한다. 목표시간 비교는 후보를 배치한 뒤의 인정시간으로 하며,
+        Night 전담 Night 환산시간은 근무 유형의 기본 환산이 0분이어도 적용한다(다음 달 귀속 근무만 0분).
+        소프트 목표는 후보 순서만 바꾸며 필수 규칙은 그대로다.
+        배치 뒤, 그 달 Night가 병동 SOF 기준 이상인 일반 간호사 중 관리자가 SOF를 하나도 넣지 않은 간호사에게 SOF를 제안 배치한다(결정 사항 16).
+        근무·휴식일·승인 휴가/반차·확정 희망 오프가 없는 날 중 목표 일수에 드는 날, Night 다음 날, 이른 날 순으로 고르며
+        휴식일 목록에서 suggested=true로 보인다. 다시 생성하면 이전 제안 SOF는 지우고 새로 제안하되, 남는 배정(고정 근무,
+        인접 공개 월 근무)이 필수 규칙(연속근무 상한 등)을 지키는 데 필요한 제안 SOF는 남기고, 남긴 제안 SOF 수만큼 뺀 나머지 SOF 일수만 새로 제안한다. SOF 기준은 Night 배정 횟수로 센다(같은 날 Night 두 번은 2회).
+        진단에는 SOF_SUGGESTED(날짜별), SOF_NOT_SUGGESTED, 팀 하위 절반으로만 이뤄진 근무조가 있는 날의 CAREER_MIX_UNMET,
+        월 최소 Night에 못 미친 Night 전담 간호사가 있으면 DEDICATED_NIGHT_SHORTFALL이 SOFT로 더해진다.
+        2단계 국소 개선은 빈 칸마다 "이미 배치된 간호사 한 명을 빈 칸으로 옮기고 그가 비운 칸을 다른 간호사로 채우는" 교환을 찾아
+        채운 칸 수가 늘 때만 적용한다. 그래서 1단계보다 적게 채우는 일은 없다. 모든 배치는 수동 배정과 같은 필수 규칙 판정을 거친다.
+        접수 때 근무표 revision과 병동 정책 revision, 편성 입력(편성 대상 간호사의 활성·팀·선임·자격·근무 형태·팀 순서·경력 시작 연월, 확정 희망 오프와 마감 전 제출 희망 오프, 그 달 팀 간 지원 허용, 인접 월 게시 근무표, 그 달 Night 전담 기간, 목표시간 달력의 휴무일)의 지문을 기록한다.
+        지문은 편성이 실제로 읽는 조회와 같은 조건으로 만들고, 목록 경계를 보존하는 JSON으로 직렬화한다. 그래서 편성에 반영되지 않는 마감 후 희망 오프는 대기 작업을 중단시키지 않는다.
+        실행 단계에서 어느 하나라도 바뀌었으면 배정을 바꾸지 않고 FAILED로 끝난다(diagnostics에 STALE_ROSTER_REVISION, STALE_POLICY_REVISION 또는 STALE_GENERATION_INPUT).
+        제한 시간은 배치를 마친 직후에도 다시 확인해, 그때 넘었으면 모든 칸을 채웠어도 TIMED_OUT으로 기록한다.
+        제한 시간과 취소는 이전 제안 SOF를 다시 확인하는 단계부터 적용한다. 배치를 시작하기 전에(또는 한 칸도 배치하기 전에) 제한 시간이 지나면
+        기존 배정과 휴식일을 그대로 두고 resultRosterRevision 없이 TIMED_OUT으로 끝난다(diagnostics에 TIME_LIMIT_REACHED).
+        목표시간 달력(공휴일 포함)은 실행 단계에서 한 번만 읽어 입력 지문 확인과 배치에 함께 쓴다.
       x-required-role: WARD_ADMIN
       parameters:
         - $ref: '#/components/parameters/IfMatch'
@@ -3524,6 +3593,121 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublishedPersonalCalendar'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /wards/{wardId}/published-rosters/history:
+    parameters:
+      - $ref: '#/components/parameters/WardId'
+    get:
+      tags: [Published calendars]
+      operationId: getPublishedRosterHistory
+      summary: 월 공개 이력 (A17)
+      description: |
+        그 달에 공개됐던 근무표 revision을 최근 것부터(공개 시각, 같으면 revision 순) 돌려준다. current=true가 지금 효력이 있는 공개본이다.
+        초안과 근무 내용은 포함하지 않는다. 병동 구성원이면 조회할 수 있고, 공개 이력이 없으면 빈 목록이다.
+      x-required-role: WARD_MEMBER
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\\d{4}-(0[1-9]|1[0-2])$'
+            example: '2026-11'
+      responses:
+        '200':
+          description: 월 공개 이력 (A17)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedRevisionHistory'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /wards/{wardId}/published-rosters/changes:
+    parameters:
+      - $ref: '#/components/parameters/WardId'
+    get:
+      tags: [Published calendars]
+      operationId: getPublishedWardChanges
+      summary: 직전 공개본과 병동 전체 비교 (A17)
+      description: |
+        지금 공개본과 바로 앞 공개본만 비교한다(결정 사항 17). 공개 순서는 공개 시각, 같으면 revision으로 정한다.
+        배정 간호사나 그 근무의 코드·시작/종료 시각이 달라진 근무(날짜·근무 유형별)만 돌려주며
+        before·after에는 그 근무의 전후 간호사 전체가 들어간다. 공개본끼리만 비교하고 초안, 승인 부재와 사유, 휴식일은 응답하지 않는다.
+        첫 공개라 비교할 앞 공개본이 없으면 previousRevision은 null이고 changes는 비어 있다. 공개본이 없으면 404 PUBLISHED_ROSTER_NOT_FOUND.
+        병동 전체 보기 권한이 필요하다.
+      x-required-role: WARD_MEMBER
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\\d{4}-(0[1-9]|1[0-2])$'
+            example: '2026-11'
+      responses:
+        '200':
+          description: 직전 공개본과 병동 전체 비교 (A17)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedWardChanges'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /wards/{wardId}/published-rosters/mine/changes:
+    parameters:
+      - $ref: '#/components/parameters/WardId'
+    get:
+      tags: [Published calendars]
+      operationId: getMyPublishedChanges
+      summary: 직전 공개본과 본인 일정 비교 (A17)
+      description: |
+        로그인한 간호사 본인의 근무(근무 코드·시작/종료 시각)가 달라진 날만 돌려준다. 날짜마다 앞 공개본(before)과 지금 공개본(after)의 본인 근무가 들어간다.
+        비교 기준과 비노출 항목은 병동 전체 비교와 같다. 간호사 기록과 연결되지 않은 계정은 NURSE_IDENTITY_REQUIRED.
+      x-required-role: WARD_MEMBER
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\\d{4}-(0[1-9]|1[0-2])$'
+            example: '2026-11'
+      responses:
+        '200':
+          description: 직전 공개본과 본인 일정 비교 (A17)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedPersonalChanges'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5357,7 +5541,7 @@ components:
         key:
           type: string
           enum: [SHIFT_TYPES, STAFF, TEAM_SENIORS, WORK_RULES, OFF_REQUEST_POLICY, TARGET_HOURS,
-            REQUIREMENTS, HOLIDAY_CALENDAR, PENDING_OFF_REQUESTS]
+            REQUIREMENTS, HOLIDAY_CALENDAR, PENDING_OFF_REQUESTS, NIGHT_POLICY, NIGHT_DEDICATED]
         status:
           type: string
           enum: [COMPLETE, DEFAULT, WARNING, MISSING]
@@ -5369,7 +5553,7 @@ components:
           description: 화면 표시용 한 줄 요약. 개인 정보와 부재 사유를 담지 않는다.
         missing:
           type: array
-          description: 빠진 대상. SHIFT_TYPES는 근무 종류, STAFF는 팀 미지정 간호사 id, TEAM_SENIORS는 팀 id.
+          description: 빠진 대상. SHIFT_TYPES는 근무 종류, STAFF는 팀 미지정 간호사 id, TEAM_SENIORS는 팀 id, NIGHT_DEDICATED는 전담 기간이 없는 NIGHT_ONLY 간호사 id.
           items:
             type: string
     WardSetupReadiness:
@@ -5495,6 +5679,11 @@ components:
         kind:
           type: string
           enum: [OF, SOF]
+        suggested:
+          type: boolean
+          description: |
+            A19b. 응답에서 true면 관리자가 SOF를 넣지 않아 자동배치가 제안 배치한 SOF다. 다음 자동배치가 다시 제안한다.
+            요청에서 보낸 값은 무시하며, 같은 간호사·날짜·종류로 그대로 저장하면 제안 표시가 유지된다.
     RosterRestDays:
       type: object
       additionalProperties: false
@@ -5518,6 +5707,7 @@ components:
             CROSS_TEAM_NOT_ALLOWED이며 모두 HARD이다.
             관리자가 확정한 희망 오프 날짜의 배치는 CONFIRMED_OFF_REQUEST(HARD)이다.
             자동배치가 직접 배정하면서 미확정 희망 오프를 지키지 못한 날짜는 날짜별 건수와 함께 OFF_REQUEST_NOT_HONORED(SOFT)로 알린다. 고정 배치는 제외한다.
+            A19b 자동배치는 SOF_SUGGESTED, SOF_NOT_SUGGESTED, CAREER_MIX_UNMET, DEDICATED_NIGHT_SHORTFALL(모두 SOFT)을 더한다.
         severity:
           type: string
           enum: [HARD, SOFT]
@@ -5566,12 +5756,82 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RuleDiagnostic'
+        sourcePolicyRevision:
+          type: [integer, 'null']
+          description: |
+            A19a. 작업을 접수할 때의 병동 정책 revision. 실행 단계에서 정책 revision이 달라졌으면 배정을 바꾸지 않고
+            FAILED(diagnostics에 STALE_POLICY_REVISION)로 끝난다. A19a 이전에 만든 작업은 null이다.
+        engine:
+          type: [string, 'null']
+          description: |
+            A19a. 배치에 쓴 엔진 이름. HEURISTIC_V2는 결정적 휴리스틱(날짜순 탐욕 배치 뒤 국소 개선)이며 같은 입력이면 같은 결과를 낸다.
+            HEURISTIC_V3(A19b)는 여기에 소프트 목표(목표시간·Night 전담·경력 분산·주말 균등)와 SOF 제안을 더한다. 이전 작업은 기록된 이름을 그대로 보인다.
+            A19a 이전 작업이나 배치 전에 끝난 작업(대기·실행 중·FAILED·CANCELLED)은 null이다.
+          enum: [HEURISTIC_V2, HEURISTIC_V3, null]
+        unfilledSlots:
+          type: array
+          description: |
+            A19a. 자동배치가 끝난 뒤 비어 있는 칸마다 원인 진단. 끝난 작업(COMPLETED·PARTIAL·TIMED_OUT)만 채우고, 그 밖에는 빈 배열이다.
+            관리자 전용 응답이며 간호사 이름·부재 사유는 담지 않고 원인별 간호사 수만 준다. 날짜·시작 시각·칸 id 순이다.
+          items:
+            $ref: '#/components/schemas/GenerationUnfilledSlot'
         createdAt:
           type: string
           format: date-time
         finishedAt:
           type: string
           format: date-time
+    GenerationUnfilledSlot:
+      type: object
+      required: [slotId, date, shiftTypeId, shiftCode, seniorRequired, candidateCount, reason, message, blockers]
+      properties:
+        slotId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        shiftTypeId:
+          type: string
+          format: uuid
+        shiftCode:
+          type: string
+        teamId:
+          type: [string, 'null']
+          format: uuid
+        seniorRequired:
+          type: boolean
+        candidateCount:
+          type: integer
+          minimum: 0
+          description: 이 칸을 검토한 편성 가능 간호사 수(활성·편성 대상 전원).
+        reason:
+          type: string
+          description: |
+            대표 원인. blockers에서 간호사 수가 가장 많은 코드이며 같으면 아래 순서가 앞선 코드다.
+            NO_ACTIVE_NURSES(편성 가능 간호사 0명), NOT_ATTEMPTED(제한 시간·취소로 검토하지 못함), QUALIFICATION_MISSING, SENIOR_REQUIRED,
+            CROSS_TEAM_NOT_ALLOWED, SHIFT_KIND_NOT_ALLOWED, APPROVED_LEAVE_OVERLAP, APPROVED_HALF_DAY_OVERLAP, CONFIRMED_OFF_REQUEST,
+            REST_DAY_ASSIGNMENT_CONFLICT, SHIFT_TIME_OVERLAP, REST_AFTER_NIGHT, REST_AFTER_EVENING, CONSECUTIVE_WORK_LIMIT.
+            SHIFT_TIME_OVERLAP·REST_AFTER_*·CONSECUTIVE_WORK_LIMIT은 다른 칸 배치 때문에 막힌 경우다. 앞으로 코드가 늘 수 있다.
+        message:
+          type: string
+          description: 대표 원인의 화면용 한 줄 설명.
+        blockers:
+          type: array
+          description: |
+            간호사별로 이 칸을 막은 필수 규칙 코드를 세었다. 한 간호사가 여러 규칙에 걸리면 각 코드에 한 번씩 센다.
+            배치 판정(수동 배정·검증·확정)과 같은 규칙으로 판정한다. 간호사 수 내림차순, 같으면 reason 설명의 순서다.
+          items:
+            $ref: '#/components/schemas/GenerationBlocker'
+    GenerationBlocker:
+      type: object
+      required: [code, nurseCount]
+      properties:
+        code:
+          type: string
+        nurseCount:
+          type: integer
+          minimum: 1
     ConfirmRosterRequest:
       type: object
       additionalProperties: false
@@ -5736,6 +5996,194 @@ components:
         endsAt:
           type: string
           format: date-time
+    PublishedRevisionHistory:
+      type: object
+      required: [wardId, month, items]
+      properties:
+        wardId:
+          type: string
+          format: uuid
+        month:
+          type: string
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])$'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublishedRevision'
+    PublishedRevision:
+      type: object
+      required: [revision, publishedAt, current]
+      properties:
+        revision:
+          type: integer
+        publishedAt:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+          description: 지금 효력이 있는 공개본이면 true
+    ChangeNurse:
+      type: object
+      required: [nurseId]
+      properties:
+        nurseId:
+          type: string
+          format: uuid
+        displayName:
+          type: [string, 'null']
+    ShiftChange:
+      type: object
+      required: [date, shiftTypeId, shiftCode, before, after]
+      properties:
+        date:
+          type: string
+          format: date
+        shiftTypeId:
+          type: string
+          format: uuid
+        shiftCode:
+          type: string
+        before:
+          type: array
+          description: 비교 기준(앞 공개본 또는 초안의 원본 공개본)에서 이 근무를 맡은 간호사 전체와 그때의 코드·시각
+          items:
+            $ref: '#/components/schemas/ShiftAssignee'
+        after:
+          type: array
+          description: 지금(새 공개본 또는 수정 초안) 이 근무를 맡은 간호사 전체와 지금의 코드·시각
+          items:
+            $ref: '#/components/schemas/ShiftAssignee'
+    ShiftAssignee:
+      type: object
+      required: [nurseId, shiftCode, startsAt, endsAt]
+      properties:
+        nurseId:
+          type: string
+          format: uuid
+        displayName:
+          type: [string, 'null']
+        shiftCode:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+    PublishedWardChanges:
+      type: object
+      required: [wardId, month, timeZone, revision, changedDates, changes]
+      properties:
+        wardId:
+          type: string
+          format: uuid
+        month:
+          type: string
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])$'
+        timeZone:
+          type: string
+        revision:
+          type: integer
+        previousRevision:
+          type: [integer, 'null']
+        changedDates:
+          type: array
+          items:
+            type: string
+            format: date
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftChange'
+    PersonalChange:
+      type: object
+      required: [date, before, after]
+      properties:
+        date:
+          type: string
+          format: date
+        before:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonalAssignment'
+        after:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonalAssignment'
+    PublishedPersonalChanges:
+      type: object
+      required: [wardId, month, timeZone, revision, changes]
+      properties:
+        wardId:
+          type: string
+          format: uuid
+        month:
+          type: string
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])$'
+        timeZone:
+          type: string
+        revision:
+          type: integer
+        previousRevision:
+          type: [integer, 'null']
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonalChange'
+    AffectedAssignment:
+      type: object
+      required: [slotId, date, shiftTypeId, shiftCode, nurseId, violations]
+      properties:
+        slotId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        shiftTypeId:
+          type: string
+          format: uuid
+        shiftCode:
+          type: string
+        nurseId:
+          type: string
+          format: uuid
+        displayName:
+          type: [string, 'null']
+        violations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleDiagnostic'
+    DraftChanges:
+      type: object
+      required: [rosterId, revision, changedDates, affectedNurses, changes, affectedAssignments]
+      properties:
+        rosterId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+        baseRevision:
+          type: [integer, 'null']
+          description: 수정 초안이 복사해 온 공개본의 revision. 비교할 공개본이 없으면 null
+        changedDates:
+          type: array
+          items:
+            type: string
+            format: date
+        affectedNurses:
+          type: array
+          description: 배정이 달라졌거나 지금 규칙에 어긋나는 배정이 있는 간호사
+          items:
+            $ref: '#/components/schemas/ChangeNurse'
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftChange'
+        affectedAssignments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AffectedAssignment'
     HospitalSearchPage:
       type: object
       required: [items, page, size, totalCount, attribution]

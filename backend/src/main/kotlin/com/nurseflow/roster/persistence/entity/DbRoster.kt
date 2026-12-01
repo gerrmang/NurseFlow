@@ -14,4 +14,8 @@ data class DbRoster(
     val publishedAt: Instant?,
     val confirmedBy: String?,
     val needsRevalidation: Boolean = false,
+    /** A17: the published roster a revision draft was copied from; null for a first draft and older rows. */
+    val baseRosterId: UUID? = null,
+    /** True only for the month's published roster in force. */
+    val active: Boolean = false,
 )

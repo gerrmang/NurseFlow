@@ -45,7 +45,14 @@ internal fun com.nurseflow.roster.application.model.AssignmentValidation.toRespo
     AssignmentValidation(allowed, hardViolations.map { it.toResponse() }, softWarnings.map { it.toResponse() }, rosterRevision)
 internal fun com.nurseflow.roster.application.model.GenerationJob.toResponse() =
     GenerationJob(jobId, rosterId, status, sourceRosterRevision, createdAt, progressPercent,
-        resultRosterRevision, staffing?.toResponse(), diagnostics.map { it.toResponse() }, finishedAt)
+        resultRosterRevision, staffing?.toResponse(), diagnostics.map { it.toResponse() }, finishedAt,
+        sourcePolicyRevision, engine,
+        unfilledSlots.map {
+            com.nurseflow.roster.api.dto.response.GenerationUnfilledSlot(
+                it.slotId, it.date, it.shiftTypeId, it.shiftCode, it.teamId, it.seniorRequired, it.candidateCount,
+                it.reason, it.message, it.blockers.map { b -> com.nurseflow.roster.api.dto.response.GenerationBlocker(b.code, b.nurseCount) },
+            )
+        })
 internal fun com.nurseflow.roster.application.model.PublishedWardCalendar.toResponse() =
     PublishedWardCalendar(wardId, month, revision, timeZone, staffing.toResponse(), slots.map { it.toResponse() })
 internal fun com.nurseflow.roster.application.model.PersonalAssignment.toResponse() =

@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS roster_rest_days (
     kind VARCHAR(3) NOT NULL CHECK (kind IN ('OF','SOF')),
     PRIMARY KEY (roster_id, nurse_id, rest_date)
 );
+-- A19b: an SOF that automatic placement suggested because the admin had entered none that month.
+ALTER TABLE roster_rest_days ADD COLUMN IF NOT EXISTS suggested BOOLEAN DEFAULT FALSE NOT NULL;
 
 -- A12: preferred days off. Ward-scoped (not per draft) so every draft and generation of the month reads them.
 -- Only CONFIRMED rows block assignment; SUBMITTED rows are preferences. Decided or withdrawn rows stay as history.
@@ -141,6 +143,12 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
     finished_at VARCHAR(40)
 );
 CREATE INDEX IF NOT EXISTS ix_generation_jobs_roster ON generation_jobs(roster_id, status);
+-- A19a: ward policy revision when the job was accepted, the engine that placed it, and per-slot unfilled causes.
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS source_policy_revision INT;
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS engine VARCHAR(40);
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS unfilled_json CLOB;
+-- A19a: fingerprint of the generation input that does not move the draft revision (nurses, off requests, neighbours).
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS source_input_hash VARCHAR(64);
 
 -- ── Identity: Kakao OIDC users and NurseFlow sessions ──
 CREATE TABLE IF NOT EXISTS users (
@@ -301,6 +309,8 @@ CREATE TABLE IF NOT EXISTS ward_policy_revisions (
 
 -- A8: set on DRAFT rosters whose shift types changed after their slots were created.
 ALTER TABLE rosters ADD COLUMN IF NOT EXISTS needs_revalidation BOOLEAN DEFAULT FALSE NOT NULL;
+-- A17: the published roster a revision draft was copied from.
+ALTER TABLE rosters ADD COLUMN IF NOT EXISTS base_roster_id UUID;
 
 -- A8: a slot keeps the code and kind of its shift type as created, like its start and end, so editing the type
 -- never rewrites a published roster or the rest rules checked against it. DRAFT slots follow type edits.

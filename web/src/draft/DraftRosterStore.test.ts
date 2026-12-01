@@ -1,0 +1,266 @@
+import { json } from '../test/fakeAuthServer'
+import { WARD_1 } from '../test/fakeInvitationBackend'
+import { FakeDraftServer } from '../test/draftFixtures'
+import { createDraftApi } from './draftApi'
+import { DraftRosterStore } from './DraftRosterStore'
+
+const MONTH = '2026-12'
+function setup(options: { roles?: string[]; draft?: boolean } = {}) {
+  const server = new FakeDraftServer(MONTH)
+  if (options.draft !== false) server.draft()
+  const fetch = async (path: string, init?: RequestInit) => (await server.handle(path, init)) ?? json(404, { code: 'NOT_FOUND' })
+  const wards = { getWards: vi.fn(async () => ({ items: [{ ...WARD_1, roles: options.roles ?? ['WARD_ADMIN'], canViewWardCalendar: true }] })) } as never
+  const timers: (() => void)[] = []
+  let n = 0
+  const store = new DraftRosterStore(WARD_1.wardId, createDraftApi(fetch, WARD_1.wardId), wards, {
+    now: new Date('2026-11-15T00:00:00Z'), key: () => `key-${++n}`, setTimer: fn => { timers.push(fn); return timers.length }, clearTimer: () => undefined,
+  })
+  return { server, store, timers, writes: () => server.requests.filter(r => r.method !== 'GET' && !r.path.endsWith('/validate')) }
+}
+
+it('creates a missing draft once with an idempotency key and loads it', async () => {
+  const { server, store, writes } = setup({ draft: false })
+  await store.reload()
+  expect(store.getSnapshot()).toMatchObject({ month: MONTH, noDraft: true, roster: null })
+  expect(await store.createDraft()).toBe(true)
+  expect(writes()).toHaveLength(1)
+  expect(writes()[0]!.headers['idempotency-key']).toBe('key-1')
+  expect(store.getSnapshot().roster?.value.rosterId).toBe(server.roster!.rosterId)
+  expect(store.getSnapshot().notice).toContain('초안을 만들었어요')
+})
+
+it('runs generation with If-Match, locks editing while polling and reloads the result', async () => {
+  const { server, store, timers } = setup()
+  await store.reload()
+  expect(await store.startGeneration(true)).toBe(true)
+  const start = server.requests.find(r => r.path.endsWith('/generation-jobs'))!
+  expect(start.headers['if-match']).toBe('"roster-r-1-r1"')
+  expect(start.body).toEqual({ preserveLockedAssignments: true })
+  expect(store.running).toBe(true)
+  expect(store.locked).toBe(true)
+  expect(await store.assign('n-1')).toBe(false)
+  server.job = { ...server.job!, status: 'RUNNING', progressPercent: 40 }
+  await store.pollOnce()
+  expect(store.getSnapshot().job?.progressPercent).toBe(40)
+  server.completeJob()
+  timers.length = 0
+  await store.pollOnce()
+  await vi.waitFor(() => expect(store.getSnapshot().roster?.value.revision).toBe(2))
+  expect(store.running).toBe(false)
+  expect(store.getSnapshot().notice).toContain('자동배치가 끝났어요. 필요 2 · 배정 2 · 미충원 0')
+})
+
+it('keeps the review items of a finished job, such as suggested SOF days, until the next start or month', async () => {
+  const { server, store, timers } = setup()
+  await store.reload()
+  await store.startGeneration(true)
+  server.completeJob([
+    { code: 'SOF_SUGGESTED', severity: 'SOFT', message: 'Night가 많은 간호사 1명의 SOF를 제안 배치했습니다.', affectedDate: '2026-12-03' },
+    { code: 'CAREER_MIX_UNMET', severity: 'SOFT', message: '팀 순서상 하위 절반 간호사로만 구성된 근무가 1개 있습니다.', affectedDate: '2026-12-05' },
+  ])
+  timers.length = 0
+  await store.pollOnce()
+  await vi.waitFor(() => expect(store.getSnapshot().review.map(d => d.code)).toEqual(['SOF_SUGGESTED', 'CAREER_MIX_UNMET']))
+  expect(store.getSnapshot().violations).toEqual([])
+  expect(store.getSnapshot().error).toBe(false)
+  store.selectSlot(server.roster!.slots[0]!.slotId)
+  expect(store.getSnapshot().review).toHaveLength(2)
+  store.selectMonth('2027-01')
+  expect(store.getSnapshot().review).toEqual([])
+})
+
+it('says the draft is unchanged when the time limit ran out before placement started', async () => {
+  const { server, store, timers } = setup()
+  await store.reload()
+  await store.startGeneration(false)
+  server.job = {
+    ...server.job!, status: 'TIMED_OUT', progressPercent: 100, resultRosterRevision: undefined, staffing: undefined,
+    diagnostics: [{ code: 'TIME_LIMIT_REACHED', severity: 'SOFT', message: '제한 시간 안에 배치를 시작하지 못해 근무표를 바꾸지 않았습니다.' }],
+  }
+  timers.length = 0
+  await store.pollOnce()
+  await vi.waitFor(() => expect(store.getSnapshot().notice).toContain('기존 배정은 바뀌지 않았어요'))
+  expect(store.getSnapshot().review).toEqual([])
+  expect(store.getSnapshot().roster?.value.revision).toBe(1)
+})
+
+it('cancels a running job and keeps existing assignments', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  await store.startGeneration(false)
+  expect(await store.cancelGeneration()).toBe(true)
+  expect(server.requests.find(r => r.path.endsWith('/cancel'))!.headers['idempotency-key']).toBeTruthy()
+  await vi.waitFor(() => expect(store.getSnapshot().notice).toContain('자동배치를 취소했어요'))
+  expect(store.running).toBe(false)
+})
+
+it('reads the result when the job already finished before cancel', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  await store.startGeneration(true)
+  server.completeJob()
+  expect(await store.cancelGeneration()).toBe(false)
+  await vi.waitFor(() => expect(store.getSnapshot().notice).toContain('자동배치가 끝났어요'))
+})
+
+it('shows setup diagnostics when generation is refused as SETUP_INCOMPLETE', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  server.failures.push({ match: '/generation-jobs', status: 422, body: { code: 'SETUP_INCOMPLETE', ruleViolations: [{ code: 'SETUP_STAFF', severity: 'HARD', message: '편성 가능한 간호사가 없습니다.' }] } })
+  expect(await store.startGeneration(true)).toBe(false)
+  expect(store.getSnapshot().notice).toContain('필수 설정이 빠져')
+  expect(store.getSnapshot().violations.map(v => v.code)).toEqual(['SETUP_STAFF'])
+  expect(store.getSnapshot().uncertain).toBe(false)
+})
+
+it('lists candidates from server validation with blocked reasons, allowed first', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  store.selectSlot('s-1')
+  await vi.waitFor(() => expect(store.getSnapshot().candidates).not.toBeNull())
+  const items = store.getSnapshot().candidates!.items
+  expect(items.map(c => [c.nurseId, c.allowed])).toEqual([['n-1', true], ['n-2', false]])
+  expect(items[1]!.hard[0]!.message).toContain('Night 다음 날')
+  // Ineligible nurses are not asked about.
+  expect(server.requests.filter(r => r.path.endsWith('/validate')).map(r => (r.body as { nurseId: string }).nurseId).sort()).toEqual(['n-1', 'n-2'])
+})
+
+it('assigns, locks and unassigns with the latest ETag each time', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  store.selectSlot('s-1')
+  expect(await store.assign('n-1')).toBe(true)
+  expect(server.roster!.slots[0]!.assignment).toMatchObject({ nurseId: 'n-1', locked: false })
+  expect(await store.toggleLock()).toBe(true)
+  expect(server.roster!.slots[0]!.assignment?.locked).toBe(true)
+  expect(await store.unassign()).toBe(true)
+  expect(server.roster!.slots[0]!.assignment).toBeNull()
+  const ifMatch = server.requests.filter(r => r.path.includes('/slots/')).map(r => r.headers['if-match'])
+  expect(ifMatch).toEqual(['"roster-r-1-r1"', '"roster-r-1-r2"', '"roster-r-1-r3"'])
+})
+
+it('on a revision conflict reloads the roster, sends nothing again and waits for acknowledgement', async () => {
+  const { server, store, writes } = setup()
+  await store.reload()
+  store.selectSlot('s-2')
+  server.bump() // another admin saved first
+  expect(await store.assign('n-1')).toBe(false)
+  expect(writes()).toHaveLength(1)
+  const state = store.getSnapshot()
+  expect(state.conflict).toBe(true)
+  expect(state.notice).toContain('다른 관리자나 자동배치가 근무표를 먼저 바꿨어요')
+  expect(state.roster?.value.revision).toBe(2)
+  expect(await store.assign('n-1')).toBe(false)
+  expect(writes()).toHaveLength(1)
+  store.acknowledge()
+  expect(await store.assign('n-1')).toBe(true)
+  expect(writes().at(-1)!.headers['if-match']).toBe('"roster-r-1-r2"')
+})
+
+it('reports rule violations from the server on assign', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  store.selectSlot('s-1')
+  expect(await store.assign('n-2')).toBe(false)
+  expect(store.getSnapshot().violations[0]!.message).toContain('Night 다음 날')
+  expect(server.roster!.slots[0]!.assignment).toBeNull()
+})
+
+it('marks an unknown outcome as uncertain and blocks edits until checked', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  store.selectSlot('s-1')
+  server.failures.push({ match: '/slots/', status: 503, body: { code: 'INTERNAL_ERROR' } })
+  expect(await store.assign('n-1')).toBe(false)
+  expect(store.getSnapshot().uncertain).toBe(true)
+  expect(store.locked).toBe(true)
+  store.acknowledge()
+  expect(store.locked).toBe(false)
+})
+
+it('refuses non-admins without loading drafts', async () => {
+  const { server, store } = setup({ roles: ['WARD_MEMBER'] })
+  await store.reload()
+  expect(store.getSnapshot().notice).toBe('초안 편집은 병동 관리자만 할 수 있어요.')
+  expect(server.requests).toHaveLength(0)
+})
+
+it('keeps a lost generation start locked and recovers the job by resending the same request', async () => {
+  const { server, store, writes } = setup()
+  await store.reload()
+  // The server registers the job, then the response is lost.
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    const res = await handle(input, init)
+    if (input.endsWith('/generation-jobs') && init?.method === 'POST') { server.handle = handle; throw new TypeError('network') }
+    return res
+  }
+  expect(await store.startGeneration(true)).toBe(false)
+  expect(store.getSnapshot().pendingStart).not.toBeNull()
+  store.acknowledge()
+  expect(store.locked).toBe(true)
+  expect(await store.assign('n-1')).toBe(false)
+  expect(await store.recoverGeneration()).toBe(true)
+  const starts = writes().filter(r => r.path.endsWith('/generation-jobs'))
+  expect(starts).toHaveLength(2)
+  expect(starts[1]!.headers['idempotency-key']).toBe(starts[0]!.headers['idempotency-key'])
+  expect(starts[1]!.headers['if-match']).toBe(starts[0]!.headers['if-match'])
+  expect(starts[1]!.body).toEqual(starts[0]!.body)
+  expect(store.getSnapshot().job?.jobId).toBe('j-1')
+  expect(store.getSnapshot().pendingStart).toBeNull()
+  expect(store.running).toBe(true)
+})
+
+it('ignores a late RUNNING poll after the job is known to have finished', async () => {
+  const { server, store } = setup()
+  await store.reload()
+  await store.startGeneration(true)
+  server.job = { ...server.job!, status: 'RUNNING', progressPercent: 50 }
+  let release!: () => void
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    if (input.includes('/generation-jobs/j-1') && !input.endsWith('/cancel')) {
+      const snapshot = json(200, { ...server.job! })
+      await new Promise<void>(r => { release = r })
+      return snapshot
+    }
+    return handle(input, init)
+  }
+  const poll = store.pollOnce()
+  server.handle = handle
+  server.completeJob()
+  expect(await store.cancelGeneration()).toBe(false)
+  await vi.waitFor(() => expect(store.getSnapshot().job?.status).toBe('COMPLETED'))
+  release()
+  await poll
+  expect(store.getSnapshot().job?.status).toBe('COMPLETED')
+  expect(store.running).toBe(false)
+})
+
+it('keeps polling after a non-terminal cancel answer supersedes an in-flight poll', async () => {
+  const { server, store, timers } = setup()
+  await store.reload()
+  await store.startGeneration(true)
+  timers.length = 0
+  server.job = { ...server.job!, status: 'RUNNING', progressPercent: 30 }
+  let release!: () => void
+  const handle = server.handle
+  server.handle = async (input, init) => {
+    if (input.includes('/generation-jobs/j-1') && !input.endsWith('/cancel')) {
+      const snapshot = json(200, { ...server.job! })
+      await new Promise<void>(r => { release = r })
+      return snapshot
+    }
+    if (input.endsWith('/cancel')) return json(202, { ...server.job!, status: 'RUNNING' }) // cancel signal stored only
+    return handle(input, init)
+  }
+  const poll = store.pollOnce()
+  expect(await store.cancelGeneration()).toBe(true)
+  release(); await poll
+  server.handle = handle
+  server.job = { ...server.job!, status: 'CANCELLED', finishedAt: '2026-11-30T00:00:05Z' }
+  expect(timers.length).toBeGreaterThan(0)
+  timers.shift()!()
+  await vi.waitFor(() => expect(store.getSnapshot().job?.status).toBe('CANCELLED'))
+  expect(store.running).toBe(false)
+})

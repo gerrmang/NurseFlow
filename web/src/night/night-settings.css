@@ -1,0 +1,9 @@
+/* B7c Night policy and dedicated terms. Builds on the settings page tokens; phone first. */
+.night-page .night-cancelled { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; }
+.night-terms, .night-terms ul { margin: 0; padding: 0; list-style: none; }
+.night-terms > li { padding: 10px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.night-term { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0; font-size: 14px; }
+.night-term-cancelled { color: var(--muted); }
+.night-page .night-term .actions button { min-height: 36px; padding: 6px 12px; font-size: 12px; }
+.night-end { width: 100%; }
+.night-page .draft-badge { border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 700; background: #eef2f5; }

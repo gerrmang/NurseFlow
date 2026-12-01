@@ -46,12 +46,32 @@ class RosterJdbcRepository(
             Int::class.java, wardId, month,
         ) ?: 0) > 0
 
-    fun insertRoster(id: UUID, wardId: UUID, month: String) {
+    /**
+     * A17: a revision draft names the published roster it was copied from ([baseRosterId]) and starts above its
+     * revision, so the month's published revisions keep increasing.
+     */
+    fun insertRoster(id: UUID, wardId: UUID, month: String, revision: Int = 1, baseRosterId: UUID? = null) {
         jdbc.update(
-            "INSERT INTO rosters(roster_id,ward_id,roster_month,status,active,revision) VALUES(?,?,?,'DRAFT',FALSE,1)",
-            id, wardId, month,
+            "INSERT INTO rosters(roster_id,ward_id,roster_month,status,active,revision,base_roster_id) VALUES(?,?,?,'DRAFT',FALSE,?,?)",
+            id, wardId, month, revision, baseRosterId,
         )
     }
+
+    /**
+     * Every roster of the month ever published, the active one included, newest first. published_at is stored as
+     * Instant text, which drops zero fractions and so does not sort as time: it is ordered here as an instant, and
+     * a tie by the revision.
+     */
+    fun publishedHistory(wardId: UUID, month: String): List<DbRoster> = jdbc.query(
+        """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
+            WHERE r.ward_id=? AND r.roster_month=? AND r.status='PUBLISHED'""",
+        { rs, _ -> mapRoster(rs) }, wardId, month,
+    ).sortedWith(PUBLICATION_ORDER.reversed())
+
+    /** The highest revision any roster of the ward's month has reached, drafts and replaced publications included. */
+    fun maxRevision(wardId: UUID, month: String): Int = jdbc.queryForObject(
+        "SELECT COALESCE(MAX(revision),0) FROM rosters WHERE ward_id=? AND roster_month=?", Int::class.java, wardId, month,
+    ) ?: 0
 
     fun activePublished(wardId: UUID, month: String): DbRoster? = jdbc.query(
         """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
@@ -63,9 +83,16 @@ class RosterJdbcRepository(
         jdbc.update("UPDATE rosters SET active=FALSE WHERE ward_id=? AND roster_month=? AND active=TRUE", wardId, month)
     }
 
+    /**
+     * Publishes the draft above every revision its ward's month has had (its own included), so a draft opened before
+     * revision drafts started above the published roster (A17) cannot repeat a publication number. The caller holds
+     * the ward lock.
+     */
     fun publishRoster(rosterId: UUID, publishedAt: Instant, confirmedBy: String) {
         jdbc.update(
-            "UPDATE rosters SET status='PUBLISHED',active=TRUE,needs_revalidation=FALSE,revision=revision+1,published_at=?,confirmed_by=? WHERE roster_id=?",
+            """UPDATE rosters SET status='PUBLISHED',active=TRUE,needs_revalidation=FALSE,
+                    revision=(SELECT MAX(o.revision) FROM rosters o WHERE o.ward_id=rosters.ward_id AND o.roster_month=rosters.roster_month)+1,
+                    published_at=?,confirmed_by=? WHERE roster_id=?""",
             publishedAt.toString(), confirmedBy, rosterId,
         )
     }
@@ -79,12 +106,12 @@ class RosterJdbcRepository(
     }
 
     fun restDays(rosterId: UUID): List<RosterRestDay> = jdbc.query(
-        "SELECT nurse_id, rest_date, kind FROM roster_rest_days WHERE roster_id=? ORDER BY rest_date,nurse_id",
+        "SELECT nurse_id, rest_date, kind, suggested FROM roster_rest_days WHERE roster_id=? ORDER BY rest_date,nurse_id",
         { rs, _ -> mapRestDay(rs) }, rosterId,
     )
 
     fun adjacentPublishedRestDays(wardId: UUID, month: String): List<RosterRestDay> = jdbc.query(
-        """SELECT d.nurse_id,d.rest_date,d.kind FROM roster_rest_days d
+        """SELECT d.nurse_id,d.rest_date,d.kind,d.suggested FROM roster_rest_days d
             JOIN rosters r ON r.roster_id=d.roster_id
             WHERE r.ward_id=? AND r.active=TRUE AND r.status='PUBLISHED' AND r.roster_month<>?""",
         { rs, _ -> mapRestDay(rs) }, wardId, month,
@@ -92,8 +119,8 @@ class RosterJdbcRepository(
 
     fun copyRestDays(source: UUID, target: UUID) {
         jdbc.update(
-            """INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind)
-                SELECT ?,nurse_id,rest_date,kind FROM roster_rest_days WHERE roster_id=?""",
+            """INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested)
+                SELECT ?,nurse_id,rest_date,kind,suggested FROM roster_rest_days WHERE roster_id=?""",
             target, source,
         )
     }
@@ -101,9 +128,22 @@ class RosterJdbcRepository(
     fun replaceRestDays(rosterId: UUID, items: List<RosterRestDay>) {
         jdbc.update("DELETE FROM roster_rest_days WHERE roster_id=?", rosterId)
         if (items.isEmpty()) return
+        insertRestDays(rosterId, items)
+    }
+
+    fun insertRestDays(rosterId: UUID, items: List<RosterRestDay>) {
+        if (items.isEmpty()) return
         jdbc.batchUpdate(
-            "INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind) VALUES(?,?,?,?)",
-            items.map { arrayOf<Any>(rosterId, it.nurseId, java.sql.Date.valueOf(it.date), it.kind.name) },
+            "INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,?,?)",
+            items.map { arrayOf<Any>(rosterId, it.nurseId, java.sql.Date.valueOf(it.date), it.kind.name, it.suggested) },
+        )
+    }
+
+    fun deleteRestDays(rosterId: UUID, items: List<RosterRestDay>) {
+        if (items.isEmpty()) return
+        jdbc.batchUpdate(
+            "DELETE FROM roster_rest_days WHERE roster_id=? AND nurse_id=? AND rest_date=?",
+            items.map { arrayOf<Any>(rosterId, it.nurseId, java.sql.Date.valueOf(it.date)) },
         )
     }
 
@@ -127,6 +167,7 @@ class RosterJdbcRepository(
 
     private fun mapRestDay(rs: ResultSet) = RosterRestDay(
         uuid(rs, "nurse_id"), rs.getDate("rest_date").toLocalDate(), RestDayKind.valueOf(rs.getString("kind")),
+        rs.getBoolean("suggested"),
     )
 
     fun lockRoster(id: UUID) {
@@ -188,13 +229,14 @@ class RosterJdbcRepository(
         jdbc.update("DELETE FROM roster_slots WHERE roster_id=?", rosterId)
     }
 
-    fun insertSlot(rosterId: UUID, slot: NewSlot) {
+    /** Inserts a slot; a revision draft's copied slot (A17) also carries its nurse and lock. */
+    fun insertSlot(rosterId: UUID, slot: NewSlot, nurseId: UUID? = null, locked: Boolean = false) {
         jdbc.update(
-            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,required_qualifications,team_id,senior_required)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,required_qualifications,team_id,senior_required,nurse_id,locked)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             UUID.randomUUID(), rosterId, slot.date, slot.shiftTypeId, slot.shiftCode, slot.shiftKind.name,
             slot.startsAt.toString(), slot.endsAt.toString(),
-            mapper.writeValueAsString(slot.requiredQualifications), slot.teamId, slot.seniorRequired,
+            mapper.writeValueAsString(slot.requiredQualifications), slot.teamId, slot.seniorRequired, nurseId, locked,
         )
     }
 
@@ -295,6 +337,18 @@ class RosterJdbcRepository(
         }, id, wardId,
     ).firstOrNull()
 
+    /**
+     * Rosterable nurses of the ward with their team, manual team order and career start month (the confirmed one
+     * first), for the career tiers of automatic placement (A19b).
+     */
+    fun careerOrder(wardId: UUID): List<NurseCareer> = jdbc.query(
+        """SELECT nurse_id,team_id,team_order,COALESCE(confirmed_career_started_on,career_started_on) AS career
+            FROM nurses WHERE ward_id=? AND $rosterable""",
+        { rs, _ ->
+            NurseCareer(uuid(rs, "nurse_id"), rs.getObject("team_id", UUID::class.java), rs.getObject("team_order") as Int?, rs.getString("career"))
+        }, wardId,
+    )
+
     fun activeNurses(wardId: UUID): List<DbNurse> = jdbc.query(
         "SELECT nurse_id,qualifications,team_id,senior_eligible,work_pattern,active FROM nurses WHERE ward_id=? AND $rosterable",
         { rs, _ ->
@@ -376,18 +430,25 @@ class RosterJdbcRepository(
                 staffingJson = rs.getString("staffing_json"),
                 diagnosticsJson = rs.getString("diagnostics_json"),
                 finishedAt = rs.getString("finished_at")?.let(Instant::parse),
+                sourcePolicyRevision = rs.getObject("source_policy_revision")?.let { rs.getInt("source_policy_revision") },
+                engine = rs.getString("engine"),
+                unfilledJson = rs.getString("unfilled_json"),
+                sourceInputHash = rs.getString("source_input_hash"),
             )
         }, jobId,
     ).firstOrNull()
 
     fun insertGenerationJob(
         jobId: UUID, rosterId: UUID, requestedBy: String, sourceRevision: Int,
-        preserveLocked: Boolean, timeLimitSeconds: Int, createdAt: Instant,
+        preserveLocked: Boolean, timeLimitSeconds: Int, createdAt: Instant, sourcePolicyRevision: Int,
+        sourceInputHash: String,
     ) {
         jdbc.update(
             """INSERT INTO generation_jobs(job_id,roster_id,requested_by,status,source_revision,
-                preserve_locked,time_limit_seconds,created_at) VALUES(?,?,?,'QUEUED',?,?,?,?)""",
+                preserve_locked,time_limit_seconds,created_at,source_policy_revision,source_input_hash)
+                VALUES(?,?,?,'QUEUED',?,?,?,?,?,?)""",
             jobId, rosterId, requestedBy, sourceRevision, preserveLocked, timeLimitSeconds, createdAt.toString(),
+            sourcePolicyRevision, sourceInputHash,
         )
     }
 
@@ -429,12 +490,12 @@ class RosterJdbcRepository(
 
     fun finishGeneration(
         jobId: UUID, status: String, resultRevision: Int?,
-        staffingJson: String?, diagnosticsJson: String,
+        staffingJson: String?, diagnosticsJson: String, engine: String? = null, unfilledJson: String? = null,
     ) {
         jdbc.update(
-            """UPDATE generation_jobs SET status=?,result_revision=?,staffing_json=?,diagnostics_json=?,finished_at=?
-                WHERE job_id=?""",
-            status, resultRevision, staffingJson, diagnosticsJson, Instant.now().toString(), jobId,
+            """UPDATE generation_jobs SET status=?,result_revision=?,staffing_json=?,diagnostics_json=?,finished_at=?,
+                engine=?,unfilled_json=? WHERE job_id=?""",
+            status, resultRevision, staffingJson, diagnosticsJson, Instant.now().toString(), engine, unfilledJson, jobId,
         )
     }
 
@@ -463,6 +524,8 @@ class RosterJdbcRepository(
         ZoneId.of(rs.getString("time_zone")),
         rs.getString("published_at")?.let(Instant::parse), rs.getString("confirmed_by"),
         rs.getBoolean("needs_revalidation"),
+        rs.getObject("base_roster_id", UUID::class.java),
+        rs.getBoolean("active"),
     )
 
     private fun mapAbsence(rs: ResultSet) = DbAbsence(
@@ -473,3 +536,8 @@ class RosterJdbcRepository(
     private fun uuid(rs: ResultSet, column: String): UUID = UUID.fromString(rs.getString(column))
 
 }
+
+data class NurseCareer(val nurseId: UUID, val teamId: UUID?, val teamOrder: Int?, val careerStartedOn: String?)
+
+/** Oldest publication first: by the instant it was published, then by revision. */
+val PUBLICATION_ORDER: Comparator<DbRoster> = compareBy<DbRoster>({ it.publishedAt }, { it.revision })
