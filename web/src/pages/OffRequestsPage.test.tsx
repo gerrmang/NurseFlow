@@ -6,13 +6,13 @@ import { json, USER_A } from '../test/fakeAuthServer'
 import { OFF_ADMIN, OFF_MEMBER, OFF_ITEM, OFF_POLICY, OFF_ELIGIBILITY } from '../test/offRequestFixtures'
 
 const path = `/wards/${OFF_ADMIN.wardId}/off-requests`
-function setup(options: { admin?: boolean; secondNurse?: boolean; late?: boolean; empty?: boolean; limit?: number; failure?: string; status?: OffRequest['status']; writeFailure?: string; uncertain?: boolean } = {}) {
+function setup(options: { admin?: boolean; secondNurse?: boolean; late?: boolean; empty?: boolean; limit?: number; failure?: string; status?: OffRequest['status']; writeFailure?: string; uncertain?: boolean; at?: string } = {}) {
   let items: OffRequest[] = options.empty ? [] : [{ ...OFF_ITEM, status: options.status ?? 'SUBMITTED', afterDeadline: !!options.late }]
   let failure = options.failure
   let monthlyLimit = options.limit ?? 4
   const writes: { path: string; body: Record<string, unknown> | undefined }[] = []
   const reads: string[] = []
-  const app = setupApp(path, { configure: ({ server, backend }) => {
+  const app = setupApp(options.at ?? path, { configure: ({ server, backend }) => {
     server.signInAs(USER_A)
     const base = backend.fetch
     vi.spyOn(backend, 'fetch').mockImplementation(async (input, init) => {
@@ -53,6 +53,14 @@ async function selectDate(day = '02') {
   fireEvent.change(screen.getByLabelText('희망 날짜'), { target: { value: `${month}-${day}` } })
   return `${month}-${day}`
 }
+it('opens the month the nurse came from', async () => {
+  setup({ at: `${path}?month=2031-07` })
+  await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue('2031-07'))
+})
+it('ignores a malformed month in the link', async () => {
+  setup({ at: `${path}?month=2031-13` })
+  await waitFor(() => expect(screen.getByLabelText('대상 월')).not.toHaveValue('2031-13'))
+})
 it('links both roles from the ward card and renders own status/source/history', async () => {
   const app = setup(); const section = await screen.findByRole('region', { name: '희망 오프 목록' })
   expect(section).toHaveTextContent('신청됨 · 간호사 본인 입력')

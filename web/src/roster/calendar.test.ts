@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { koreanDay, koreanMonth, localDate, nextShiftDate, shiftTime } from './calendar'
+import { koreanDay, koreanMonth, localDate, nextShift, shiftTime } from './calendar'
 
 describe('shiftTime', () => {
   it.each(['Z', 'UTC', 'GMT', 'UT', '+00:00', 'UTC-00:00'])(
@@ -43,10 +43,18 @@ describe('Korean labels and next shift', () => {
     expect(koreanDay('2027-01-05')).toBe('1월 5일 (화)')
     expect(koreanDay('bad')).toBe('bad')
   })
-  it('finds today or the first shift ahead', () => {
-    expect(nextShiftDate(['2027-01-09', '2027-01-03', '2027-01-05'], '2027-01-04')).toBe('2027-01-05')
-    expect(nextShiftDate(['2027-01-05'], '2027-01-05')).toBe('2027-01-05')
-    expect(nextShiftDate(['2027-01-01'], '2027-01-02')).toBeNull()
+  it('picks the shift in progress or the next one by its real start and end', () => {
+    const day = { id: 'd', start: '2027-01-05T00:00:00Z', end: '2027-01-05T08:00:00Z' }
+    const night = { id: 'n', start: '2027-01-05T13:00:00Z', end: '2027-01-05T22:00:00Z' }
+    const later = { id: 'l', start: '2027-01-09T00:00:00Z', end: '2027-01-09T08:00:00Z' }
+    const items = [later, night, day]
+    // A day shift that already ended today is not "next"; the evening shift is.
+    expect(nextShift(items, new Date('2027-01-05T09:00:00Z'))).toEqual({ item: night, inProgress: false })
+    expect(nextShift(items, new Date('2027-01-05T03:00:00Z'))).toEqual({ item: day, inProgress: true })
+    // A night shift crossing midnight stays current until it ends.
+    expect(nextShift(items, new Date('2027-01-05T20:00:00Z'))).toEqual({ item: night, inProgress: true })
+    expect(nextShift(items, new Date('2027-01-05T22:00:00Z'))).toEqual({ item: later, inProgress: false })
+    expect(nextShift(items, new Date('2027-01-10T00:00:00Z'))).toBeNull()
     expect(localDate(new Date(2027, 0, 5))).toBe('2027-01-05')
   })
 })

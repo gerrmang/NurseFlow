@@ -45,7 +45,15 @@ export function koreanDay(date: string): string {
 export function localDate(now: Date): string {
   return `${now.getFullYear().toString().padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
-/** The first date on or after [today] that has a shift; null when none is left. */
-export function nextShiftDate(dates: readonly string[], today: string): string | null {
-  return [...dates].filter(date => date >= today).sort()[0] ?? null
+/**
+ * The shift in progress at [now], otherwise the first one that starts after it; null when none is left.
+ * Uses the shift's own start and end instants, so a shift that already ended today is never "next".
+ */
+export function nextShift<T extends { start: string; end: string }>(items: readonly T[], now: Date): { item: T; inProgress: boolean } | null {
+  const at = now.getTime()
+  const sorted = [...items].sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+  const current = sorted.find(item => Date.parse(item.start) <= at && at < Date.parse(item.end))
+  if (current) return { item: current, inProgress: true }
+  const upcoming = sorted.find(item => Date.parse(item.start) > at)
+  return upcoming ? { item: upcoming, inProgress: false } : null
 }

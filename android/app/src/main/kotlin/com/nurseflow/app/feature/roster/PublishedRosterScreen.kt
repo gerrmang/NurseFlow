@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -40,8 +41,10 @@ fun PublishedRosterScreen(
     wardName: String,
     entry: Int,
     viewModel: PublishedRosterViewModel,
-    onOffRequests: (() -> Unit)? = null,
+    /** Opens preferred days off for the month on screen. */
+    onOffRequests: ((YearMonth) -> Unit)? = null,
     today: LocalDate = LocalDate.now(),
+    now: Instant = Instant.now(),
     onBack: () -> Unit,
 ) {
     LaunchedEffect(entry) { viewModel.enter(entry) }
@@ -64,7 +67,7 @@ fun PublishedRosterScreen(
         when (val content = state.content) {
             RosterContent.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "근무표 불러오는 중" })
             RosterContent.NotPublished -> Notice("${m}월 근무표가 아직 공개되지 않았어요", "관리자가 공개하면 여기에 바로 보여요.") {
-                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = onOffRequests) { Text("희망 오프 내기") }
+                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = { onOffRequests(state.month) }) { Text("희망 오프 내기") }
                 OutlinedButton(onClick = { viewModel.changeMonth(-1) }) { Text("${state.month.minusMonths(1).monthValue}월 근무표 보기") }
             }
             RosterContent.NurseIdentityRequired -> Notice("내 근무를 찾지 못했어요", "계정이 이 병동의 간호사 정보와 연결되지 않았어요. 병동 관리자에게 연결을 요청해 주세요.") {
@@ -79,7 +82,7 @@ fun PublishedRosterScreen(
             is RosterContent.Failed -> Notice("근무표를 불러오지 못했어요", content.message) {
                 Button(onClick = viewModel::retry) { Text("다시 불러오기") }
             }
-            is RosterContent.Mine -> MineContent(content.days, state.month, today, viewModel)
+            is RosterContent.Mine -> MineContent(content.days, state.month, today, now, viewModel)
             is RosterContent.Ward -> WardContent(content.days, today)
         }
     }
@@ -95,7 +98,7 @@ private fun Notice(title: String, body: String, actions: @Composable () -> Unit)
 }
 
 @Composable
-private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate, viewModel: PublishedRosterViewModel) {
+private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel) {
     if (days.isEmpty()) {
         Notice("${month.monthValue}월에 배정된 근무가 없어요", "근무표는 공개됐지만 내 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.") {
             if (viewModel.canViewWard) OutlinedButton(onClick = { viewModel.selectMode(RosterMode.WARD) }) { Text("병동 전체 보기") }
@@ -103,11 +106,11 @@ private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate,
         return
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The next shift is what a nurse opens the app for; only shown while it is still ahead.
-        nextShift(days, today)?.let { next ->
+        // The next shift is what a nurse opens the app for: the one running now, or the next to start.
+        nextShift(days, now)?.let { (next, inProgress) ->
             item(key = "next") {
                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(if (next.date == today) "오늘 근무" else "다음 근무", style = CaptionStyle, color = MaterialTheme.colorScheme.primary)
+                    Text(if (inProgress) "지금 근무 중" else if (next.date == today) "오늘 근무" else "다음 근무", style = CaptionStyle, color = MaterialTheme.colorScheme.primary)
                     Text("${dateLabel(next.date)} · ${next.shiftCode} ${next.timeLabel}", style = SectionStyle)
                 } }
             }

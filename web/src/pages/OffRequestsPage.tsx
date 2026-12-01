@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { createOffRequestApi, validDate, type Decision, type OffRequest } from '../api/offRequestApi'
 import { deadlinePassed, isAdmin, OffRequestStore, ownCount, type OffData } from '../offrequest/OffRequestStore'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
@@ -19,7 +19,10 @@ function timestamp(value: string) {
 
 export function OffRequestsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
-  const [store] = useState(() => new OffRequestStore(wardId, createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId), manager.api))
+  // `?month=YYYY-MM` opens the month the nurse was looking at, e.g. from the published roster.
+  const [params] = useSearchParams()
+  const askedMonth = params.get('month')
+  const [store] = useState(() => new OffRequestStore(wardId, createOffRequestApi((path, init) => manager.authorizedFetch(path, init), wardId), manager.api, new Date(), askedMonth && validMonth(askedMonth) ? askedMonth : null))
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   const locked = state.loading || state.busy || state.stale || state.uncertain

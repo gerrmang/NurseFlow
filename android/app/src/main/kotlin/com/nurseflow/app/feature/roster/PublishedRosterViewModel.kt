@@ -19,7 +19,9 @@ import java.time.format.DateTimeFormatter
 
 enum class RosterMode { MINE, WARD }
 
-data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String)
+/** One own shift; [start] and [end] are the published instants, so "next" never relies on the date alone. */
+data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String, val start: Instant? = null, val end: Instant? = null)
+data class NextShift(val day: MineDay, val inProgress: Boolean)
 data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "")
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
 
@@ -118,7 +120,7 @@ private fun timeRange(start: String, end: String, zone: ZoneId): String =
 internal fun PublishedPersonalCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
     return RosterContent.Mine(assignments.sortedBy { it.startsAt }.map {
-        MineDay(LocalDate.parse(it.date), it.shiftType, timeRange(it.startsAt, it.endsAt, zone))
+        MineDay(LocalDate.parse(it.date), it.shiftType, timeRange(it.startsAt, it.endsAt, zone), Instant.parse(it.startsAt), Instant.parse(it.endsAt))
     })
 }
 
@@ -141,8 +143,15 @@ internal fun PublishedWardCalendarDto.toContent(): RosterContent {
     return RosterContent.Ward(days)
 }
 
-/** The first own shift on or after [today]; null when the month has none left. */
-fun nextShift(days: List<MineDay>, today: LocalDate): MineDay? = days.filter { !it.date.isBefore(today) }.minByOrNull { it.date }
+/**
+ * The own shift in progress at [now], otherwise the first one that starts after it; null when none is left.
+ * A shift that already ended today, or a night shift that ended this morning, is never "next".
+ */
+fun nextShift(days: List<MineDay>, now: Instant): NextShift? {
+    val timed = days.filter { it.start != null && it.end != null }.sortedBy { it.start }
+    timed.firstOrNull { !it.start!!.isAfter(now) && now.isBefore(it.end) }?.let { return NextShift(it, true) }
+    return timed.firstOrNull { it.start!!.isAfter(now) }?.let { NextShift(it, false) }
+}
 
 /** Shift counts in the order the codes first appear in the month, e.g. D 8 · E 6 · N 4. No hours: those are for admins. */
 fun shiftCounts(days: List<MineDay>): List<Pair<String, Int>> =

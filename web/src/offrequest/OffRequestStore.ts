@@ -38,8 +38,8 @@ export class OffRequestStore {
   private draftAdmin: boolean | null = null
   private disposed = false
   private listeners = new Set<() => void>()
-  constructor(readonly wardId: string, private api: OffRequestApi, private memberships: Pick<NurseFlowApi, 'getWards'>, now = new Date()) {
-    this.state = { draft: emptyDraft(), month: moveMonth(`${now.getFullYear().toString().padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}`, 1), data: null, loading: true, busy: false, uncertain: false, stale: true, notice: null, error: false, version: 0 }
+  constructor(readonly wardId: string, private api: OffRequestApi, private memberships: Pick<NurseFlowApi, 'getWards'>, now = new Date(), initialMonth: string | null = null) {
+    this.state = { draft: emptyDraft(), month: initialMonth ?? moveMonth(`${now.getFullYear().toString().padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}`, 1), data: null, loading: true, busy: false, uncertain: false, stale: true, notice: null, error: false, version: 0 }
   }
   getSnapshot = () => this.state
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn) } }

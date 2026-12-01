@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { createPublishedRosterApi, type WardCalendar } from '../api/publishedRosterApi'
 import { errorMessage } from '../messages'
-import { koreanDay, koreanMonth, localDate, monthDates, nextShiftDate, shiftTime } from '../roster/calendar'
+import { koreanDay, koreanMonth, localDate, monthDates, nextShift, shiftTime } from '../roster/calendar'
 import { moveMonth, PublishedRosterStore, validMonth, type RosterResult } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
@@ -47,7 +47,7 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         <div className="actions">
           {state.error?.code === 'NURSE_IDENTITY_REQUIRED' && state.ward?.canViewWardCalendar && <button type="button" onClick={() => store.selectMode('ward')}>전체 보기</button>}
           {/* Not published yet: a member can still send preferred days off for this or a later month. */}
-          {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && state.month >= localDate(new Date()).slice(0, 7) && <Link className="button" to={`/wards/${wardId}/off-requests`}>희망 오프 내기</Link>}
+          {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && state.month >= localDate(new Date()).slice(0, 7) && <Link className="button" to={`/wards/${encodeURIComponent(wardId)}/off-requests?month=${state.month}`}>희망 오프 내기</Link>}
           {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && validMonth(moveMonth(state.month, -1)) && <button type="button" className="secondary" onClick={() => store.selectMonth(moveMonth(state.month, -1))}>{Number(moveMonth(state.month, -1).slice(5))}월 근무표 보기</button>}
           <button type="button" className="secondary" onClick={() => void store.load()}>다시 불러오기</button>
         </div>
@@ -72,12 +72,13 @@ function RosterContent({ result, selected, onSelect }: { result: RosterResult; s
     ? result.calendar.assignments.map((item, i) => ({ id: `mine-${i}`, date: item.date, code: item.shiftType, start: item.startsAt, end: item.endsAt, name: null }))
     : result.calendar.slots.map(item => ({ id: item.slotId, date: item.date, code: item.shiftCode, start: item.startAt, end: item.endAt, name: item.assignment?.displayName ?? '빈 칸' }))
   const sorted = [...items].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
-  const today = localDate(new Date())
-  const next = nextShiftDate(items.map(item => item.date), today)
+  const now = new Date()
+  const today = localDate(now)
+  const next = nextShift<(typeof items)[number]>(items, now)
   return <section aria-label={result.mode === 'mine' ? '본인 공개 근무표' : '병동 전체 공개 근무표'}>
     <h2>{koreanMonth(calendar.month)} 근무표</h2>
     {result.mode === 'mine' && items.length === 0 && <p role="status">{Number(calendar.month.slice(5))}월에 배정된 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.</p>}
-    {result.mode === 'mine' && next && <p className="card roster-next" aria-label="다음 근무"><strong>{next === today ? '오늘 근무' : '다음 근무'}</strong> {koreanDay(next)} · {sorted.filter(item => item.date === next).map(item => `${item.code} ${shiftTime(item.start, item.end, calendar.timeZone)}`).join(', ')}</p>}
+    {result.mode === 'mine' && next && <p className="card roster-next" aria-label="다음 근무"><strong>{next.inProgress ? '지금 근무 중' : next.item.date === today ? '오늘 근무' : '다음 근무'}</strong> {koreanDay(next.item.date)} · {next.item.code} {shiftTime(next.item.start, next.item.end, calendar.timeZone)}</p>}
     {result.mode === 'ward' && <p>필요 {result.calendar.staffing.required} · 배치 {result.calendar.staffing.assigned} · 빈 칸 {result.calendar.staffing.unfilled}</p>}
     <div className={`roster-workspace roster-workspace-${result.mode}`}>
     <div className={result.mode === 'ward' ? 'mobile-roster-calendar' : ''}>

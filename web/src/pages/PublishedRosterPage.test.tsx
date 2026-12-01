@@ -140,8 +140,9 @@ it('opens the month given in the link, such as the one just published', async ()
 it('leads an unpublished month to preferred days off and the previous month', async () => {
   const app = setup({ code: 'PUBLISHED_ROSTER_NOT_FOUND', status: 404 })
   expect(await screen.findByText(/근무표가 아직 공개되지 않았어요/)).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '희망 오프 내기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/off-requests`)
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  // The month on screen goes along, so the request lands on the month the nurse was looking at.
+  expect(screen.getByRole('link', { name: '희망 오프 내기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/off-requests?month=${month}`)
   const [y, m] = month.split('-').map(Number) as [number, number]
   const previous = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
   app.recover()
@@ -156,8 +157,25 @@ it('shows the next own shift without internal values', async () => {
   const section = await screen.findByRole('region', { name: '본인 공개 근무표' })
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
   expect(within(section).getByRole('heading', { level: 2, name: `${Number(month.slice(0, 4))}년 ${Number(month.slice(5))}월 근무표` })).toBeInTheDocument()
-  // The fixture's only shift is on the 1st: it is "next" only on that day.
-  const today = new Date()
-  if (today.getDate() === 1) expect(screen.getByLabelText('다음 근무')).toHaveTextContent('오늘 근무')
-  else expect(screen.queryByLabelText('다음 근무')).not.toBeInTheDocument()
+  // The fixture's shift is in the past by now or still ahead; never one that already ended.
+  const card = screen.queryByLabelText('다음 근무')
+  if (card) expect(card).not.toHaveTextContent(/revision|Asia\/Seoul/)
+})
+it('keeps a running shift on top and drops it once it has ended', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    // The fixture's night shift runs 13:00–22:00 UTC on the 1st.
+    vi.setSystemTime(new Date('2031-07-01T14:00:00Z'))
+    setup({ at: `${path}?month=2031-07` })
+    expect(await screen.findByLabelText('다음 근무')).toHaveTextContent('지금 근무 중')
+  } finally { vi.useRealTimers() }
+})
+it('does not keep a shift that already ended as the next one', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2031-07-01T23:00:00Z'))
+    setup({ at: `${path}?month=2031-07` })
+    await screen.findByRole('region', { name: '본인 공개 근무표' })
+    expect(screen.queryByLabelText('다음 근무')).not.toBeInTheDocument()
+  } finally { vi.useRealTimers() }
 })
