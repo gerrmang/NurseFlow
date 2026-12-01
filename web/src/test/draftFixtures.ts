@@ -1,6 +1,6 @@
 import { json } from './fakeAuthServer'
 import { WARD_1 } from './fakeInvitationBackend'
-import type { ConfirmAcknowledgements, Diagnostic, GenerationJob, ReadinessItem, Roster, Slot } from '../draft/draftApi'
+import type { ConfirmAcknowledgements, Diagnostic, GenerationJob, HolidayDay, ReadinessItem, Requirement, Roster, ShiftType, Slot } from '../draft/draftApi'
 
 /** Fictional nurses and an in-memory draft backend for B10b-1 tests. No real staff or leave data. */
 export const NURSES = [
@@ -14,7 +14,7 @@ export class FakeDraftServer {
   roster: Roster | null = null
   published = false
   job: GenerationJob | null = null
-  requests: { method: string; path: string; headers: Record<string, string>; body?: unknown }[] = []
+  requests: { method: string; path: string; headers: Record<string, string>; body?: unknown; month?: string | null }[] = []
   /** Next response override for a path fragment, used once. */
   failures: { match: string; status: number; body: unknown }[] = []
   blocked: Record<string, Diagnostic[]> = { 'n-2': [{ code: 'REST_AFTER_NIGHT', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.' }] }
@@ -22,6 +22,8 @@ export class FakeDraftServer {
   replays = new Map<string, GenerationJob>()
   /** B10b-2: hard violations that block confirming, fictional target-hour shortfalls and replayed confirm results. */
   blocking: Diagnostic[] = []
+  /** Placed slots the server names as breaking a hard rule, as GET /rosters/{id}/changes reports them. */
+  ruleSlots: Record<string, Diagnostic[]> = {}
   hourShortfalls = [{ nurseId: 'n-2', displayName: '가상 간호사 둘', targetMinutes: 9600, creditMinutes: 9120, shortfallMinutes: 480, reason: 'BELOW_MONTHLY_TARGET' as const, message: '이 달 목표시간보다 8시간 적어요.' }]
   readinessItems: ReadinessItem[] = [
     { key: 'SHIFT_TYPES', status: 'COMPLETE', blocking: false, message: 'D/E/N 근무 유형이 있어요.', missing: [] },
@@ -29,6 +31,20 @@ export class FakeDraftServer {
     { key: 'PENDING_OFF_REQUESTS', status: 'WARNING', blocking: false, message: '확정하지 않은 희망 오프가 1건 있어요.', missing: [] },
   ]
   confirmReplays = new Map<string, { status: number; body: unknown; etag: string }>()
+  /** Fictional D/E/N shift types and ward holidays for the requirement template. */
+  shiftTypes: ShiftType[] = [
+    { shiftTypeId: 't-d', code: 'D', displayName: '데이', kind: 'DAY', startTime: '07:00', endTime: '15:00', spansMidnight: false, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, durationMinutes: 480, active: true },
+    { shiftTypeId: 't-e', code: 'E', displayName: '이브닝', kind: 'EVENING', startTime: '15:00', endTime: '23:00', spansMidnight: false, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, durationMinutes: 480, active: true },
+    { shiftTypeId: 't-n', code: 'N', displayName: '나이트', kind: 'NIGHT', startTime: '23:00', endTime: '07:00', spansMidnight: true, breakMinutes: 0, recognizedMinutes: 480, targetCreditMinutes: 480, durationMinutes: 480, active: true },
+  ]
+  wardHolidays: HolidayDay[] = []
+  publicHolidays: HolidayDay[] = []
+  teams = [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }]
+  savedRequirements: Requirement[] | null = null
+  /** While true, the shift-type list fails, to exercise retries. */
+  shiftTypesDown = false
+  /** The month the last confirm published. */
+  publishedMonth: string | null = null
 
   constructor(month: string) { this.month = month }
 
@@ -52,21 +68,23 @@ export class FakeDraftServer {
 
   handle = async (input: string, init: RequestInit = {}): Promise<Response | null> => {
     const url = new URL(input, 'http://local'), path = url.pathname.replace('/api/v1', ''), method = init.method ?? 'GET'
-    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$|\/setup-readiness$/.test(path)) return null
+    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
-    this.requests.push({ method, path, headers, body })
+    this.requests.push({ method, path, headers, body, month: url.searchParams.get('month') })
     const failure = this.failures.findIndex(f => path.includes(f.match))
     if (failure >= 0) { const [f] = this.failures.splice(failure, 1); return json(f!.status, f!.body) }
     if (!this.admin) return json(403, { code: 'WARD_ADMIN_REQUIRED' })
     const stale = () => headers['if-match'] !== this.etag() ? json(412, { code: 'STALE_ROSTER_REVISION', currentRevision: this.roster!.revision }) : null
-    if (path.endsWith('/teams')) return json(200, { items: [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }] })
+    if (path.endsWith('/teams')) return json(200, { items: this.teams })
+    if (path.endsWith('/shift-types')) return this.shiftTypesDown ? json(500, { code: 'INTERNAL_ERROR' }) : json(200, { items: this.shiftTypes })
+    if (path.endsWith('/holiday-calendar')) return json(200, { wardId: WARD_1.wardId, month: url.searchParams.get('month'), days: this.wardHolidays, publicHolidays: this.publicHolidays })
     if (path.endsWith('/setup-readiness')) return json(200, { wardId: WARD_1.wardId, ready: true, completedCount: 1, totalCount: this.readinessItems.length, items: this.readinessItems })
     if (path.endsWith('/roster-eligibility')) return json(200, { demoMode: false, policyRevision: 1, items: NURSES })
     if (path.endsWith('/rosters') && method === 'GET') {
       const summaries: unknown[] = []
       if (this.roster) { const { slots: _slots, ...summary } = this.roster; void _slots; summaries.push(summary) }
-      if (this.published) summaries.push({ rosterId: 'p-1', wardId: WARD_1.wardId, month: this.month, status: 'PUBLISHED', revision: 3, timeZone: 'Asia/Seoul', staffing: { required: 0, assigned: 0, unfilled: 0, hardRuleViolations: 0 } })
+      if (this.published && (this.publishedMonth ?? this.month) === (url.searchParams.get('month') ?? this.month)) summaries.push({ rosterId: 'p-1', wardId: WARD_1.wardId, month: this.publishedMonth ?? this.month, status: 'PUBLISHED', revision: 3, timeZone: 'Asia/Seoul', staffing: { required: 0, assigned: 0, unfilled: 0, hardRuleViolations: 0 } })
       return json(200, { items: summaries })
     }
     if (path.endsWith('/rosters') && method === 'POST') {
@@ -79,6 +97,20 @@ export class FakeDraftServer {
     const r = this.roster
     if (!r) return json(404, { code: 'ROSTER_NOT_FOUND' })
     if (path === `/rosters/${r.rosterId}` && method === 'GET') return this.tagged(200, r)
+    if (path.endsWith('/requirements') && method === 'PUT') {
+      const s = stale(); if (s) return s
+      if (r.slots.some(x => x.assignment)) return json(409, { code: 'ASSIGNMENTS_EXIST' })
+      const items = (body as { items: Requirement[] }).items
+      this.savedRequirements = items
+      const shift = (id: string) => this.shiftTypes.find(t => t.shiftTypeId === id)!
+      r.slots = items.flatMap(item => Array.from({ length: item.requiredCount }, (_, i): Slot => ({
+        slotId: `s-${item.date}-${item.shiftTypeId}-${item.teamId ?? 'all'}-${i}`, date: item.date, shiftTypeId: item.shiftTypeId, shiftCode: shift(item.shiftTypeId).code, shiftKind: shift(item.shiftTypeId).kind,
+        startAt: `${item.date}T00:00:00Z`, endAt: `${item.date}T08:00:00Z`, teamId: item.teamId ?? null, seniorRequired: false, status: 'UNFILLED', assignment: null,
+      })))
+      this.bump()
+      const { slots: _slots, ...summary } = r; void _slots
+      return this.tagged(200, summary)
+    }
     if (path.endsWith('/generation-precheck')) return json(200, {
       rosterId: r.rosterId, wardId: r.wardId, month: r.month, revision: r.revision, ready: true, items: this.readinessItems, maxShiftsPerNurse: 22,
       seniorCoverage: [{ teamId: 't-a', teamName: '가상 A팀', shiftKind: 'NIGHT', requiredSeniorSlots: 31, availableSeniors: 1, seniorShiftCapacity: 22, requiredSeniorDays: 31, shortage: true, reasons: ['MONTHLY_CAPACITY'], firstShortDate: null }],
@@ -93,6 +125,12 @@ export class FakeDraftServer {
       ],
     })
     if (path.endsWith('/confirmation-check')) return json(200, this.confirmationCheck())
+    if (path.endsWith(`/rosters/${r.rosterId}/changes`)) return json(200, {
+      rosterId: r.rosterId, revision: r.revision, baseRevision: null, changedDates: [], affectedNurses: [], changes: [],
+      affectedAssignments: r.slots.filter(x => x.assignment && this.ruleSlots[x.slotId]).map(x => ({
+        slotId: x.slotId, date: x.date, shiftTypeId: x.shiftTypeId, shiftCode: x.shiftCode, nurseId: x.assignment!.nurseId, displayName: x.assignment!.displayName, violations: this.ruleSlots[x.slotId]!,
+      })),
+    })
     if (path.endsWith('/confirm') && method === 'POST') {
       const s = stale(); if (s) return s
       if (r.status !== 'DRAFT') return json(409, { code: 'NOT_DRAFT' })
@@ -109,7 +147,7 @@ export class FakeDraftServer {
       const { slots: _slots, ...summary } = r; void _slots
       const etag = this.etag()
       this.confirmReplays.set(headers['idempotency-key'] ?? '', { status: 200, body: summary, etag })
-      this.published = true; this.roster = null
+      this.published = true; this.publishedMonth = r.month; this.roster = null
       const res = json(200, summary); res.headers.set('ETag', etag); return res
     }
     if (path.endsWith('/assignments/validate')) {

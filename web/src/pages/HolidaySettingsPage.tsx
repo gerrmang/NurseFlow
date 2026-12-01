@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
+import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
 import { createHolidaySettingsApi, dayLabels, policyFields, validPolicy, type HolidayDay } from '../api/holidaySettingsApi'
 import { HolidaySettingsStore } from '../holiday/HolidaySettingsStore'
 import { useSessionManager } from '../session/SessionContext'
@@ -10,10 +11,10 @@ import '../holiday/holiday-settings.css'
 
 export function HolidaySettingsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
-  const store = useMemo(() => {
-    const now = new Date()
-    return new HolidaySettingsStore(createHolidaySettingsApi((p, i) => manager.authorizedFetch(p, i), wardId), () => manager.api.getWards(), wardId, `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
-  }, [manager, wardId])
+  // Opened from the roster flow: the draft's month, not this page's own default.
+  const draftMonth = useDraftMonth()
+  const [initialMonth] = useState(() => { const now = new Date(); return draftMonth ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` })
+  const store = useMemo(() => new HolidaySettingsStore(createHolidaySettingsApi((p, i) => manager.authorizedFetch(p, i), wardId), () => manager.api.getWards(), wardId, initialMonth), [manager, wardId, initialMonth])
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [date, setDate] = useState('')
   const [kind, setKind] = useState<HolidayDay['kind']>('WARD_REST_DAY')
@@ -36,6 +37,7 @@ export function HolidaySettingsPage({ wardId }: { wardId: string }) {
   return <main className="page settings-page holiday-page">
     <aside className="settings-sidebar" aria-label="병동 메뉴"><Brand /><Link to="/wards">내 병동</Link><Link to={`/wards/${encodeURIComponent(wardId)}/schedule-settings`}>근무 설정</Link><span className="settings-current">휴일·목표시간</span><Link to={`/wards/${encodeURIComponent(wardId)}/night-settings`}>Night 설정</Link></aside>
     <div className="settings-main">
+      <ReturnToDraft wardId={wardId} />
       <header className="toolbar"><div><h1>휴일·목표시간 설정</h1><p>{s.wardName || '병동'} · 관리자 설정</p></div><button className="secondary" disabled={s.loading || s.busy || confirmation !== null} onClick={() => reload()}>최신 설정 조회</button></header>
       <p className="notice">월 목표는 저장된 정책과 달력을 기준으로 서버가 계산해요. 미저장 입력은 화면을 떠나면 사라져요.</p>
       {s.loading && <p role="status">최신 설정 조회 중…</p>}

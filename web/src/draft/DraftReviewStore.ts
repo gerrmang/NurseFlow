@@ -1,5 +1,5 @@
 import { ApiError, asApiError } from '../api/http'
-import { DraftApiError, type ConfirmAcknowledgements, type ConfirmationCheck, type Diagnostic, type DraftApi, type GenerationPrecheck, type NightDiagnostics, type WardSetupReadiness } from './draftApi'
+import { DraftApiError, type AffectedAssignment, type ConfirmAcknowledgements, type ConfirmationCheck, type Diagnostic, type DraftApi, type GenerationPrecheck, type NightDiagnostics, type WardSetupReadiness } from './draftApi'
 
 /** A confirm whose result is unknown: resent unchanged (same key, If-Match and body) so the server replays the first result. */
 export interface PendingConfirm { rosterId: string; month: string; etag: string; key: string; acknowledgements: ConfirmAcknowledgements }
@@ -12,9 +12,11 @@ export interface ReviewState {
   readiness: WardSetupReadiness | null
   precheck: GenerationPrecheck | null
   check: ConfirmationCheck | null
+  /** Placed slots that break a hard rule, by slot. Null when not loaded or computed for another revision. */
+  affected: AffectedAssignment[] | null
   night: NightDiagnostics | null
   /** Sections that failed to load. The check is required before confirming; the others are guidance. */
-  failed: ('readiness' | 'precheck' | 'check' | 'night')[]
+  failed: ('readiness' | 'precheck' | 'check' | 'night' | 'affected')[]
   /** Acknowledged slot ids (general and senior unfilled) and `nurseId:shortfallMinutes` for target-hour shortfalls. */
   ackedSlots: string[]
   ackedHours: string[]
@@ -29,17 +31,19 @@ export interface ReviewState {
 /** The roster editing side the review store needs: a lock while confirming and the shared conflict/publish handling. */
 export interface ReviewHost {
   hold(held: boolean): void
+  /** Called when a review read is refused for access: the host drops the draft it shows. */
+  accessLost(error: ApiError): void
   conflictFrom(error: ApiError): Promise<void>
   published(notice: string): Promise<void>
 }
 
 const confirmMessages: Record<string, string> = {
-  CONFIRM_ACK_MISMATCH: '확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 서버 계산과 달라요. 최신 확인 항목을 다시 불러왔으니 바뀐 항목을 확인해 주세요.',
+  CONFIRM_ACK_MISMATCH: '확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 달라졌어요. 최신 확인 항목을 다시 불러왔으니 바뀐 항목을 확인해 주세요.',
   UNFILLED_ACK_REQUIRED: '미충원 칸을 모두 확인해야 확정할 수 있어요. 최신 확인 항목을 다시 불러왔어요.',
   HOUR_SHORTFALL_ACK_REQUIRED: '목표시간이 부족한 간호사를 모두 확인해야 확정할 수 있어요. 최신 확인 항목을 다시 불러왔어요.',
   RULE_VIOLATION: '필수 근무 규칙 위반이 있어 확정할 수 없어요. 아래 사유를 고친 뒤 다시 확인해 주세요.',
-  ROSTER_REQUIREMENTS_REQUIRED: '근무 칸이 없어 확정할 수 없어요. 근무 설정에서 필요 인원을 먼저 정해 주세요.',
-  IDEMPOTENCY_KEY_REUSED: '같은 확정 요청이 다른 내용으로 처리됐어요. 최신 상태를 확인해 주세요.',
+  ROSTER_REQUIREMENTS_REQUIRED: '근무 칸이 없어 확정할 수 없어요. 필요 인원을 먼저 채워 주세요.',
+  IDEMPOTENCY_KEY_REUSED: '확정 요청이 겹쳤어요. 최신 상태를 확인해 주세요.',
 }
 const recheckCodes = ['CONFIRM_ACK_MISMATCH', 'UNFILLED_ACK_REQUIRED', 'HOUR_SHORTFALL_ACK_REQUIRED', 'RULE_VIOLATION']
 const hostCodes = ['STALE_ROSTER_REVISION', 'NOT_DRAFT', 'ROSTER_NOT_FOUND']
@@ -55,7 +59,7 @@ const ackHours = (check: ConfirmationCheck) => check.hourShortfalls.items.map(i 
  */
 export class DraftReviewStore {
   private state: ReviewState = {
-    loadedFor: null, loadedRevision: null, loading: false, readiness: null, precheck: null, check: null, night: null, failed: [],
+    loadedFor: null, loadedRevision: null, loading: false, readiness: null, precheck: null, check: null, affected: null, night: null, failed: [],
     ackedSlots: [], ackedHours: [], confirming: false, pendingConfirm: null, published: null, notice: null, error: false, violations: [],
   }
   private ticket = 0
@@ -89,7 +93,7 @@ export class DraftReviewStore {
   async loadWard(): Promise<void> {
     if (this.disposed) return
     const ticket = ++this.ticket
-    this.patch({ loading: true, loadedFor: null, precheck: null, check: null, night: null, failed: [] })
+    this.patch({ loading: true, loadedFor: null, precheck: null, check: null, affected: null, night: null, failed: [] })
     try {
       const readiness = await this.api.readiness()
       if (ticket === this.ticket) this.patch({ readiness, loading: false })
@@ -104,14 +108,24 @@ export class DraftReviewStore {
     if (this.disposed || (!force && loadedFor === this.state.loadedFor)) return
     const ticket = ++this.ticket
     // The previous check is dropped at once so its acknowledgements cannot confirm the new revision while it loads.
-    this.patch({ loading: true, loadedFor, loadedRevision: revision, readiness: null, check: null })
-    const [precheck, check, night] = await Promise.allSettled([this.api.precheck(rosterId), this.api.confirmationCheck(rosterId), this.api.nightDiagnostics(rosterId)])
+    this.patch({ loading: true, loadedFor, loadedRevision: revision, readiness: null, check: null, affected: null })
+    const [precheck, check, night, changes] = await Promise.allSettled([this.api.precheck(rosterId), this.api.confirmationCheck(rosterId), this.api.nightDiagnostics(rosterId), this.api.changes(rosterId)])
     if (this.disposed || ticket !== this.ticket) return
+    // A refused read means admin access was revoked: drop every review section and the draft, not just this section.
+    const denied = [precheck, check, night, changes].map(r => r.status === 'rejected' ? r.reason : null).find(e => e instanceof ApiError && access(e)) as ApiError | undefined
+    if (denied) {
+      ++this.ticket
+      this.patch({ loading: false, loadedFor: null, loadedRevision: null, precheck: null, check: null, affected: null, night: null, failed: [], ackedSlots: [], ackedHours: [] })
+      this.host.accessLost(denied)
+      return
+    }
     const value = <T,>(r: PromiseSettledResult<T>) => r.status === 'fulfilled' ? r.value : null
-    const failed = ([['precheck', precheck], ['check', check], ['night', night]] as const).filter(([, r]) => r.status === 'rejected').map(([name]) => name)
+    const failed = ([['precheck', precheck], ['check', check], ['night', night], ['affected', changes]] as const).filter(([, r]) => r.status === 'rejected').map(([name]) => name)
     const nextCheck = value(check)
     this.patch({
       loading: false, precheck: value(precheck), check: nextCheck, night: value(night), failed,
+      // Rule violations are linked to slots only from the server's per-slot answer for this same revision.
+      affected: value(changes)?.revision === revision ? value(changes)!.affectedAssignments : null,
       ackedSlots: nextCheck ? this.state.ackedSlots.filter(id => ackSlots(nextCheck).includes(id)) : [],
       ackedHours: nextCheck ? this.state.ackedHours.filter(id => ackHours(nextCheck).includes(id)) : [],
     })
@@ -169,8 +183,8 @@ export class DraftReviewStore {
     try {
       const { value } = await this.api.confirm(request.rosterId, request.acknowledgements, request.etag, request.key)
       if (this.disposed) return false
-      const notice = `${value.month} 근무표를 확정해 간호사에게 공개했어요 (공개 revision ${value.revision}).`
-      this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, precheck: null, night: null, loadedFor: null, loadedRevision: null, ackedSlots: [], ackedHours: [] })
+      const notice = `${value.month} 근무표를 공개했어요. 간호사 달력에 바로 보여요.`
+      this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, affected: null, precheck: null, night: null, loadedFor: null, loadedRevision: null, ackedSlots: [], ackedHours: [] })
       this.host.hold(false)
       await this.host.published(notice)
       return true
@@ -178,13 +192,13 @@ export class DraftReviewStore {
       if (this.disposed) return false
       const e = asApiError(error)
       if (uncertainError(e)) {
-        this.patch({ confirming: false, error: true, notice: '확정 결과가 불명확해요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. "같은 확정 요청으로 확인"을 눌러 결과를 확인해 주세요.' })
+        this.patch({ confirming: false, error: true, notice: '확정 결과가 불명확해요. 이미 공개됐을 수 있어 편집을 잠가 두었어요. "확정 결과 다시 확인"을 눌러 주세요.' })
         return false
       }
       // A definite answer: the server did not publish with this request.
       this.patch({ confirming: false, pendingConfirm: null })
       this.host.hold(false)
-      if (access(e)) { this.patch({ check: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); return false }
+      if (access(e)) { ++this.ticket; this.patch({ check: null, affected: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); this.host.accessLost(e); return false }
       if (hostCodes.includes(e.code)) {
         this.patch({ loadedFor: null, notice: null })
         await this.host.conflictFrom(e)

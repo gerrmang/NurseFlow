@@ -2,7 +2,7 @@ import { ApiError, asApiError } from '../api/http'
 import type { NurseFlowApi } from '../api/nurseflowApi'
 import type { WardMembership } from '../api/types'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
-import { DraftApiError, isTerminal, type Diagnostic, type DraftApi, type Eligibility, type GenerationJob, type Roster, type Slot, type Tagged } from './draftApi'
+import { DraftApiError, isTerminal, type Diagnostic, type DraftApi, type Eligibility, type GenerationJob, type Requirement, type Roster, type Slot, type Tagged } from './draftApi'
 
 export interface Candidate { nurseId: string; displayName: string; allowed: boolean; hard: Diagnostic[]; soft: Diagnostic[] }
 /** A generation start whose result is unknown: resent unchanged (same key, If-Match and body) to recover the job. */
@@ -52,6 +52,7 @@ export const messages: Record<string, string> = {
   SLOT_NOT_FOUND: '근무 칸이 바뀌어 찾을 수 없어요. 최신 근무표를 확인해 주세요.',
   NURSE_NOT_FOUND: '선택한 간호사는 현재 편성 대상이 아니에요.',
   ROSTER_NOT_FOUND: '근무표를 찾을 수 없어요. 새로고침해 주세요.',
+  ASSIGNMENTS_EXIST: '이미 배치된 칸이 있어 필요 인원을 한 번에 바꿀 수 없어요. 근무 설정에서 고쳐 주세요.',
   IDEMPOTENCY_KEY_REUSED: '같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.',
   TOO_MANY_SLOTS: '생성할 근무 칸이 너무 많아요.',
 }
@@ -68,7 +69,7 @@ function jobNotice(job: GenerationJob): string {
     case 'PARTIAL': return `자동배치가 끝났지만 채우지 못한 칸이 있어요.${result} 달력에서 직접 배치하거나 검토해 주세요.`
     case 'TIMED_OUT': return job.resultRosterRevision == null
       // Stopped before it placed anyone: the server left the draft as it was.
-      ? '제한 시간 안에 배치를 시작하지 못했어요. 기존 배정은 바뀌지 않았어요. 제한 시간을 늘려 다시 시도해 주세요.'
+      ? '제한 시간 안에 배치를 시작하지 못했어요. 기존 배정은 바뀌지 않았어요. 다시 시도해 주세요.'
       : `제한 시간에 도달해 배치를 멈췄어요.${result} 남은 칸을 검토해 주세요.`
     case 'CANCELLED': return '자동배치를 취소했어요. 기존 배정은 바뀌지 않았어요.'
     case 'FAILED': return '자동배치가 실패했어요. 기존 배정은 바뀌지 않았어요. 아래 사유를 확인해 주세요.'
@@ -80,6 +81,8 @@ export const slotOrder = (a: Slot, b: Slot) => a.date.localeCompare(b.date) || D
 
 export interface DraftStoreOptions {
   now?: Date
+  /** The month to open, e.g. when coming back from a settings page; otherwise next month. */
+  month?: string
   pollMs?: number
   key?: () => string
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -112,7 +115,7 @@ export class DraftRosterStore {
     this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
-      month: moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
+      month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
       nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
     }
@@ -138,6 +141,14 @@ export class DraftRosterStore {
 
   /** Locks or unlocks editing for a confirm owned by the review store. */
   hold(held: boolean) { if (held !== this.state.held) this.patch({ held }) }
+  /** The server refused admin access while reading review data: the admin-only draft leaves the screen. */
+  accessLost(e: ApiError) {
+    // Reads already on the way (draft reload, candidates, job progress) belong to the revoked access: their late answers are dropped.
+    ++this.ticket; ++this.candidateTicket; ++this.pollTicket
+    this.stopPolling()
+    this.patch({ roster: null, job: null, pendingStart: null, ward: null, nurses: [], noDraft: false, selectedSlotId: null, candidates: null, candidatesLoading: false, loading: false, held: false,
+      error: true, notice: e.code === 'WARD_ADMIN_REQUIRED' ? '초안 편집은 병동 관리자만 할 수 있어요.' : ACCESS })
+  }
   /** A confirm was refused because the roster changed (412) or is no longer a draft: reload and wait for acknowledgement, as for edits. */
   conflictFrom(error: ApiError) { return conflictCodes.includes(error.code) ? this.onConflict(error) : this.reload(true).then(() => undefined) }
   /** After a confirm, the month has no draft any more; reload and keep the published message. */
@@ -202,7 +213,18 @@ export class DraftRosterStore {
     if (!this.state.noDraft) return Promise.resolve(false)
     return this.write(`create:${month}`, '초안 만들기', async key => {
       await this.api.createRoster(month, key)
-      return '초안을 만들었어요. 근무 설정에서 필요 인원을 정한 뒤 자동배치를 시작할 수 있어요.'
+      return '초안을 만들었어요. 이제 필요 인원을 채워 주세요.'
+    })
+  }
+
+  /** Replaces the month's demand with the expanded template. Only possible while nobody is placed (the server refuses otherwise). */
+  saveRequirements(items: Requirement[]) {
+    const roster = this.state.roster
+    if (!roster || items.length === 0) return Promise.resolve(false)
+    const total = items.reduce((sum, i) => sum + i.requiredCount, 0)
+    return this.write(`requirements:${roster.etag}`, '필요 인원 저장', async () => {
+      await this.api.requirements(roster.value.rosterId, items, roster.etag)
+      return `필요 인원 ${total}칸을 저장했어요. 이제 자동배치를 시작할 수 있어요.`
     })
   }
 
@@ -239,7 +261,7 @@ export class DraftRosterStore {
       if (e.status === 0 || e.status >= 500 || e.code === 'INVALID_RESPONSE') {
         const loaded = await this.reload(true)
         if (this.disposed) return false
-        this.patch({ error: true, notice: '자동배치 시작 결과가 불명확해요. 서버에 작업이 등록됐을 수 있어 편집을 잠가 두었어요. "같은 시작 요청으로 확인"을 눌러 작업을 찾아 주세요.' + (loaded ? '' : ' 최신 근무표도 불러오지 못했어요.') })
+        this.patch({ error: true, notice: '자동배치를 시작했는지 확인하지 못했어요. 이미 시작됐을 수 있어 편집을 잠가 두었어요. "자동배치 결과 다시 확인"을 눌러 주세요.' + (loaded ? '' : ' 최신 근무표도 불러오지 못했어요.') })
         return false
       }
       // A definite refusal: the server did not keep this start, so the request is dropped.
@@ -368,7 +390,7 @@ export class DraftRosterStore {
     return this.write(`assign:${slotId}:${nurseId}:${locked}:${roster.etag}`, '배치', async key => {
       const next = await this.api.assign(roster.value.rosterId, slotId, nurseId, locked, roster.etag, key)
       this.patch({ roster: next })
-      return `${name}을(를) 배치했어요. 서버가 필수 규칙을 다시 확인해 저장했어요.`
+      return `${name}을(를) 배치했어요.`
     })
   }
 

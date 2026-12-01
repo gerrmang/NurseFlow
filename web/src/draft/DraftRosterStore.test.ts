@@ -1,6 +1,7 @@
 import { json } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
 import { FakeDraftServer } from '../test/draftFixtures'
+import { ApiError } from '../api/http'
 import { createDraftApi } from './draftApi'
 import { DraftRosterStore } from './DraftRosterStore'
 
@@ -263,4 +264,16 @@ it('keeps polling after a non-terminal cancel answer supersedes an in-flight pol
   timers.shift()!()
   await vi.waitFor(() => expect(store.getSnapshot().job?.status).toBe('CANCELLED'))
   expect(store.running).toBe(false)
+})
+
+it('drops a draft reload and candidate read that were already on the way when access was lost', async () => {
+  const { store } = setup()
+  await store.reload()
+  // Candidates for a slot and a fresh reload are both in flight when the server refuses access elsewhere.
+  store.selectSlot('s-1')
+  const pending = store.reload()
+  store.accessLost(new ApiError(403, 'WARD_ADMIN_REQUIRED'))
+  expect(await pending).toBe(false)
+  await vi.waitFor(() => expect(store.getSnapshot().candidatesLoading).toBe(false))
+  expect(store.getSnapshot()).toMatchObject({ roster: null, ward: null, candidates: null, loading: false, notice: '초안 편집은 병동 관리자만 할 수 있어요.' })
 })
