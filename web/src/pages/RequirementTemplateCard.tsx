@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import type { DraftApi, HolidayDay, ShiftType } from '../draft/draftApi'
 import { monthLabel } from '../draft/flow'
 import { fromDraft } from '../ui/ReturnToDraft'
-import { DAY_TYPES, KINDS, dayTypeLabel, datesOf, emptyCounts, expandTemplate, offDays, shiftForKind, type DayType, type Kind, type TemplateRow } from '../draft/requirementTemplate'
+import { DAY_TYPES, KINDS, dayTypeLabel, datesOf, emptyCounts, expandTemplate, offDays, shiftForKind, templateOverLimit, type DayType, type Kind, type TemplateRow } from '../draft/requirementTemplate'
 
 const kindLabel: Record<Kind, string> = { DAY: '데이', EVENING: '이브닝', NIGHT: '나이트' }
 
@@ -42,6 +42,8 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
   const days = datesOf(month)
   const items = loaded ? expandTemplate(month, rows, shifts, off) : []
   const total = items.reduce((sum, i) => sum + i.requiredCount, 0)
+  // The server refuses a save over its size limits, so say why before the admin presses save.
+  const overLimit = templateOverLimit(items)
   const missingKinds = KINDS.filter(k => !shifts[k])
   const settings = `/wards/${encodeURIComponent(wardId)}/schedule-settings`
   const set = (row: TemplateRow, type: DayType, kind: Kind, value: number) => setCounts(prev => ({ ...prev, [row.teamId ?? '']: { ...row.counts, [type]: { ...row.counts[type], [kind]: value } } }))
@@ -77,7 +79,8 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
       <div className="draft-primary-row">
         {!current && <p className="notice">최신 근무 유형과 휴일 달력을 불러온 뒤에 저장할 수 있어요.</p>}
         <p role="status" aria-label="필요 인원 합계">{total > 0 ? `이 달 필요 인원은 모두 ${total}칸이에요.` : '아직 필요 인원이 없어요.'}</p>
-        <button type="button" disabled={disabled || total === 0 || !current} onClick={() => onSave(items)}>필요 인원 저장</button>
+        {overLimit && <p role="alert" className="error">{overLimit}</p>}
+        <button type="button" disabled={disabled || total === 0 || !current || overLimit !== null} onClick={() => onSave(items)}>필요 인원 저장</button>
       </div>
     </>}
   </section>
