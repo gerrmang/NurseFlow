@@ -258,3 +258,40 @@ button.roster-day:hover { background: var(--subtle); }
 .off-state-confirmed { background: var(--brand-soft); color: var(--brand-deep); }
 .off-state-rejected { background: var(--subtle); color: var(--muted); }
 .return-to-draft { margin: 0 0 8px; font-weight: 700; }
+/* Ward home (Figma J4·J5) and bottom navigation */
+.ward-shell { min-height: 100svh; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+.ward-shell .page, .ward-shell .off-page, .ward-shell .settings-page { min-height: auto; }
+.ward-nav { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+.ward-nav a { flex: 1; max-width: 144px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 64px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 16px; text-decoration: none; }
+.ward-nav a.active { color: var(--brand-deep); font-weight: 700; }
+.ward-home-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.ward-switch { display: flex; flex-direction: column; color: var(--text); text-decoration: none; }
+.ward-switch-hospital { color: var(--muted); font-size: 12px; line-height: 16px; }
+.ward-switch-name { font-size: 18px; font-weight: 700; line-height: 26px; }
+.home-card h2 { margin-bottom: 8px; }
+.home-card-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.home-card-title h2 { margin: 0; }
+.home-card-meta { color: var(--muted); font-size: 13px; line-height: 19px; margin-bottom: 12px; }
+.home-card > a.button { width: 100%; }
+.badge-warning { background: var(--warning-soft); color: var(--warning); }
+.todo-list, .more-list { list-style: none; padding: 0; margin: 0; }
+.todo-list a, .more-list a { display: flex; align-items: center; gap: 8px; min-height: 48px; color: var(--text); text-decoration: none; }
+.todo-list a > span:first-child, .more-list a { flex: 1; }
+.more-list a { justify-content: space-between; }
+.more-list button.link { min-height: 48px; }
+.todo-count { min-width: 28px; padding: 2px 8px; border-radius: 14px; background: var(--subtle); color: var(--muted); font-size: 12px; font-weight: 700; text-align: center; }
+.todo-count-active { background: var(--warning-soft); color: var(--warning); }
+.shift-counts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; font-weight: 700; }
+.shift-counts > span { display: inline-flex; align-items: center; gap: 6px; }
+.home-next { margin: 12px 0; padding: 20px; border-radius: 16px; background: var(--primary); color: #fff; }
+.home-next-label { font-size: 12px; font-weight: 700; line-height: 16px; opacity: .9; }
+.home-next-title { margin-top: 4px; font-size: 22px; font-weight: 700; line-height: 30px; }
+.home-next-time { margin-top: 4px; font-size: 13px; line-height: 19px; opacity: .9; }
+.week-strip { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.week-strip li { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; border-radius: 10px; }
+.week-strip li.week-today { background: var(--brand-soft); }
+.week-day { color: var(--muted); font-size: 12px; }
+.week-day.sunday { color: var(--error); }
+.week-day.saturday { color: var(--info); }
+.week-date { font-weight: 700; }
+.week-empty { color: var(--muted); }

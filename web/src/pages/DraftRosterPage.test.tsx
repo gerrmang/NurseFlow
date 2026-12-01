@@ -22,9 +22,9 @@ function setup(options: { admin?: boolean; draft?: boolean } = {}) {
   return { ...app, draft }
 }
 
-it('links admins to the draft page from the ward list', async () => {
-  const app = setup(); act(() => app.navigate('/wards'))
-  expect(await screen.findByRole('link', { name: '근무표 초안' })).toHaveAttribute('href', path)
+it('links admins to the draft page from the ward more menu', async () => {
+  const app = setup(); act(() => app.navigate(path.replace('/draft-roster', '/more')))
+  expect(await screen.findByRole('link', { name: '근무표 만들기' })).toHaveAttribute('href', path)
 })
 
 it('walks an empty month from preparation to saved requirements', async () => {

@@ -49,9 +49,9 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
   return { ...app, requests, offReads, recoverOff: () => { offFailure = false }, failOff: () => { offFailure = true }, setOffs: (next: typeof offs) => { offs = next }, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
 }
 
-it('offers published roster entry for both nurses and admins on the ward list', async () => {
-  const app = setup(); act(() => app.navigate('/wards'))
-  expect(await screen.findByRole('link', { name: '공개 근무표' })).toHaveAttribute('href', path)
+it('offers published roster entry from the ward home tab bar', async () => {
+  const app = setup(); act(() => app.navigate(path.replace('/published-roster', '')))
+  expect(await screen.findByRole('link', { name: '근무표' })).toHaveAttribute('href', path)
 })
 it('renders own night shift with ward timezone, selected date details and no inferred off', async () => {
   setup()
@@ -130,7 +130,7 @@ it('removes schedule immediately on logout and never restores it for a signed ou
   const app = setup(); await screen.findByRole('region', { name: '본인 공개 근무표' })
   await act(() => app.manager.logout())
   expect(screen.queryByRole('region', { name: '본인 공개 근무표' })).not.toBeInTheDocument()
-  expect(await screen.findByRole('button', { name: '카카오로 로그인' })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: '카카오로 시작하기' })).toBeInTheDocument()
 })
 it('drops the old schedule across an account change even when the new account cannot load wards', async () => {
   const app = setup(); await screen.findByRole('region', { name: '본인 공개 근무표' })

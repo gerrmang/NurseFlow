@@ -6,7 +6,7 @@ import { KakaoCallbackPage } from './pages/KakaoCallbackPage'
 import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { SessionStatusView } from './pages/SessionStatusView'
-import { WardsPage } from './pages/WardsPage'
+import { AUTO_OPEN_WARD, WardsPage } from './pages/WardsPage'
 import { PublishedRosterPage } from './pages/PublishedRosterPage'
 import { WardCreatePage } from './pages/WardCreatePage'
 import { StaffAdminPage } from './pages/StaffAdminPage'
@@ -19,6 +19,9 @@ import { INVITE_PATH } from './invite/inviteLink'
 import { useSessionState } from './session/SessionContext'
 import { CALLBACK_PATH, type SessionUser } from './session/SessionManager'
 import { WardCreationGuard } from './ward/WardCreationGuard'
+import { WardHomePage } from './pages/WardHomePage'
+import { WardMorePage } from './pages/WardMorePage'
+import { WardShell } from './ui/WardNav'
 
 export function AppRoutes() {
   return (
@@ -35,6 +38,8 @@ export function AppRoutes() {
         />
         <Route path="/wards/:wardId/invitations" element={<InvitationAdminRoute />} />
         <Route path="/wards/new" element={<RequireSession>{(user, epoch) => <WardCreatePage key={`${user.userId}:${epoch}`} epoch={epoch} />}</RequireSession>} />
+        <Route path="/wards/:wardId" element={<WardHomeRoute />} />
+        <Route path="/wards/:wardId/more" element={<WardMoreRoute />} />
         <Route path="/wards/:wardId/staff" element={<StaffAdminRoute />} />
         <Route path="/wards/:wardId/off-requests" element={<OffRequestsRoute />} />
         <Route path="/wards/:wardId/schedule-settings" element={<ScheduleSettingsRoute />} />
@@ -50,7 +55,7 @@ export function AppRoutes() {
 
 function OffRequestsRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <OffRequestsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId} current="off-requests"><OffRequestsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function ScheduleSettingsRoute() {
@@ -75,12 +80,22 @@ function DraftRosterRoute() {
 
 function PublishedRosterRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <PublishedRosterPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId} current="published-roster"><PublishedRosterPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function StaffAdminRoute() {
   const { wardId = '' } = useParams()
-  return <RequireSession>{(user, epoch) => <StaffAdminPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId} current="staff"><StaffAdminPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
+}
+
+function WardHomeRoute() {
+  const { wardId = '' } = useParams()
+  return <RequireSession>{(user, epoch) => <WardHomePage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
+}
+
+function WardMoreRoute() {
+  const { wardId = '' } = useParams()
+  return <RequireSession>{(user, epoch) => <WardMorePage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} />}</RequireSession>
 }
 
 function InvitationAdminRoute() {
@@ -94,7 +109,7 @@ function InvitationAdminRoute() {
 
 function HomeRedirect() {
   const state = useSessionState()
-  if (state.status === 'signedIn') return <Navigate to="/wards" replace />
+  if (state.status === 'signedIn') return <Navigate to="/wards" replace state={AUTO_OPEN_WARD} />
   if (state.status === 'signedOut') return <Navigate to="/login" replace />
   return <SessionStatusView />
 }
