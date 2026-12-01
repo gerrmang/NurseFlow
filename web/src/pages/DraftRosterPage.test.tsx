@@ -263,6 +263,33 @@ it('lists preferred days off the placement could not keep and opens the slot', a
   expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent('지금 배치: 가상 간호사 하나')
 })
 
+it('says when preferred days off could not be loaded after placement instead of hiding the card', async () => {
+  const app = setup(); const user = userEvent.setup()
+  const r = app.draft.roster!
+  r.slots[1]!.assignment = { nurseId: 'n-1', displayName: '가상 간호사 하나', locked: false }; r.slots[1]!.status = 'FILLED'; app.draft.bump()
+  app.draft.offRequests = [offRequest('o-1', 'n-1', `${app.draft.month}-02`)]
+  // Every read on first load fails (StrictMode mounts twice).
+  const fail = () => app.draft.failures.push({ match: '/off-requests', status: 503, body: { code: 'INTERNAL_ERROR' } })
+  fail(); fail()
+  const card = await screen.findByRole('region', { name: '반영하지 못한 희망 오프' })
+  expect(await within(card).findByRole('alert')).toHaveTextContent('배치에 반영됐는지 확인할 수 없어요')
+  await user.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+  await waitFor(() => expect(screen.getByRole('region', { name: '반영하지 못한 희망 오프' })).toHaveTextContent('반영하지 못한 희망 오프 1건'))
+  expect(within(screen.getByRole('region', { name: '반영하지 못한 희망 오프' })).queryByRole('alert')).toBeNull()
+})
+
+it('marks the last list as possibly out of date when a refresh of preferred days off fails', async () => {
+  const app = setup(); const user = userEvent.setup()
+  const r = app.draft.roster!
+  r.slots[1]!.assignment = { nurseId: 'n-1', displayName: '가상 간호사 하나', locked: false }; r.slots[1]!.status = 'FILLED'; app.draft.bump()
+  app.draft.offRequests = [offRequest('o-1', 'n-1', `${app.draft.month}-02`)]
+  const card = await screen.findByRole('region', { name: '반영하지 못한 희망 오프' })
+  expect(card).toHaveTextContent('반영하지 못한 희망 오프 1건')
+  app.draft.failures.push({ match: '/off-requests', status: 503, body: { code: 'INTERNAL_ERROR' } })
+  await user.click(screen.getByRole('button', { name: '새로고침' }))
+  expect(await within(screen.getByRole('region', { name: '반영하지 못한 희망 오프' })).findByRole('alert')).toHaveTextContent('이전에 불러온 목록이라 지금과 다를 수 있어요')
+})
+
 it('shows placed and required counts per shift under each day', async () => {
   const app = setup()
   const r = app.draft.roster!

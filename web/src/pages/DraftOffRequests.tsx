@@ -87,12 +87,25 @@ export function PendingOffRequestsCard({ off, wardId, month, disabled, onDecided
 export function UnmetOffRequestsCard({ off, slots, disabled, onSelect }: {
   off: DraftOffRequests; slots: readonly Slot[]; disabled: boolean; onSelect: (slotId: string) => void
 }) {
-  if (!off.requests) return null
+  // Without a list the admin cannot tell whether every request was kept: say so instead of showing nothing.
+  if (!off.requests) return off.failed ? <section className="card draft-off-unmet" aria-label="반영하지 못한 희망 오프">
+    <h2>반영하지 못한 희망 오프</h2>
+    <p role="alert" className="error">희망 오프를 불러오지 못해 배치에 반영됐는지 확인할 수 없어요.</p>
+    <button type="button" className="secondary" onClick={off.retry}>다시 불러오기</button>
+  </section> : null
   const unmet = unmetOffRequests(off.requests, slots)
-  if (unmet.length === 0) return null
+  // A failed refresh keeps the last list on screen, marked as possibly out of date.
+  const stale = off.failed && <>
+    <p role="alert" className="error">최신 희망 오프를 불러오지 못했어요. 아래는 이전에 불러온 목록이라 지금과 다를 수 있어요.</p>
+    <button type="button" className="secondary" onClick={off.retry}>다시 불러오기</button>
+  </>
+  if (unmet.length === 0) return off.failed ? <section className="card draft-off-unmet" aria-label="반영하지 못한 희망 오프">
+    <h2>반영하지 못한 희망 오프</h2>{stale}
+  </section> : null
   const confirmed = unmet.filter(u => u.request.status === 'CONFIRMED').length
   return <section className="card draft-off-unmet" aria-label="반영하지 못한 희망 오프">
     <h2>반영하지 못한 희망 오프 {unmet.length}건</h2>
+    {stale}
     <p className="notice">{confirmed > 0 ? `확정한 희망 오프와 겹친 배치 ${confirmed}건은 공개할 수 없어요. 배치를 바꿔 주세요.` : '희망한 날에 근무가 배치됐어요. 바꿀 수 있으면 칸을 눌러 다른 간호사로 바꿔 주세요.'}</p>
     <ol className="draft-problem-list" aria-label="희망 오프와 겹친 칸">{unmet.map(({ request, slot }) => <li key={request.requestId}>
       <button type="button" className="draft-problem" disabled={disabled} onClick={() => onSelect(slot.slotId)}>
