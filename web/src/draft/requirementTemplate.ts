@@ -44,6 +44,19 @@ export function shiftForKind(shifts: readonly ShiftType[]): Partial<Record<Kind,
   return result
 }
 
+/** The server takes at most this many (date, shift, team) entries in one requirements save. */
+export const MAX_REQUIREMENT_ITEMS = 1000
+/** The server's limit on the month's total required slots. */
+export const MAX_REQUIRED_SLOTS = 10_000
+
+/** Why the expanded demand cannot be saved as one request, or null when it fits the server's limits. */
+export function templateOverLimit(items: readonly Requirement[]): string | null {
+  if (items.length > MAX_REQUIREMENT_ITEMS) return `날짜·팀·근무 조합이 ${items.length.toLocaleString('ko-KR')}개예요. 한 번에 저장할 수 있는 조합은 ${MAX_REQUIREMENT_ITEMS.toLocaleString('ko-KR')}개까지라, 필요 없는 팀이나 근무는 0으로 비워 주세요.`
+  const total = items.reduce((sum, i) => sum + i.requiredCount, 0)
+  if (total > MAX_REQUIRED_SLOTS) return `필요 인원이 모두 ${total.toLocaleString('ko-KR')}칸이에요. 한 달에 저장할 수 있는 칸은 ${MAX_REQUIRED_SLOTS.toLocaleString('ko-KR')}칸까지라 인원을 줄여 주세요.`
+  return null
+}
+
 /** Expands the template into the full month's demand, one entry per date, team and shift with a positive count. */
 export function expandTemplate(month: string, rows: readonly TemplateRow[], shifts: Partial<Record<Kind, ShiftType>>, off: ReadonlySet<string>): Requirement[] {
   const items: Requirement[] = []

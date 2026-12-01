@@ -101,11 +101,15 @@ export class FakeDraftServer {
       const s = stale(); if (s) return s
       if (r.slots.some(x => x.assignment)) return json(409, { code: 'ASSIGNMENTS_EXIST' })
       const items = (body as { items: Requirement[] }).items
+      // Like the server: at most 1,000 entries per save.
+      if (items.length > 1000) return json(400, { code: 'INVALID_REQUIREMENTS' })
       this.savedRequirements = items
       const shift = (id: string) => this.shiftTypes.find(t => t.shiftTypeId === id)!
       r.slots = items.flatMap(item => Array.from({ length: item.requiredCount }, (_, i): Slot => ({
         slotId: `s-${item.date}-${item.shiftTypeId}-${item.teamId ?? 'all'}-${i}`, date: item.date, shiftTypeId: item.shiftTypeId, shiftCode: shift(item.shiftTypeId).code, shiftKind: shift(item.shiftTypeId).kind,
-        startAt: `${item.date}T00:00:00Z`, endAt: `${item.date}T08:00:00Z`, teamId: item.teamId ?? null, seniorRequired: false, status: 'UNFILLED', assignment: null,
+        startAt: `${item.date}T00:00:00Z`, endAt: `${item.date}T08:00:00Z`, teamId: item.teamId ?? null,
+        // Like the server: the first slot of each team demand needs a senior nurse.
+        seniorRequired: item.teamId != null && i === 0, status: 'UNFILLED', assignment: null,
       })))
       this.bump()
       const { slots: _slots, ...summary } = r; void _slots
