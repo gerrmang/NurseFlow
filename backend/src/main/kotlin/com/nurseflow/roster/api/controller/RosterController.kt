@@ -179,6 +179,28 @@ class RosterController(private val service: RosterService, private val generatio
             .header("Cache-Control", "private, no-store")
             .body(service.publishedWard(wardId, month, subject).toResponse())
 
+    @GetMapping("/wards/{wardId}/published-rosters/history")
+    fun publishedHistory(@PathVariable wardId: UUID, @RequestParam month: String, @CurrentSubject subject: String):
+        ResponseEntity<PublishedRevisionHistory> = ResponseEntity.ok()
+            .header("Cache-Control", "private, no-store")
+            .body(service.publishedHistory(wardId, month, subject).toResponse())
+
+    @GetMapping("/wards/{wardId}/published-rosters/changes")
+    fun publishedWardChanges(@PathVariable wardId: UUID, @RequestParam month: String, @CurrentSubject subject: String):
+        ResponseEntity<PublishedWardChanges> = ResponseEntity.ok()
+            .header("Cache-Control", "private, no-store")
+            .body(service.publishedWardChanges(wardId, month, subject).toResponse())
+
+    @GetMapping("/wards/{wardId}/published-rosters/mine/changes")
+    fun publishedMineChanges(@PathVariable wardId: UUID, @RequestParam month: String, @CurrentSubject subject: String):
+        ResponseEntity<PublishedPersonalChanges> = ResponseEntity.ok()
+            .header("Cache-Control", "private, no-store")
+            .body(service.publishedMineChanges(wardId, month, subject).toResponse())
+
+    @GetMapping("/rosters/{rosterId}/changes")
+    fun draftChanges(@PathVariable rosterId: UUID, @CurrentSubject subject: String): DraftChanges =
+        service.draftChanges(rosterId, subject).toResponse()
+
     @GetMapping("/wards/{wardId}/published-rosters/mine")
     fun publishedMine(@PathVariable wardId: UUID, @RequestParam month: String, @CurrentSubject subject: String):
         ResponseEntity<PublishedPersonalCalendar> = ResponseEntity.ok()

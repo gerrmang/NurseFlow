@@ -462,11 +462,10 @@ class RosterServiceIntegrationTest @Autowired constructor(
             "\"${service.etag(original.rosterId, added.rosterRevision)}\"", UUID.randomUUID(),
             acknowledgeAll(original.rosterId), admin)
 
-        val replacement = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
-        val emptyConfirmation = assertThrows(BusinessException::class.java) {
-            service.confirm(replacement.rosterId, tag(replacement), UUID.randomUUID(), acknowledgeAll(replacement.rosterId), admin)
-        }
-        assertEquals("ROSTER_REQUIREMENTS_REQUIRED", emptyConfirmation.errorCode.name)
+        val copiedDraft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        // A17: the revision draft starts as a copy of the published placement; cleared here to set new demand.
+        assertEquals(nurseId, copiedDraft.slots.single().assignment?.nurseId)
+        val replacement = clearAssignments(copiedDraft)
         assertEquals("PUBLISHED", service.getRoster(original.rosterId, admin).status)
         assertEquals(nurseId, service.publishedWard(wardId, "2026-11", admin).slots.single().assignment?.nurseId)
         val copied = service.listAbsences(replacement.rosterId, admin).single()
@@ -542,7 +541,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
         service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
         val publishedBefore = service.publishedWard(wardId, "2026-11", admin)
-        val draft = newRoster("2026-11", date, dayTypeId)
+        val draft = clearAssignments(service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID()))
         val request = offRequests.submit(wardId, nurseId, date, admin)
         // An undecided request is only a preference: the draft is not invalidated and manual assignment still works.
         assertEquals(draft.revision, service.getRoster(draft.rosterId, admin).revision)
@@ -1005,6 +1004,272 @@ class RosterServiceIntegrationTest @Autowired constructor(
     private fun <T> anyValue(): T {
         ArgumentMatchers.any<T>()
         return null as T
+    }
+
+    @Test
+    fun `a revision draft copies the published roster and the comparison shows only what changed`() {
+        val other = UUID.randomUUID()
+        addNurse(other, "test-nurse-2")
+        val dates = listOf(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 3))
+        val first = newRoster("2026-11", dates, dayTypeId)
+        var current = first
+        current.slots.forEach { slot ->
+            service.assign(current.rosterId, slot.slotId, tag(current), UUID.randomUUID(), AssignNurseRequest(nurseId, locked = slot.date == dates[0]), admin)
+            current = service.getRoster(current.rosterId, admin)
+        }
+        val leave = ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-11-19T15:00:00Z"), Instant.parse("2026-11-20T15:00:00Z"))
+        val withLeave = service.addAbsence(current.rosterId, tag(current), UUID.randomUUID(), leave, admin)
+        current = service.getRoster(current.rosterId, admin)
+        service.replaceRestDays(current.rosterId, tag(current), listOf(RosterRestDay(other, LocalDate.of(2026, 11, 10), RestDayKind.OF)), admin)
+        current = service.getRoster(current.rosterId, admin)
+        service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+        val firstPublished = service.getRoster(first.rosterId, admin)
+        assertTrue(withLeave.rosterRevision < firstPublished.revision)
+
+        // Only one publication: nothing to compare yet.
+        val alone = service.publishedWardChanges(wardId, "2026-11", admin)
+        assertEquals(null, alone.previousRevision)
+        assertEquals(emptyList<ShiftChange>(), alone.changes)
+        assertEquals(listOf(firstPublished.revision), service.publishedHistory(wardId, "2026-11", "test-nurse").items.map { it.revision })
+
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        assertTrue(draft.revision > firstPublished.revision)
+        assertEquals(firstPublished.slots.map { Triple(it.date, it.assignment?.nurseId, it.assignment?.locked) },
+            draft.slots.map { Triple(it.date, it.assignment?.nurseId, it.assignment?.locked) })
+        assertTrue(draft.slots.map { it.slotId }.none { it in firstPublished.slots.map { s -> s.slotId } })
+        assertEquals(1, service.listAbsences(draft.rosterId, admin).size)
+        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.size)
+        val unchanged = service.draftChanges(draft.rosterId, admin)
+        assertEquals(firstPublished.revision, unchanged.baseRevision)
+        assertEquals(emptyList<ShiftChange>(), unchanged.changes)
+        assertEquals(emptyList<AffectedAssignment>(), unchanged.affectedAssignments)
+
+        // Move the 3rd from nurse 1 to nurse 2; the published roster stays in force until the draft is confirmed.
+        val third = draft.slots.single { it.date == dates[1] }.slotId
+        service.unassign(draft.rosterId, third, tag(draft), admin)
+        var edited = service.getRoster(draft.rosterId, admin)
+        service.assign(edited.rosterId, third, tag(edited), UUID.randomUUID(), AssignNurseRequest(other), admin)
+        edited = service.getRoster(draft.rosterId, admin)
+        val changed = service.draftChanges(draft.rosterId, admin)
+        assertEquals(listOf(dates[1]), changed.changedDates)
+        assertEquals(setOf(nurseId, other), changed.affectedNurses.map { it.nurseId }.toSet())
+        assertEquals(listOf(nurseId), changed.changes.single().before.map { it.nurseId })
+        assertEquals(listOf(other), changed.changes.single().after.map { it.nurseId })
+        assertEquals(nurseId, service.publishedWard(wardId, "2026-11", admin).slots.single { it.date == dates[1] }.assignment?.nurseId)
+
+        service.confirm(edited.rosterId, tag(edited), UUID.randomUUID(), acknowledgeAll(edited.rosterId), admin)
+        val second = service.getRoster(draft.rosterId, admin)
+        val history = service.publishedHistory(wardId, "2026-11", "test-nurse").items
+        assertEquals(listOf(second.revision, firstPublished.revision), history.map { it.revision })
+        assertEquals(listOf(true, false), history.map { it.current })
+
+        val ward = service.publishedWardChanges(wardId, "2026-11", "test-nurse")
+        assertEquals(second.revision, ward.revision)
+        assertEquals(firstPublished.revision, ward.previousRevision)
+        assertEquals(listOf(dates[1]), ward.changedDates)
+        assertEquals("DAY", ward.changes.single().shiftCode)
+        assertEquals(listOf(nurseId), ward.changes.single().before.map { it.nurseId })
+        assertEquals(listOf(other), ward.changes.single().after.map { it.nurseId })
+
+        val mine = service.publishedMineChanges(wardId, "2026-11", "test-nurse")
+        assertEquals(listOf(dates[1]), mine.changes.map { it.date })
+        assertEquals(listOf("DAY"), mine.changes.single().before.map { it.shiftType })
+        assertEquals(emptyList<PersonalAssignment>(), mine.changes.single().after)
+        val theirs = service.publishedMineChanges(wardId, "2026-11", "test-nurse-2")
+        assertEquals(emptyList<PersonalAssignment>(), theirs.changes.single().before)
+        assertEquals(listOf("DAY"), theirs.changes.single().after.map { it.shiftType })
+    }
+
+    @Test
+    fun `a revision draft lists copied assignments that break a hard rule now`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        // Confirmed after publication: the copied assignment now breaks the rule.
+        offRequests.confirm(wardId, offRequests.submit(wardId, nurseId, date, admin).id, admin)
+        val changes = service.draftChanges(draft.rosterId, admin)
+        val affected = changes.affectedAssignments.single()
+        assertEquals(nurseId, affected.nurseId)
+        assertEquals(date, affected.date)
+        assertTrue(affected.violations.any { it.code == "CONFIRMED_OFF_REQUEST" })
+        assertEquals(listOf(date), changes.changedDates)
+        assertEquals(listOf(nurseId), changes.affectedNurses.map { it.nurseId })
+        assertEquals(emptyList<ShiftChange>(), changes.changes)
+    }
+
+    @Test
+    fun `leave approved after publication can overlap a copied assignment and blocks only the revision draft`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val leave = ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-11-01T15:00:00Z"), Instant.parse("2026-11-02T15:00:00Z"))
+        val first = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        // A first draft still refuses it: move the assignment first.
+        val refused = assertThrows(BusinessException::class.java) { service.addAbsence(first.rosterId, tag(first), UUID.randomUUID(), leave, admin) }
+        assertEquals("ABSENCE_ASSIGNMENT_OVERLAP", refused.errorCode.name)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val publishedBefore = service.publishedWard(wardId, "2026-11", admin)
+
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.addAbsence(draft.rosterId, tag(draft), UUID.randomUUID(), leave, admin)
+        val affected = service.draftChanges(draft.rosterId, admin).affectedAssignments.single()
+        assertEquals(date, affected.date)
+        assertTrue(affected.violations.any { it.code == "APPROVED_LEAVE_OVERLAP" })
+        val withLeave = service.getRoster(draft.rosterId, admin)
+        val blocked = assertThrows(BusinessException::class.java) {
+            service.confirm(draft.rosterId, tag(withLeave), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        }
+        assertTrue(blocked.ruleViolations.filterIsInstance<RuleDiagnostic>().any { it.code == "APPROVED_LEAVE_OVERLAP" })
+        assertEquals(publishedBefore, service.publishedWard(wardId, "2026-11", admin))
+
+        val moved = clearAssignments(withLeave)
+        assertEquals(emptyList<AffectedAssignment>(), service.draftChanges(draft.rosterId, admin).affectedAssignments)
+        service.confirm(draft.rosterId, tag(moved), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        assertEquals(null, service.publishedWard(wardId, "2026-11", admin).slots.single().assignment)
+    }
+
+    @Test
+    fun `a revision draft takes code, kind and times together from the current shift type`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        // The type is edited after publication (as the shift type settings would).
+        jdbc.update("UPDATE shift_types SET code='N2',kind='NIGHT',start_time='23:00:00',end_time='07:00:00',spans_midnight=TRUE WHERE shift_type_id=?", dayTypeId)
+        val slot = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID()).slots.single()
+        assertEquals("N2", slot.shiftCode)
+        assertEquals(ShiftKind.NIGHT.name, slot.shiftKind.toString())
+        assertEquals(Instant.parse("2026-11-02T14:00:00Z"), slot.startAt)
+        assertEquals(Instant.parse("2026-11-02T22:00:00Z"), slot.endAt)
+        // The published roster keeps what it was published with.
+        val kept = service.publishedWard(wardId, "2026-11", admin).slots.single()
+        assertEquals("DAY", kept.shiftCode)
+        assertEquals(Instant.parse("2026-11-01T22:00:00Z"), kept.startAt)
+    }
+
+    @Test
+    fun `a shift whose times change with the same nurse counts as a change`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        jdbc.update("UPDATE shift_types SET start_time='08:00:00',end_time='16:00:00' WHERE shift_type_id=?", dayTypeId)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        val changes = service.draftChanges(draft.rosterId, admin)
+        assertEquals(listOf(date), changes.changedDates)
+        assertEquals(listOf(nurseId), changes.affectedNurses.map { it.nurseId })
+        val change = changes.changes.single()
+        assertEquals(Instant.parse("2026-11-01T22:00:00Z"), change.before.single().startsAt)
+        assertEquals(Instant.parse("2026-11-01T23:00:00Z"), change.after.single().startsAt)
+        assertEquals(Instant.parse("2026-11-02T07:00:00Z"), change.after.single().endsAt)
+
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val ward = service.publishedWardChanges(wardId, "2026-11", admin)
+        assertEquals(listOf(date), ward.changedDates)
+        assertEquals(Instant.parse("2026-11-01T22:00:00Z"), ward.changes.single().before.single().startsAt)
+        assertEquals(Instant.parse("2026-11-01T23:00:00Z"), ward.changes.single().after.single().startsAt)
+        assertEquals(listOf(date), service.publishedMineChanges(wardId, "2026-11", "test-nurse").changes.map { it.date })
+    }
+
+    @Test
+    fun `publication history orders by the actual time and then the revision`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val first = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val draft = clearAssignments(service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID()))
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val firstRevision = service.getRoster(first.rosterId, admin).revision
+        val secondRevision = service.getRoster(draft.rosterId, admin).revision
+        // Instant text drops zero fractions, so "…00Z" sorts after the later "…00.500Z" as text.
+        jdbc.update("UPDATE rosters SET published_at='2026-11-01T00:00:00Z' WHERE roster_id=?", first.rosterId)
+        jdbc.update("UPDATE rosters SET published_at='2026-11-01T00:00:00.500Z' WHERE roster_id=?", draft.rosterId)
+        assertEquals(listOf(secondRevision, firstRevision), service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision })
+        assertEquals(firstRevision, service.publishedWardChanges(wardId, "2026-11", admin).previousRevision)
+        // Published at the same instant: the revision decides.
+        jdbc.update("UPDATE rosters SET published_at='2026-11-01T00:00:00Z' WHERE roster_id=?", draft.rosterId)
+        assertEquals(listOf(secondRevision, firstRevision), service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision })
+        assertEquals(firstRevision, service.publishedWardChanges(wardId, "2026-11", admin).previousRevision)
+    }
+
+    @Test
+    fun `a revision draft refuses a copied shift that the ward's clock change makes empty`() {
+        jdbc.update("UPDATE wards SET time_zone='America/New_York' WHERE ward_id=?", wardId)
+        val published = assign(newRoster("2026-03", LocalDate.of(2026, 3, 8), dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        // 02:30 does not exist on the spring-forward day: both ends land on 03:30 EDT, a zero-length shift.
+        jdbc.update("UPDATE shift_types SET start_time='02:30:00',end_time='03:30:00' WHERE shift_type_id=?", dayTypeId)
+        val refused = assertThrows(BusinessException::class.java) {
+            service.createRoster(wardId, CreateRosterRequest("2026-03"), admin, UUID.randomUUID())
+        }
+        assertEquals("INVALID_SHIFT_INTERVAL", refused.errorCode.name)
+        assertEquals(1, service.listRosters(wardId, "2026-03", admin).size)
+    }
+
+    @Test
+    fun `a nurse sees a shift whose code alone changed`() {
+        val date = LocalDate.of(2026, 11, 2)
+        val published = assign(newRoster("2026-11", date, dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        jdbc.update("UPDATE shift_types SET code='D2' WHERE shift_type_id=?", dayTypeId)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        assertEquals(listOf(date), service.publishedWardChanges(wardId, "2026-11", admin).changedDates)
+        val mine = service.publishedMineChanges(wardId, "2026-11", "test-nurse").changes.single()
+        assertEquals(listOf("DAY"), mine.before.map { it.shiftType })
+        assertEquals(listOf("D2"), mine.after.map { it.shiftType })
+    }
+
+    @Test
+    fun `a revision draft numbers above every revision the month has had`() {
+        val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val second = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        service.confirm(second.rosterId, tag(second), UUID.randomUUID(), acknowledgeAll(second.rosterId), admin)
+        // An older publication numbered above the active one (e.g. rows from before A17).
+        jdbc.update("UPDATE rosters SET revision=100 WHERE roster_id=?", first.rosterId)
+        val third = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        assertTrue(third.revision > 100)
+        service.confirm(third.rosterId, tag(third), UUID.randomUUID(), acknowledgeAll(third.rosterId), admin)
+        val revisions = service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision }
+        assertEquals(revisions.size, revisions.toSet().size)
+    }
+
+    @Test
+    fun `confirming a draft opened before A17 numbers it above every revision of the month`() {
+        val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val publishedRevision = service.getRoster(first.rosterId, admin).revision
+        // A draft opened before revision drafts started above the published one: one below it.
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        jdbc.update("UPDATE rosters SET revision=?,base_roster_id=NULL WHERE roster_id=?", publishedRevision - 1, draft.rosterId)
+        val legacy = service.getRoster(draft.rosterId, admin)
+        service.confirm(legacy.rosterId, tag(legacy), UUID.randomUUID(), acknowledgeAll(legacy.rosterId), admin)
+        val revisions = service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision }
+        assertEquals(listOf(publishedRevision + 1, publishedRevision), revisions)
+        assertEquals(publishedRevision, service.publishedWardChanges(wardId, "2026-11", admin).previousRevision)
+    }
+
+    @Test
+    fun `published comparisons need a published roster and the ward view, and draft changes need an admin`() {
+        val none = assertThrows(BusinessException::class.java) { service.publishedWardChanges(wardId, "2026-11", admin) }
+        assertEquals("PUBLISHED_ROSTER_NOT_FOUND", none.errorCode.name)
+        assertEquals(emptyList<PublishedRevision>(), service.publishedHistory(wardId, "2026-11", "test-nurse").items)
+        val published = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(published.rosterId, tag(published), UUID.randomUUID(), acknowledgeAll(published.rosterId), admin)
+        jdbc.update("UPDATE ward_memberships SET can_view_ward_calendar=FALSE WHERE subject='test-nurse'")
+        val noView = assertThrows(BusinessException::class.java) { service.publishedWardChanges(wardId, "2026-11", "test-nurse") }
+        assertEquals("WARD_CALENDAR_VIEW_REQUIRED", noView.errorCode.name)
+        assertEquals(emptyList<PersonalChange>(), service.publishedMineChanges(wardId, "2026-11", "test-nurse").changes)
+        val outsider = assertThrows(BusinessException::class.java) { service.publishedHistory(wardId, "2026-11", "someone-else") }
+        assertEquals("WARD_NOT_FOUND", outsider.errorCode.name)
+        assertThrows(BusinessException::class.java) { service.draftChanges(published.rosterId, "test-nurse") }
+    }
+
+    /** Unassigns every slot of a (revision) draft and returns it as it now stands. */
+    private fun clearAssignments(draft: RosterView): RosterView {
+        var current = draft
+        current.slots.filter { it.assignment != null }.forEach { slot ->
+            service.unassign(current.rosterId, slot.slotId, tag(current), admin)
+            current = service.getRoster(current.rosterId, admin)
+        }
+        return current
     }
 
     private fun newRoster(month: String, date: LocalDate, shiftTypeId: UUID): RosterView =

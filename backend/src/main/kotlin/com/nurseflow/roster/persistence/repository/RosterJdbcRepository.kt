@@ -46,12 +46,32 @@ class RosterJdbcRepository(
             Int::class.java, wardId, month,
         ) ?: 0) > 0
 
-    fun insertRoster(id: UUID, wardId: UUID, month: String) {
+    /**
+     * A17: a revision draft names the published roster it was copied from ([baseRosterId]) and starts above its
+     * revision, so the month's published revisions keep increasing.
+     */
+    fun insertRoster(id: UUID, wardId: UUID, month: String, revision: Int = 1, baseRosterId: UUID? = null) {
         jdbc.update(
-            "INSERT INTO rosters(roster_id,ward_id,roster_month,status,active,revision) VALUES(?,?,?,'DRAFT',FALSE,1)",
-            id, wardId, month,
+            "INSERT INTO rosters(roster_id,ward_id,roster_month,status,active,revision,base_roster_id) VALUES(?,?,?,'DRAFT',FALSE,?,?)",
+            id, wardId, month, revision, baseRosterId,
         )
     }
+
+    /**
+     * Every roster of the month ever published, the active one included, newest first. published_at is stored as
+     * Instant text, which drops zero fractions and so does not sort as time: it is ordered here as an instant, and
+     * a tie by the revision.
+     */
+    fun publishedHistory(wardId: UUID, month: String): List<DbRoster> = jdbc.query(
+        """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
+            WHERE r.ward_id=? AND r.roster_month=? AND r.status='PUBLISHED'""",
+        { rs, _ -> mapRoster(rs) }, wardId, month,
+    ).sortedWith(PUBLICATION_ORDER.reversed())
+
+    /** The highest revision any roster of the ward's month has reached, drafts and replaced publications included. */
+    fun maxRevision(wardId: UUID, month: String): Int = jdbc.queryForObject(
+        "SELECT COALESCE(MAX(revision),0) FROM rosters WHERE ward_id=? AND roster_month=?", Int::class.java, wardId, month,
+    ) ?: 0
 
     fun activePublished(wardId: UUID, month: String): DbRoster? = jdbc.query(
         """SELECT r.*,w.time_zone FROM rosters r JOIN wards w ON w.ward_id=r.ward_id
@@ -63,9 +83,16 @@ class RosterJdbcRepository(
         jdbc.update("UPDATE rosters SET active=FALSE WHERE ward_id=? AND roster_month=? AND active=TRUE", wardId, month)
     }
 
+    /**
+     * Publishes the draft above every revision its ward's month has had (its own included), so a draft opened before
+     * revision drafts started above the published roster (A17) cannot repeat a publication number. The caller holds
+     * the ward lock.
+     */
     fun publishRoster(rosterId: UUID, publishedAt: Instant, confirmedBy: String) {
         jdbc.update(
-            "UPDATE rosters SET status='PUBLISHED',active=TRUE,needs_revalidation=FALSE,revision=revision+1,published_at=?,confirmed_by=? WHERE roster_id=?",
+            """UPDATE rosters SET status='PUBLISHED',active=TRUE,needs_revalidation=FALSE,
+                    revision=(SELECT MAX(o.revision) FROM rosters o WHERE o.ward_id=rosters.ward_id AND o.roster_month=rosters.roster_month)+1,
+                    published_at=?,confirmed_by=? WHERE roster_id=?""",
             publishedAt.toString(), confirmedBy, rosterId,
         )
     }
@@ -202,13 +229,14 @@ class RosterJdbcRepository(
         jdbc.update("DELETE FROM roster_slots WHERE roster_id=?", rosterId)
     }
 
-    fun insertSlot(rosterId: UUID, slot: NewSlot) {
+    /** Inserts a slot; a revision draft's copied slot (A17) also carries its nurse and lock. */
+    fun insertSlot(rosterId: UUID, slot: NewSlot, nurseId: UUID? = null, locked: Boolean = false) {
         jdbc.update(
-            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,required_qualifications,team_id,senior_required)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO roster_slots(slot_id,roster_id,shift_date,shift_type_id,shift_code,shift_kind,starts_at,ends_at,required_qualifications,team_id,senior_required,nurse_id,locked)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             UUID.randomUUID(), rosterId, slot.date, slot.shiftTypeId, slot.shiftCode, slot.shiftKind.name,
             slot.startsAt.toString(), slot.endsAt.toString(),
-            mapper.writeValueAsString(slot.requiredQualifications), slot.teamId, slot.seniorRequired,
+            mapper.writeValueAsString(slot.requiredQualifications), slot.teamId, slot.seniorRequired, nurseId, locked,
         )
     }
 
@@ -496,6 +524,8 @@ class RosterJdbcRepository(
         ZoneId.of(rs.getString("time_zone")),
         rs.getString("published_at")?.let(Instant::parse), rs.getString("confirmed_by"),
         rs.getBoolean("needs_revalidation"),
+        rs.getObject("base_roster_id", UUID::class.java),
+        rs.getBoolean("active"),
     )
 
     private fun mapAbsence(rs: ResultSet) = DbAbsence(
@@ -508,3 +538,6 @@ class RosterJdbcRepository(
 }
 
 data class NurseCareer(val nurseId: UUID, val teamId: UUID?, val teamOrder: Int?, val careerStartedOn: String?)
+
+/** Oldest publication first: by the instant it was published, then by revision. */
+val PUBLICATION_ORDER: Comparator<DbRoster> = compareBy<DbRoster>({ it.publishedAt }, { it.revision })

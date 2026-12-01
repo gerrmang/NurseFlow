@@ -42,6 +42,7 @@ import com.nurseflow.roster.persistence.entity.DbNurse
 import com.nurseflow.roster.persistence.entity.DbRoster
 import com.nurseflow.roster.persistence.entity.DbSlot
 import com.nurseflow.roster.persistence.entity.NewSlot
+import com.nurseflow.roster.persistence.entity.ShiftDefinition
 import com.nurseflow.roster.persistence.repository.ConfirmationJdbcRepository
 import com.nurseflow.roster.persistence.repository.RosterJdbcRepository
 import com.nurseflow.roster.persistence.repository.SupportAllowanceJdbcRepository
@@ -102,10 +103,22 @@ class RosterService(
         if (repo.draftExistsForMonth(wardId, request.month)) {
             throw BusinessException(ErrorCode.DRAFT_EXISTS)
         }
+        // A17 (decision 18): with a published roster the admin's new draft is a revision draft. It starts as a copy of
+        // that roster (demand, placement and locks, absences, rest days) and above its revision; the published roster
+        // stays in force until the draft is confirmed. Each slot's code, kind and times come together from the
+        // shift type's current settings, like any draft slot (see [revisionSlot]).
         val published = repo.activePublished(wardId, request.month)
         val publishedAbsences = published?.let { repo.absences(it.id) }.orEmpty()
         val id = UUID.randomUUID()
-        repo.insertRoster(id, wardId, request.month)
+        // Above every revision the month has had, not only the active one's, so no publication number repeats.
+        repo.insertRoster(id, wardId, request.month, published?.let { repo.maxRevision(wardId, request.month) + 1 } ?: 1, published?.id)
+        published?.let { source ->
+            val shifts = mutableMapOf<UUID, ShiftDefinition?>()
+            repo.slots(source.id).forEach { slot ->
+                repo.insertSlot(id, revisionSlot(slot, shifts.getOrPut(slot.shiftTypeId) { repo.findShiftDefinition(slot.shiftTypeId, wardId) }, source.zone),
+                    slot.nurseId, slot.locked)
+            }
+        }
         publishedAbsences.forEach { absence ->
             repo.insertAbsence(UUID.randomUUID(), id, absence.nurseId, absence.kind, absence.startsAt, absence.endsAt)
         }
@@ -152,12 +165,7 @@ class RosterService(
             }
             val shift = repo.findShiftDefinition(item.shiftTypeId, roster.wardId)
                 ?: throw BusinessException(ErrorCode.SHIFT_TYPE_NOT_FOUND)
-            val start = item.date.atTime(shift.start).atZone(roster.zone).toInstant()
-            val endDate = if (shift.spansMidnight) item.date.plusDays(1) else item.date
-            val end = endDate.atTime(shift.end).atZone(roster.zone).toInstant()
-            if (!start.isBefore(end)) {
-                throw BusinessException(ErrorCode.INVALID_SHIFT_INTERVAL)
-            }
+            val (start, end) = shiftInterval(item.date, shift, roster.zone)
             val qualifications = item.requiredQualifications.distinct()
             if (teamId != null && item.requiredCount > 0 && shift.kind == ShiftKind.OTHER) {
                 throw BusinessException(ErrorCode.INVALID_REQUIREMENTS, safeDetail = "팀별 인력 수요는 D/E/N 근무 유형만 사용할 수 있습니다.")
@@ -646,6 +654,139 @@ class RosterService(
         return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own)
     }
 
+    /** A17: every publication of the month, newest first. Any ward member; no draft and no content. */
+    @Transactional(readOnly = true)
+    fun publishedHistory(wardId: UUID, month: String, subject: String): PublishedRevisionHistory {
+        parseMonth(month)
+        requireMember(wardId, subject)
+        val items = repo.publishedHistory(wardId, month).map { PublishedRevision(it.revision, it.publishedAt!!, it.active) }
+        return PublishedRevisionHistory(wardId, month, items)
+    }
+
+    /**
+     * A17: the active publication against the one right before it (decision 17), shift by shift. Only published
+     * rosters are compared, and only assignments: no absence, rest day or draft. Ward-wide view permission.
+     */
+    @Transactional(readOnly = true)
+    fun publishedWardChanges(wardId: UUID, month: String, subject: String): PublishedWardChanges {
+        parseMonth(month)
+        requireWardView(wardId, subject)
+        val (current, previous) = publishedPair(wardId, month)
+        val changes = previous?.let { shiftChanges(repo.slots(it.id), repo.slots(current.id)) }.orEmpty()
+        return PublishedWardChanges(
+            wardId, month, current.zone.id, current.revision, previous?.revision, changes.map { it.date }.distinct(), changes,
+        )
+    }
+
+    /** A17: the signed-in nurse's own days that changed between the two latest publications. */
+    @Transactional(readOnly = true)
+    fun publishedMineChanges(wardId: UUID, month: String, subject: String): PublishedPersonalChanges {
+        parseMonth(month)
+        requireMember(wardId, subject)
+        val nurseId = repo.findNurseIdBySubject(wardId, subject)
+            ?: throw BusinessException(ErrorCode.NURSE_IDENTITY_REQUIRED)
+        val (current, previous) = publishedPair(wardId, month)
+        fun own(roster: DbRoster) = repo.slots(roster.id).filter { it.nurseId == nurseId }.groupBy { it.date }
+        val changes = previous?.let { prev ->
+            val before = own(prev)
+            val after = own(current)
+            (before.keys + after.keys).sorted().mapNotNull { date ->
+                val old = before[date].orEmpty()
+                val new = after[date].orEmpty()
+                fun key(slots: List<DbSlot>) = slots.map(::assignmentKey).sorted()
+                if (key(old) == key(new)) null
+                else PersonalChange(date, old.map(::personal), new.map(::personal))
+            }
+        }.orEmpty()
+        return PublishedPersonalChanges(wardId, month, current.zone.id, current.revision, previous?.revision, changes)
+    }
+
+    /**
+     * A17: a revision draft against the published roster it was copied from: the shifts whose nurses differ, and the
+     * draft's assignments that break a hard rule now (added leave, a deactivated nurse, a changed policy). Admin only.
+     */
+    @Transactional(readOnly = true)
+    fun draftChanges(rosterId: UUID, subject: String): DraftChanges {
+        val roster = visibleToAdmin(rosterId, subject)
+        val base = roster.baseRosterId?.let(repo::findRoster)
+            ?: if (roster.status == "DRAFT") repo.activePublished(roster.wardId, roster.month) else null
+        val slots = repo.slots(roster.id)
+        val changes = base?.let { shiftChanges(repo.slots(it.id), slots) }.orEmpty()
+        val affected = if (roster.status == "DRAFT") {
+            val context = loadValidationContext(roster, slots)
+            val nurses = mutableMapOf<UUID, DbNurse?>()
+            slots.filter { it.nurseId != null }.mapNotNull { slot ->
+                val violations = candidateViolations(roster, slot, slot.nurseId!!, context, nurses)
+                if (violations.isEmpty()) null
+                else AffectedAssignment(slot.id, slot.date, slot.shiftTypeId, slot.shiftCode, slot.nurseId, slot.nurseName, violations)
+            }
+        } else emptyList()
+        val nurses = (changes.flatMap { change ->
+            // A nurse whose own entries differ: added, removed, or at other times.
+            fun of(list: List<ShiftAssignee>, id: UUID) = list.filter { it.nurseId == id }.map { "${it.shiftCode}|${it.startsAt}|${it.endsAt}" }.sorted()
+            (change.before + change.after).filter { of(change.before, it.nurseId) != of(change.after, it.nurseId) }
+                .map { ChangeNurse(it.nurseId, it.displayName) }
+        } + affected.map { ChangeNurse(it.nurseId, it.displayName) }).distinctBy { it.nurseId }.sortedBy { it.displayName ?: "" }
+        val dates = (changes.map { it.date } + affected.map { it.date }).distinct().sorted()
+        return DraftChanges(roster.id, roster.revision, base?.revision, dates, nurses, changes, affected)
+    }
+
+    /**
+     * A published slot as a revision draft slot: code, kind and times are computed together from the shift type's
+     * current settings, as [replaceRequirements] does. A type deactivated since keeps the published values, all
+     * three, so a slot never mixes two settings.
+     */
+    private fun revisionSlot(slot: DbSlot, shift: ShiftDefinition?, zone: ZoneId): NewSlot {
+        if (shift == null) {
+            return NewSlot(slot.date, slot.shiftTypeId, slot.shiftCode, slot.kind, slot.startsAt, slot.endsAt,
+                slot.requiredQualifications.toList(), slot.teamId, slot.seniorRequired)
+        }
+        val (start, end) = shiftInterval(slot.date, shift, zone)
+        return NewSlot(slot.date, slot.shiftTypeId, shift.code, shift.kind, start, end,
+            slot.requiredQualifications.toList(), slot.teamId, slot.seniorRequired)
+    }
+
+    /**
+     * The instants a shift of [shift] on [date] covers in the ward's [zone]. A clock change can make the local times
+     * empty or reversed (02:30–03:30 on a spring-forward day): refused as INVALID_SHIFT_INTERVAL, for new demand and
+     * for a revision draft's copied slots alike.
+     */
+    private fun shiftInterval(date: LocalDate, shift: ShiftDefinition, zone: ZoneId): Pair<Instant, Instant> {
+        val start = date.atTime(shift.start).atZone(zone).toInstant()
+        val end = (if (shift.spansMidnight) date.plusDays(1) else date).atTime(shift.end).atZone(zone).toInstant()
+        if (!start.isBefore(end)) throw BusinessException(ErrorCode.INVALID_SHIFT_INTERVAL)
+        return start to end
+    }
+
+    /** The active publication and the one published right before it, if any. */
+    private fun publishedPair(wardId: UUID, month: String): Pair<DbRoster, DbRoster?> {
+        val history = repo.publishedHistory(wardId, month)
+        val current = history.firstOrNull { it.active } ?: throw BusinessException(ErrorCode.PUBLISHED_ROSTER_NOT_FOUND)
+        // The history is newest first by time, then revision: the next entry is the one published right before.
+        return current to history.getOrNull(history.indexOf(current) + 1)
+    }
+
+    /**
+     * Shifts (date and type) whose assignments differ between [before] and [after], counting repeats. An assignment
+     * is the nurse with the code and times: the same nurse at other times (an edited shift type) is a change too.
+     */
+    private fun shiftChanges(before: List<DbSlot>, after: List<DbSlot>): List<ShiftChange> {
+        fun group(slots: List<DbSlot>) = slots.filter { it.nurseId != null }.groupBy { it.date to it.shiftTypeId }
+        val old = group(before)
+        val new = group(after)
+        return (old.keys + new.keys).sortedWith(compareBy({ it.first }, { it.second.toString() })).mapNotNull { key ->
+            val was = old[key].orEmpty()
+            val now = new[key].orEmpty()
+            if (was.map(::assignmentKey).sorted() == now.map(::assignmentKey).sorted()) return@mapNotNull null
+            fun nurses(slots: List<DbSlot>) = slots.map { ShiftAssignee(it.nurseId!!, it.nurseName, it.shiftCode, it.startsAt, it.endsAt) }.sortedBy { it.displayName ?: "" }
+            ShiftChange(key.first, key.second, (now.firstOrNull() ?: was.first()).shiftCode, nurses(was), nurses(now))
+        }
+    }
+
+    private fun personal(slot: DbSlot) = PersonalAssignment(slot.date, slot.shiftCode, slot.startsAt, slot.endsAt)
+
+    private fun assignmentKey(slot: DbSlot) = "${slot.nurseId}|${slot.shiftCode}|${slot.startsAt}|${slot.endsAt}"
+
     // ── Internal helpers ──
 
     private fun blockingViolations(roster: DbRoster, slots: List<DbSlot>): List<RuleDiagnostic> {
@@ -806,7 +947,11 @@ class RosterService(
                 it.nurseId == input.nurseId && dateOverlaps(it.date, roster.zone, input.startsAt, input.endsAt)
             }) throw BusinessException(ErrorCode.REST_DAY_CONFLICT)
         val adjacentPublished = repo.adjacentPublishedRosterIds(roster.wardId, roster.month).flatMap { repo.slots(it) }
-        val conflict = (repo.slots(roster.id) + adjacentPublished).any { slot ->
+        // A17: in a revision draft, leave approved after publication may overlap a copied assignment. That assignment
+        // then breaks APPROVED_LEAVE_OVERLAP, shows among the draft's affected assignments and blocks confirmation
+        // until it is moved. Other months' published shifts cannot be edited here, so those still refuse.
+        val own = if (roster.baseRosterId != null) emptyList() else repo.slots(roster.id)
+        val conflict = (own + adjacentPublished).any { slot ->
             slot.nurseId == input.nurseId && input.startsAt < slot.endsAt && slot.startsAt < input.endsAt
         }
         if (conflict) {
