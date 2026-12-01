@@ -4,6 +4,12 @@ import { Link, useLocation } from 'react-router'
 export interface FromDraft { from: 'draft-roster'; month: string }
 export const fromDraft = (month: string): FromDraft => ({ from: 'draft-roster', month })
 
+/** The draft's month when the admin came from the roster flow, so a monthly settings page opens on the same month. */
+export function useDraftMonth(): string | null {
+  const state = useLocation().state as Partial<FromDraft> | null
+  return state?.from === 'draft-roster' && typeof state.month === 'string' && /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(state.month) ? state.month : null
+}
+
 /** "Back to making the roster", shown only when the admin arrived here from the roster flow. */
 export function ReturnToDraft({ wardId }: { wardId: string }) {
   const state = useLocation().state as Partial<FromDraft> | null

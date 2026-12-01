@@ -31,6 +31,8 @@ export interface ReviewState {
 /** The roster editing side the review store needs: a lock while confirming and the shared conflict/publish handling. */
 export interface ReviewHost {
   hold(held: boolean): void
+  /** Called when a review read is refused for access: the host drops the draft it shows. */
+  accessLost(error: ApiError): void
   conflictFrom(error: ApiError): Promise<void>
   published(notice: string): Promise<void>
 }
@@ -109,6 +111,13 @@ export class DraftReviewStore {
     this.patch({ loading: true, loadedFor, loadedRevision: revision, readiness: null, check: null, affected: null })
     const [precheck, check, night, changes] = await Promise.allSettled([this.api.precheck(rosterId), this.api.confirmationCheck(rosterId), this.api.nightDiagnostics(rosterId), this.api.changes(rosterId)])
     if (this.disposed || ticket !== this.ticket) return
+    // A refused read means admin access was revoked: drop every review section and the draft, not just this section.
+    const denied = [precheck, check, night, changes].map(r => r.status === 'rejected' ? r.reason : null).find(e => e instanceof ApiError && access(e)) as ApiError | undefined
+    if (denied) {
+      this.patch({ loading: false, loadedFor: null, loadedRevision: null, precheck: null, check: null, affected: null, night: null, failed: [], ackedSlots: [], ackedHours: [] })
+      this.host.accessLost(denied)
+      return
+    }
     const value = <T,>(r: PromiseSettledResult<T>) => r.status === 'fulfilled' ? r.value : null
     const failed = ([['precheck', precheck], ['check', check], ['night', night], ['affected', changes]] as const).filter(([, r]) => r.status === 'rejected').map(([name]) => name)
     const nextCheck = value(check)
@@ -188,7 +197,7 @@ export class DraftReviewStore {
       // A definite answer: the server did not publish with this request.
       this.patch({ confirming: false, pendingConfirm: null })
       this.host.hold(false)
-      if (access(e)) { this.patch({ check: null, affected: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); return false }
+      if (access(e)) { this.patch({ check: null, affected: null, precheck: null, night: null, error: true, notice: '접근 권한이나 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요.' }); this.host.accessLost(e); return false }
       if (hostCodes.includes(e.code)) {
         this.patch({ loadedFor: null, notice: null })
         await this.host.conflictFrom(e)

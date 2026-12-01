@@ -15,7 +15,7 @@ export class FakeDraftServer {
   roster: Roster | null = null
   published = false
   job: GenerationJob | null = null
-  requests: { method: string; path: string; headers: Record<string, string>; body?: unknown }[] = []
+  requests: { method: string; path: string; headers: Record<string, string>; body?: unknown; month?: string | null }[] = []
   /** Next response override for a path fragment, used once. */
   failures: { match: string; status: number; body: unknown }[] = []
   blocked: Record<string, Diagnostic[]> = { 'n-2': [{ code: 'REST_AFTER_NIGHT', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.' }] }
@@ -74,7 +74,7 @@ export class FakeDraftServer {
     if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/off-requests|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
-    this.requests.push({ method, path, headers, body })
+    this.requests.push({ method, path, headers, body, month: url.searchParams.get('month') })
     const failure = this.failures.findIndex(f => path.includes(f.match))
     if (failure >= 0) { const [f] = this.failures.splice(failure, 1); return json(f!.status, f!.body) }
     if (!this.admin) return json(403, { code: 'WARD_ADMIN_REQUIRED' })
