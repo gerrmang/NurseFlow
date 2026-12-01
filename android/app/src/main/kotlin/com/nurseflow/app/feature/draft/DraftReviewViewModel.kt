@@ -13,6 +13,8 @@ data class CandidateList(val slotId: String, val etag: String, val items: List<C
 data class PendingStart(val rosterId: String, val etag: String, val preserve: Boolean, val key: String)
 data class PendingConfirm(val rosterId: String, val etag: String, val key: String, val body: ConfirmInput)
 data class Published(val month: String, val revision: Int)
+/** Why the last publish request itself was refused; earlier generation or save errors never land here. */
+data class ConfirmFailure(val message: String, val violations: List<RuleDiagnosticDto>)
 
 data class DraftReviewState(
     val month: String = YearMonth.now().plusMonths(1).toString(),
@@ -29,6 +31,7 @@ data class DraftReviewState(
     val pendingConfirm: PendingConfirm? = null, val published: Published? = null,
     val loading: Boolean = false, val busy: Boolean = false, val uncertain: Boolean = false, val conflict: Boolean = false,
     val forbidden: Boolean = false, val notice: String? = null, val error: Boolean = false, val violations: List<RuleDiagnosticDto> = emptyList(),
+    val confirmFailure: ConfirmFailure? = null,
 ) {
     val running: Boolean get() = job != null && !job.terminal
     /** Editing waits for any unknown result, conflict acknowledgement or running generation. */
@@ -438,6 +441,9 @@ class DraftReviewViewModel(
         }
     }
 
+    /** A fresh publish dialog starts without the previous request's refusal. */
+    fun openConfirm() { patch { it.copy(confirmFailure = null) } }
+
     /** Sends exactly the items the server listed, each acknowledged by the admin, with the loaded If-Match revision. */
     fun confirm() {
         val s = state.value
@@ -459,7 +465,7 @@ class DraftReviewViewModel(
     }
 
     private fun sendConfirm(request: PendingConfirm) {
-        patch { it.copy(busy = true, pendingConfirm = request, notice = null, error = false, violations = emptyList()) }
+        patch { it.copy(busy = true, pendingConfirm = request, notice = null, error = false, violations = emptyList(), confirmFailure = null) }
         scope.launch {
             try {
                 val response = draftCall { api.confirm(request.rosterId, request.etag, request.key, request.body).taggedBody() }.first
@@ -483,7 +489,8 @@ class DraftReviewViewModel(
                     else -> {
                         load(keep = true)
                         if (ex.code == "CONFIRM_ACK_MISMATCH") report { it.copy(ackedSlots = emptySet(), ackedHours = emptySet()) }
-                        report { it.copy(error = true, violations = ex.violations, notice = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요.") }
+                        val message = messages[ex.code] ?: "확정하지 못했어요. 최신 상태를 확인해 주세요."
+                        report { it.copy(error = true, violations = ex.violations, notice = message, confirmFailure = ConfirmFailure(message, ex.violations)) }
                     }
                 }
             }
