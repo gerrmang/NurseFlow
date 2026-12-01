@@ -19,8 +19,10 @@ import java.time.format.DateTimeFormatter
 
 enum class RosterMode { MINE, WARD }
 
-data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String)
-data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int)
+/** One own shift; [start] and [end] are the published instants, so "next" never relies on the date alone. */
+data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String, val start: Instant? = null, val end: Instant? = null)
+data class NextShift(val day: MineDay, val inProgress: Boolean)
+data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "")
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
 
 sealed interface RosterContent {
@@ -118,11 +120,11 @@ private fun timeRange(start: String, end: String, zone: ZoneId): String =
 internal fun PublishedPersonalCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
     return RosterContent.Mine(assignments.sortedBy { it.startsAt }.map {
-        MineDay(LocalDate.parse(it.date), it.shiftType, timeRange(it.startsAt, it.endsAt, zone))
+        MineDay(LocalDate.parse(it.date), it.shiftType, timeRange(it.startsAt, it.endsAt, zone), Instant.parse(it.startsAt), Instant.parse(it.endsAt))
     })
 }
 
-/** Groups by date, then by shift type; shows time ranges only (no D/E/N guessing). */
+/** Groups by date, then by shift type; the code comes from the published slot, never guessed from times. */
 internal fun PublishedWardCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
     val days = slots.groupBy { LocalDate.parse(it.date) }.toSortedMap().map { (date, daySlots) ->
@@ -133,9 +135,35 @@ internal fun PublishedWardCalendarDto.toContent(): RosterContent {
                     timeRange(group.first().startAt, group.first().endAt, zone),
                     group.mapNotNull { it.assignment?.displayName }.sorted(),
                     group.count { it.assignment == null },
+                    group.first().shiftCode,
                 )
             }
         WardDay(date, groups)
     }
     return RosterContent.Ward(days)
 }
+
+/**
+ * The own shift in progress at [now], otherwise the first one that starts after it; null when none is left.
+ * A shift that already ended today, or a night shift that ended this morning, is never "next".
+ */
+fun nextShift(days: List<MineDay>, now: Instant): NextShift? {
+    val timed = days.filter { it.start != null && it.end != null }.sortedBy { it.start }
+    timed.firstOrNull { !it.start!!.isAfter(now) && now.isBefore(it.end) }?.let { return NextShift(it, true) }
+    return timed.firstOrNull { it.start!!.isAfter(now) }?.let { NextShift(it, false) }
+}
+
+/**
+ * How long until "지금·다음 근무" can change: the next shift start or end after [now], but never more than a minute
+ * so a date change or a clock adjustment is picked up too.
+ */
+fun nextRefreshDelay(days: List<MineDay>, now: Instant): java.time.Duration {
+    val cap = java.time.Duration.ofMinutes(1)
+    val boundary = days.flatMap { listOfNotNull(it.start, it.end) }.filter { it.isAfter(now) }.minOrNull() ?: return cap
+    val wait = java.time.Duration.between(now, boundary)
+    return if (wait < cap) wait.plusMillis(1) else cap
+}
+
+/** Shift counts in the order the codes first appear in the month, e.g. D 8 · E 6 · N 4. No hours: those are for admins. */
+fun shiftCounts(days: List<MineDay>): List<Pair<String, Int>> =
+    days.groupingBy { it.shiftCode }.eachCount().entries.sortedBy { e -> days.indexOfFirst { it.shiftCode == e.key } }.map { it.key to it.value }

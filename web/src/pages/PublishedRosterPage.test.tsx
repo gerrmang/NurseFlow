@@ -44,15 +44,16 @@ it('offers published roster entry for both nurses and admins on the ward list', 
 it('renders own night shift with ward timezone, selected date details and no inferred off', async () => {
   setup()
   const section = await screen.findByRole('region', { name: '본인 공개 근무표' })
-  expect(section).toHaveTextContent('병동 시간대 Asia/Seoul')
+  expect(section).not.toHaveTextContent('Asia/Seoul')
+  expect(section).not.toHaveTextContent('revision')
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
   expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByText(`22:00 → ${month}-02 07:00`)).toBeInTheDocument()
-  expect(section).toHaveTextContent('근무가 표시되지 않은 날짜는 휴가·오프 여부를 뜻하지 않습니다.')
+  expect(section).toHaveTextContent('근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.')
 })
 it('renders full roster for admin including unfilled slots and supports date selection', async () => {
   const app = setup({ admin: true }); const user = userEvent.setup()
   const section = await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
-  expect(section).toHaveTextContent('필요 2 · 배정 1 · 미충원 1')
+  expect(section).toHaveTextContent('필요 2 · 배치 1 · 빈 칸 1')
   expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('가상 간호사')
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
   await user.click(screen.getByRole('button', { name: `${month}-02 보기` }))
@@ -61,7 +62,7 @@ it('renders full roster for admin including unfilled slots and supports date sel
 })
 it('hides ward tab without permission, including for an admin', async () => {
   setup({ permission: false, admin: true, empty: true })
-  expect(await screen.findByText('이번 달 배정된 근무가 없습니다.')).toBeInTheDocument()
+  expect(await screen.findByText(/월에 배정된 근무가 없어요/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '병동 전체' })).not.toBeInTheDocument()
 })
 it('keeps nurse rows in name and ID order when the slot response is reversed', async () => {
@@ -77,16 +78,16 @@ it('keeps nurse rows in name and ID order when the slot response is reversed', a
   expect(rows().map(row => row.textContent)).toEqual(['가상 간호사', '가상 간호사', '가상 나'])
   expect(firstDayCodes()).toEqual(['가상N', '가상D', '가상N'])
 })
-it.each([['PUBLISHED_ROSTER_NOT_FOUND', 404, '아직 확정된 근무표가 없습니다.'], ['WARD_NOT_FOUND', 404, '소속 병동을 확인할 수 없습니다.'], ['FORBIDDEN', 403, '이 근무표를 조회할 권한이 없습니다.'], ['NETWORK', 0, '서버에 연결할 수 없어요.']])('distinguishes %s and retries', async (code, status, message) => {
+it.each([['PUBLISHED_ROSTER_NOT_FOUND', 404, '근무표가 아직 공개되지 않았어요.'], ['WARD_NOT_FOUND', 404, '소속 병동을 확인하지 못했어요.'], ['FORBIDDEN', 403, '이 근무표를 볼 권한이 없어요.'], ['NETWORK', 0, '서버에 연결할 수 없어요.']])('distinguishes %s and retries', async (code, status, message) => {
   // NETWORK uses a synthetic server code to exercise the same user-facing mapping.
   const app = setup({ code, status: status || 500 })
   expect(await screen.findByText(new RegExp(message.replaceAll('.', '\\.')))).toBeInTheDocument()
-  app.recover(); await userEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+  app.recover(); await userEvent.click(screen.getByRole('button', { name: '다시 불러오기' }))
   expect(await screen.findByRole('region', { name: '본인 공개 근무표' })).toBeInTheDocument()
 })
 it('explains missing nurse identity and offers ward view', async () => {
   const app = setup({ code: 'NURSE_IDENTITY_REQUIRED', status: 403 })
-  expect(await screen.findByText(/활성 간호사 기록이 없어/)).toBeInTheDocument()
+  expect(await screen.findByText(/간호사 정보와 연결되지 않아/)).toBeInTheDocument()
   app.recover(); await userEvent.click(screen.getByRole('button', { name: '전체 보기' }))
   expect(await screen.findByRole('region', { name: '병동 전체 공개 근무표' })).toBeInTheDocument()
 })
@@ -108,10 +109,10 @@ it('keeps the selected day when switching roster modes and refreshing', async ()
   await userEvent.click(screen.getByRole('button', { name: `${month}-02 보기` }))
   await userEvent.click(screen.getByRole('button', { name: '병동 전체' }))
   await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
-  expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByRole('heading')).toHaveTextContent(`${month}-02`)
+  expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByRole('heading')).toHaveTextContent(`${Number(month.slice(5))}월 2일`)
   await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
   await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
-  expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByRole('heading')).toHaveTextContent(`${month}-02`)
+  expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByRole('heading')).toHaveTextContent(`${Number(month.slice(5))}월 2일`)
 })
 it('removes schedule immediately on logout and never restores it for a signed out visitor', async () => {
   const app = setup(); await screen.findByRole('region', { name: '본인 공개 근무표' })
@@ -135,4 +136,57 @@ it('opens the month given in the link, such as the one just published', async ()
   const app = setup({ admin: true, at: `${path}?month=2031-07` })
   await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue('2031-07'))
   await waitFor(() => expect(app.requests.some(r => r.includes('month=2031-07'))).toBe(true))
+})
+it('leads an unpublished month to preferred days off and the previous month', async () => {
+  const app = setup({ code: 'PUBLISHED_ROSTER_NOT_FOUND', status: 404 })
+  expect(await screen.findByText(/근무표가 아직 공개되지 않았어요/)).toBeInTheDocument()
+  const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  // The month on screen goes along, so the request lands on the month the nurse was looking at.
+  expect(screen.getByRole('link', { name: '희망 오프 내기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/off-requests?month=${month}`)
+  const [y, m] = month.split('-').map(Number) as [number, number]
+  const previous = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+  app.recover()
+  await userEvent.click(screen.getByRole('button', { name: `${Number(previous.slice(5))}월 근무표 보기` }))
+  expect(await screen.findByRole('region', { name: '본인 공개 근무표' })).toBeInTheDocument()
+  expect(app.requests.at(-1)).toContain(`month=${previous}`)
+  // A past month that was never published offers no preferred days off.
+  expect(screen.queryByRole('link', { name: '희망 오프 내기' })).not.toBeInTheDocument()
+})
+it('shows the next own shift without internal values', async () => {
+  setup()
+  const section = await screen.findByRole('region', { name: '본인 공개 근무표' })
+  const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  expect(within(section).getByRole('heading', { level: 2, name: `${Number(month.slice(0, 4))}년 ${Number(month.slice(5))}월 근무표` })).toBeInTheDocument()
+  // The fixture's shift is in the past by now or still ahead; never one that already ended.
+  const card = screen.queryByLabelText('다음 근무')
+  if (card) expect(card).not.toHaveTextContent(/revision|Asia\/Seoul/)
+})
+it('keeps a running shift on top and drops it once it has ended', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    // The fixture's night shift runs 13:00–22:00 UTC on the 1st.
+    vi.setSystemTime(new Date('2031-07-01T14:00:00Z'))
+    setup({ at: `${path}?month=2031-07` })
+    expect(await screen.findByLabelText('다음 근무')).toHaveTextContent('지금 근무 중')
+  } finally { vi.useRealTimers() }
+})
+it('does not keep a shift that already ended as the next one', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2031-07-01T23:00:00Z'))
+    setup({ at: `${path}?month=2031-07` })
+    await screen.findByRole('region', { name: '본인 공개 근무표' })
+    expect(screen.queryByLabelText('다음 근무')).not.toBeInTheDocument()
+  } finally { vi.useRealTimers() }
+})
+it('moves on from a shift once it ends while the page stays open', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  try {
+    // The fixture's night shift runs 13:00–22:00 UTC on the 1st; open the page 30 seconds before it ends.
+    vi.setSystemTime(new Date('2031-07-01T21:59:30Z'))
+    setup({ at: `${path}?month=2031-07` })
+    expect(await screen.findByLabelText('다음 근무')).toHaveTextContent('지금 근무 중')
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+    expect(screen.queryByLabelText('다음 근무')).not.toBeInTheDocument()
+  } finally { vi.useRealTimers() }
 })

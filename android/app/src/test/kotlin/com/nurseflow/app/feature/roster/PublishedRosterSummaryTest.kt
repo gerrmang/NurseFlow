@@ -1,0 +1,74 @@
+package com.nurseflow.app.feature.roster
+
+import com.nurseflow.app.core.network.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+
+class PublishedRosterSummaryTest {
+    private fun day(date: String, code: String) = MineDay(LocalDate.parse(date), code, "07:00–15:00")
+
+    private fun timed(date: String, code: String, start: String, end: String) =
+        MineDay(LocalDate.parse(date), code, "", Instant.parse(start), Instant.parse(end))
+
+    @Test fun nextShiftUsesTheShiftsRealStartAndEnd() {
+        val day = timed("2026-12-03", "D", "2026-12-02T22:00:00Z", "2026-12-03T06:00:00Z")
+        val night = timed("2026-12-03", "N", "2026-12-03T13:00:00Z", "2026-12-03T22:00:00Z")
+        val later = timed("2026-12-05", "E", "2026-12-05T06:00:00Z", "2026-12-05T14:00:00Z")
+        val days = listOf(day, night, later)
+        // Running now stays on top.
+        assertEquals(NextShift(day, true), nextShift(days, Instant.parse("2026-12-03T01:00:00Z")))
+        // A day shift that already ended today is not "next"; the night shift is.
+        assertEquals(NextShift(night, false), nextShift(days, Instant.parse("2026-12-03T07:00:00Z")))
+        // A night shift past midnight is still in progress until it ends.
+        assertEquals(NextShift(night, true), nextShift(days, Instant.parse("2026-12-03T21:00:00Z")))
+        assertEquals(NextShift(later, false), nextShift(days, Instant.parse("2026-12-03T22:00:00Z")))
+        assertNull(nextShift(days, Instant.parse("2026-12-06T00:00:00Z")))
+        assertNull(nextShift(emptyList(), Instant.parse("2026-12-01T00:00:00Z")))
+    }
+
+    @Test fun theScreenWakesAtTheNextShiftStartOrEndSoAFinishedShiftDropsOff() {
+        val night = timed("2026-12-03", "N", "2026-12-03T13:00:00Z", "2026-12-03T22:00:00Z")
+        // 30 seconds before the night shift ends: wake just after it ends, then the card moves on.
+        val before = Instant.parse("2026-12-03T21:59:30Z")
+        val wait = nextRefreshDelay(listOf(night), before)
+        assertTrue(wait.toMillis() in 30_000..30_010)
+        val after = before.plus(wait)
+        assertNull(nextShift(listOf(night), after))
+        assertEquals(NextShift(night, true), nextShift(listOf(night), before))
+        // Far from any boundary (or with none left) it still re-reads the clock every minute.
+        assertEquals(java.time.Duration.ofMinutes(1), nextRefreshDelay(listOf(night), Instant.parse("2026-12-01T00:00:00Z")))
+        assertEquals(java.time.Duration.ofMinutes(1), nextRefreshDelay(emptyList(), Instant.parse("2026-12-01T00:00:00Z")))
+    }
+
+    @Test fun personalCalendarKeepsTheInstantsForNextShift() {
+        val calendar = PublishedPersonalCalendarDto("2026-12", "Asia/Seoul", listOf(
+            PersonalAssignmentDto("2026-12-03", "N", "2026-12-03T13:00:00Z", "2026-12-03T22:00:00Z"),
+        ))
+        val day = (calendar.toContent() as RosterContent.Mine).days.single()
+        assertEquals(Instant.parse("2026-12-03T13:00:00Z"), day.start)
+        assertEquals("22:00–07:00", day.timeLabel)
+    }
+
+    @Test fun countsKeepTheOrderCodesFirstAppearAndShowNoHours() {
+        val days = listOf(day("2026-12-01", "N"), day("2026-12-02", "D"), day("2026-12-03", "N"))
+        assertEquals(listOf("N" to 2, "D" to 1), shiftCounts(days))
+    }
+
+    @Test fun wardGroupsCarryThePublishedShiftCode() {
+        val calendar = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(
+            StaffingSlotDto("2026-12-01", "t-n", "2026-12-01T14:00:00Z", "2026-12-01T22:00:00Z", "FILLED", AssignmentDto("가상 간호사 둘"), "N"),
+            StaffingSlotDto("2026-12-01", "t-d", "2026-12-01T22:00:00Z", "2026-12-02T06:00:00Z", "UNFILLED", null, "D"),
+        ))
+        val groups = (calendar.toContent() as RosterContent.Ward).days.single().groups
+        assertEquals(listOf("N", "D"), groups.map { it.code })
+        assertEquals(1, groups[1].unfilled)
+    }
+
+    @Test fun labelsAreKorean() {
+        assertEquals("2026년 12월", monthLabel(YearMonth.of(2026, 12)))
+        assertEquals("12월 1일 (화)", dateLabel(LocalDate.parse("2026-12-01")))
+    }
+}

@@ -1,8 +1,10 @@
 package com.nurseflow.app.ui
 
+import java.time.YearMonth
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -54,6 +56,10 @@ fun NurseFlowRoot(container: AppContainer) {
     var adminWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var staffWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var offWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    /** The month preferred days off opens on, when it was opened for one (e.g. an unpublished month); null for its default. */
+    var offMonth by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    /** Counts entries into preferred days off, so a reused screen opens on the month it was opened for each time. */
+    var offEntry by rememberSaveable(sessionKey) { mutableStateOf(0) }
     var scheduleWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var holidayWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var draftWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
@@ -168,8 +174,11 @@ fun NurseFlowRoot(container: AppContainer) {
                                         OffRequestViewModel(container.offRequestApi(), offWard.wardId, offWard.isAdmin,
                                             memberships = { container.api.wards().items },
                                             sessionValid = { val now = container.session.state.value; now is SessionState.SignedIn && now.userId == current.userId && now.generation == current.generation },
-                                            onSessionInvalid = { container.logout() })
+                                            onSessionInvalid = { container.logout() },
+                                            initialMonth = offMonth?.let(YearMonth::parse) ?: YearMonth.now())
                                     }
+                                    val openMonth = offMonth?.let(YearMonth::parse) ?: YearMonth.now()
+                                    LaunchedEffect(offEntry) { off.enter(offEntry, openMonth) }
                                     OffRequestScreen(offWard.wardName, off) { offWardId = null; wardsModel.reload(silent = true) }
                                 }
                                 draftWard != null -> {
@@ -240,7 +249,7 @@ fun NurseFlowRoot(container: AppContainer) {
                                     onCreateWard = enterCreate,
                                     onLogout = container::logout,
                                     onManageStaff = { staffWardId = it.wardId },
-                                    onOffRequests = { offWardId = it.wardId },
+                                    onOffRequests = { offMonth = null; offEntry += 1; offWardId = it.wardId },
                                     onScheduleSettings = { scheduleWardId = it.wardId },
                                     onHolidaySettings = { holidayWardId = it.wardId },
                                     onDraftRoster = { draftWardId = it.wardId },
@@ -250,7 +259,10 @@ fun NurseFlowRoot(container: AppContainer) {
                                     val roster = viewModel(key = "roster-${ward.wardId}") {
                                         PublishedRosterViewModel(container.api, ward.wardId, ward.canViewWardCalendar)
                                     }
-                                    PublishedRosterScreen(ward.wardName, wardEntry, roster) { selectedWardId = null }
+                                    PublishedRosterScreen(ward.wardName, wardEntry, roster,
+                                        // Not published yet: a member can still send preferred days off for that month.
+                                        onOffRequests = if (ward.isAdmin || "WARD_MEMBER" in ward.roles) ({ month -> offMonth = month.toString(); offEntry += 1; offWardId = ward.wardId }) else null,
+                                    ) { selectedWardId = null }
                                 }
                             }
                             if (pasting) PasteInviteDialog(onDismiss = { pasting = false }) {

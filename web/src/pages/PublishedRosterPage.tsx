@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { createPublishedRosterApi, type WardCalendar } from '../api/publishedRosterApi'
 import { errorMessage } from '../messages'
-import { monthDates, shiftTime } from '../roster/calendar'
+import { koreanDay, koreanMonth, localDate, monthDates, nextRefreshMs, nextShift, shiftTime } from '../roster/calendar'
 import { moveMonth, PublishedRosterStore, validMonth, type RosterResult } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
@@ -41,11 +41,16 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         {state.ward.canViewWardCalendar && <button type="button" className="secondary" aria-pressed={state.mode === 'ward'} onClick={() => store.selectMode('ward')}>병동 전체</button>}
       </div>}
       </div>
-      {state.status === 'loading' && <p role="status">{state.month} 근무표를 불러오고 있어요…</p>}
+      {state.status === 'loading' && <p role="status">{koreanMonth(state.month)} 근무표를 불러오고 있어요…</p>}
       {state.status === 'error' && <section className="card">
         <p role={state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' ? 'status' : 'alert'}>{rosterError(state.error!.code, state.error!.status, state.month)}</p>
-        {state.error?.code === 'NURSE_IDENTITY_REQUIRED' && state.ward?.canViewWardCalendar && <button type="button" onClick={() => store.selectMode('ward')}>전체 보기</button>}
-        <button type="button" className="secondary" onClick={() => void store.load()}>다시 시도</button>
+        <div className="actions">
+          {state.error?.code === 'NURSE_IDENTITY_REQUIRED' && state.ward?.canViewWardCalendar && <button type="button" onClick={() => store.selectMode('ward')}>전체 보기</button>}
+          {/* Not published yet: a member can still send preferred days off for this or a later month. */}
+          {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && state.month >= localDate(new Date()).slice(0, 7) && <Link className="button" to={`/wards/${encodeURIComponent(wardId)}/off-requests?month=${state.month}`}>희망 오프 내기</Link>}
+          {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && validMonth(moveMonth(state.month, -1)) && <button type="button" className="secondary" onClick={() => store.selectMonth(moveMonth(state.month, -1))}>{Number(moveMonth(state.month, -1).slice(5))}월 근무표 보기</button>}
+          <button type="button" className="secondary" onClick={() => void store.load()}>다시 불러오기</button>
+        </div>
       </section>}
       {state.result && <RosterContent result={state.result} selected={selectedDates[state.month] ?? `${state.month}-01`} onSelect={date => setSelectedDates(current => ({ ...current, [state.month]: date }))} />}
       </div>
@@ -54,23 +59,45 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
 }
 
 function rosterError(code: string, status: number, month: string) {
-  if (code === 'PUBLISHED_ROSTER_NOT_FOUND') return `${month} · 아직 확정된 근무표가 없습니다.`
-  if (code === 'NURSE_IDENTITY_REQUIRED') return '계정에 연결된 활성 간호사 기록이 없어 본인 근무표를 조회할 수 없습니다. 관리자에게 확인해 주세요.'
-  if (code === 'WARD_NOT_FOUND') return '소속 병동을 확인할 수 없습니다. 내 병동 목록에서 소속을 확인해 주세요.'
-  if (status === 403) return '이 근무표를 조회할 권한이 없습니다. 내 병동 목록에서 권한을 확인해 주세요.'
+  if (code === 'PUBLISHED_ROSTER_NOT_FOUND') return `${Number(month.slice(5))}월 근무표가 아직 공개되지 않았어요. 관리자가 공개하면 여기에 바로 보여요.`
+  if (code === 'NURSE_IDENTITY_REQUIRED') return '계정이 이 병동의 간호사 정보와 연결되지 않아 내 근무를 찾지 못했어요. 병동 관리자에게 연결을 요청해 주세요.'
+  if (code === 'WARD_NOT_FOUND') return '소속 병동을 확인하지 못했어요. 내 병동 목록에서 소속을 확인해 주세요.'
+  if (status === 403) return '이 근무표를 볼 권한이 없어요. 내 병동 목록에서 권한을 확인해 주세요.'
   return errorMessage(code, status)
+}
+
+/**
+ * The current time for "지금·다음 근무": re-read at each shift start or end (at least every minute) while the page is
+ * open, and again when the tab becomes visible.
+ */
+function useNow(items: readonly { start: string; end: string }[]): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setTimeout(() => setNow(new Date()), nextRefreshMs(items, new Date()))
+    return () => clearTimeout(timer)
+  }, [items, now])
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible') setNow(new Date()) }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+  return now
 }
 
 function RosterContent({ result, selected, onSelect }: { result: RosterResult; selected: string; onSelect: (date: string) => void }) {
   const { calendar } = result
   const items = result.mode === 'mine'
     ? result.calendar.assignments.map((item, i) => ({ id: `mine-${i}`, date: item.date, code: item.shiftType, start: item.startsAt, end: item.endsAt, name: null }))
-    : result.calendar.slots.map(item => ({ id: item.slotId, date: item.date, code: item.shiftCode, start: item.startAt, end: item.endAt, name: item.assignment?.displayName ?? '미충원' }))
+    : result.calendar.slots.map(item => ({ id: item.slotId, date: item.date, code: item.shiftCode, start: item.startAt, end: item.endAt, name: item.assignment?.displayName ?? '빈 칸' }))
   const sorted = [...items].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
+  const now = useNow(items)
+  const today = localDate(now)
+  const next = nextShift<(typeof items)[number]>(items, now)
   return <section aria-label={result.mode === 'mine' ? '본인 공개 근무표' : '병동 전체 공개 근무표'}>
-    <details className="roster-metadata"><summary>{calendar.month} 공개 근무표 · 공개 정보</summary><p className="notice">{calendar.month} · 병동 시간대 {calendar.timeZone} · 공개 revision {calendar.revision}</p></details>
-    {result.mode === 'mine' && items.length === 0 && <p role="status">이번 달 배정된 근무가 없습니다.</p>}
-    {result.mode === 'ward' && <p>필요 {result.calendar.staffing.required} · 배정 {result.calendar.staffing.assigned} · 미충원 {result.calendar.staffing.unfilled}</p>}
+    <h2>{koreanMonth(calendar.month)} 근무표</h2>
+    {result.mode === 'mine' && items.length === 0 && <p role="status">{Number(calendar.month.slice(5))}월에 배정된 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.</p>}
+    {result.mode === 'mine' && next && <p className="card roster-next" aria-label="다음 근무"><strong>{next.inProgress ? '지금 근무 중' : next.item.date === today ? '오늘 근무' : '다음 근무'}</strong> {koreanDay(next.item.date)} · {next.item.code} {shiftTime(next.item.start, next.item.end, calendar.timeZone)}</p>}
+    {result.mode === 'ward' && <p>필요 {result.calendar.staffing.required} · 배치 {result.calendar.staffing.assigned} · 빈 칸 {result.calendar.staffing.unfilled}</p>}
     <div className={`roster-workspace roster-workspace-${result.mode}`}>
     <div className={result.mode === 'ward' ? 'mobile-roster-calendar' : ''}>
     <div className="roster-calendar" aria-label={`${calendar.month} 날짜 선택`}>
@@ -85,20 +112,20 @@ function RosterContent({ result, selected, onSelect }: { result: RosterResult; s
     {result.mode === 'ward' && <WardMonthTable calendar={result.calendar} selected={selected} onSelect={onSelect} />}
     <aside className="roster-day-panel">
     <section className="card" aria-label="선택 날짜 근무">
-      <h2>{selected}</h2>
+      <h2>{koreanDay(selected)}</h2>
       {!items.some(item => item.date === selected) && <p>표시할 근무가 없습니다.</p>}
       <ul className="roster-shifts">{sorted.filter(item => item.date === selected).map(item => <li key={item.id}>
         <ShiftChip code={item.code} />{item.name !== null && <span className="person-chip">{item.name}</span>}
         <span>{shiftTime(item.start, item.end, calendar.timeZone)}</span>
       </li>)}</ul>
     </section>
-    {result.mode === 'mine' && <section className="card roster-counts" aria-label="월 배정 건수"><h2>{Number(calendar.month.slice(-2))}월 배정</h2>{[...new Set(items.map(item => item.code))].map(code => <p key={code}><ShiftChip code={code} /><span>{items.filter(item => item.code === code).length}건</span></p>)}</section>}
-    <p className="notice roster-note">근무가 표시되지 않은 날짜는 휴가·오프 여부를 뜻하지 않습니다.</p>
+    {result.mode === 'mine' && <section className="card roster-counts" aria-label="월 배정 건수"><h2>{Number(calendar.month.slice(-2))}월 배정</h2>{[...new Set(items.map(item => item.code))].map(code => <p key={code}><ShiftChip code={code} /><span>{items.filter(item => item.code === code).length}번</span></p>)}</section>}
+    <p className="notice roster-note">근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.</p>
     </aside>
     </div>
     <details className="card"><summary>월 전체 근무 목록</summary>
       {sorted.length === 0 ? <p>표시할 근무가 없습니다.</p> : <ul className="roster-shifts">{sorted.map(item => <li key={item.id}>
-        <time dateTime={item.date}>{item.date}</time><ShiftChip code={item.code} />{item.name !== null && <span>{item.name}</span>}<span>{shiftTime(item.start, item.end, calendar.timeZone)}</span>
+        <time dateTime={item.date}>{koreanDay(item.date)}</time><ShiftChip code={item.code} />{item.name !== null && <span>{item.name}</span>}<span>{shiftTime(item.start, item.end, calendar.timeZone)}</span>
       </li>)}</ul>}
     </details>
   </section>
