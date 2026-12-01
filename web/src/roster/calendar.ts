@@ -34,3 +34,39 @@ export function shiftTime(start: string, end: string, timeZone: string): string 
   const endDate = ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)!.value).join('-')
   return `${time.format(a)} → ${day.format(a) === day.format(b) ? '' : `${endDate} `}${time.format(b)}`
 }
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
+/** "2027년 1월" from YYYY-MM; anything else is shown as it came. */
+export function koreanMonth(month: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(month)
+  return m ? `${Number(m[1])}년 ${Number(m[2])}월` : month
+}
+/** "1월 5일 (화)" from YYYY-MM-DD; anything else is shown as it came. */
+export function koreanDay(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date
+  const day = new Date(`${date}T00:00:00Z`)
+  return `${day.getUTCMonth() + 1}월 ${day.getUTCDate()}일 (${WEEKDAYS[day.getUTCDay()]})`
+}
+/** Local calendar date YYYY-MM-DD of [now]. */
+export function localDate(now: Date): string {
+  return `${now.getFullYear().toString().padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+/**
+ * The shift in progress at [now], otherwise the first one that starts after it; null when none is left.
+ * Uses the shift's own start and end instants, so a shift that already ended today is never "next".
+ */
+export function nextShift<T extends { start: string; end: string }>(items: readonly T[], now: Date): { item: T; inProgress: boolean } | null {
+  const at = now.getTime()
+  const sorted = [...items].sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+  const current = sorted.find(item => Date.parse(item.start) <= at && at < Date.parse(item.end))
+  if (current) return { item: current, inProgress: true }
+  const upcoming = sorted.find(item => Date.parse(item.start) > at)
+  return upcoming ? { item: upcoming, inProgress: false } : null
+}
+
+/** Milliseconds until "지금·다음 근무" can change: the next start or end after [now], at most a minute. */
+export function nextRefreshMs(items: readonly { start: string; end: string }[], now: Date): number {
+  const at = now.getTime()
+  const next = items.flatMap(item => [Date.parse(item.start), Date.parse(item.end)]).filter(t => t > at).sort((a, b) => a - b)[0]
+  return next === undefined ? 60_000 : Math.min(60_000, next - at + 1)
+}

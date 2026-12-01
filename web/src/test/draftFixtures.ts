@@ -1,5 +1,6 @@
 import { json } from './fakeAuthServer'
 import { WARD_1 } from './fakeInvitationBackend'
+import type { OffRequest } from '../api/offRequestApi'
 import type { ConfirmAcknowledgements, Diagnostic, GenerationJob, HolidayDay, ReadinessItem, Requirement, Roster, ShiftType, Slot } from '../draft/draftApi'
 
 /** Fictional nurses and an in-memory draft backend for B10b-1 tests. No real staff or leave data. */
@@ -22,6 +23,10 @@ export class FakeDraftServer {
   replays = new Map<string, GenerationJob>()
   /** B10b-2: hard violations that block confirming, fictional target-hour shortfalls and replayed confirm results. */
   blocking: Diagnostic[] = []
+  /** Fictional preferred days off for the month (B10 off-request cards). */
+  offRequests: OffRequest[] = []
+  /** When set, an off-request decision answers only after this resolves. */
+  decisionGate: Promise<void> | null = null
   /** Placed slots the server names as breaking a hard rule, as GET /rosters/{id}/changes reports them. */
   ruleSlots: Record<string, Diagnostic[]> = {}
   hourShortfalls = [{ nurseId: 'n-2', displayName: '가상 간호사 둘', targetMinutes: 9600, creditMinutes: 9120, shortfallMinutes: 480, reason: 'BELOW_MONTHLY_TARGET' as const, message: '이 달 목표시간보다 8시간 적어요.' }]
@@ -68,7 +73,7 @@ export class FakeDraftServer {
 
   handle = async (input: string, init: RequestInit = {}): Promise<Response | null> => {
     const url = new URL(input, 'http://local'), path = url.pathname.replace('/api/v1', ''), method = init.method ?? 'GET'
-    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
+    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/off-requests|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
     this.requests.push({ method, path, headers, body, month: url.searchParams.get('month') })
@@ -80,6 +85,15 @@ export class FakeDraftServer {
     if (path.endsWith('/shift-types')) return this.shiftTypesDown ? json(500, { code: 'INTERNAL_ERROR' }) : json(200, { items: this.shiftTypes })
     if (path.endsWith('/holiday-calendar')) return json(200, { wardId: WARD_1.wardId, month: url.searchParams.get('month'), days: this.wardHolidays, publicHolidays: this.publicHolidays })
     if (path.endsWith('/setup-readiness')) return json(200, { wardId: WARD_1.wardId, ready: true, completedCount: 1, totalCount: this.readinessItems.length, items: this.readinessItems })
+    if (path.endsWith('/off-requests') && method === 'GET') return json(200, { items: this.offRequests.filter(o => o.date.startsWith(`${url.searchParams.get('month')}-`)), deadline: '2026-11-15T15:00:00Z', monthlyLimit: 4 })
+    const decision = /\/off-requests\/([^/]+)\/(confirm|reject)$/.exec(path)
+    if (decision && method === 'POST') {
+      if (this.decisionGate) await this.decisionGate
+      const item = this.offRequests.find(o => o.requestId === decision[1])
+      if (!item || item.status !== 'SUBMITTED') return json(409, { code: 'OFF_REQUEST_NOT_PENDING' })
+      item.status = decision[2] === 'confirm' ? 'CONFIRMED' : 'REJECTED'; item.decidedAt = '2026-11-20T00:00:00Z'
+      return json(200, item)
+    }
     if (path.endsWith('/roster-eligibility')) return json(200, { demoMode: false, policyRevision: 1, items: NURSES })
     if (path.endsWith('/rosters') && method === 'GET') {
       const summaries: unknown[] = []

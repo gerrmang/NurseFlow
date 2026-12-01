@@ -24,6 +24,8 @@ interface OffRequestApi {
     val submittedAt: String, val decidedAt: String? = null, val afterDeadline: Boolean,
 ) {
     val holdsDate: Boolean get() = status == "SUBMITTED" || status == "CONFIRMED"
+    /** A nurse's request filed after the deadline: like the server, it has no effect until an admin confirms it. */
+    val awaitingException: Boolean get() = status == "SUBMITTED" && afterDeadline && source == "NURSE"
     fun checked(): OffRequest = apply {
         require(requestId.isNotBlank() && nurseId.isNotBlank())
         val day = LocalDate.parse(date)

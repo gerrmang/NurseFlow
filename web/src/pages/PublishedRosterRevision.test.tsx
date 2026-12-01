@@ -32,7 +32,7 @@ it('marks the changed day and opens and closes version comparison through the re
 })
 it('removes the calendar as well as comparison details when comparison detects lost access', async () => {
   setup(true)
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('이 근무표를 조회할 권한이 없습니다.'))
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('이 근무표를 볼 권한이 없어요.'))
   expect(screen.queryByLabelText('본인 공개 근무표')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /버전 기록/ })).not.toBeInTheDocument()
 })

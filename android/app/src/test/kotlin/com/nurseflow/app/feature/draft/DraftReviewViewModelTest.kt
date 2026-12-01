@@ -46,7 +46,9 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
     }
     fun adminRevoked() = error(403, "WARD_ADMIN_REQUIRED")
     fun problem(status: Int, code: String) = error(status, code)
-    private fun before(name: String) { if (!failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; throw it.second } }
+    /** A call named here waits until its deferred completes. */
+    val holds = mutableMapOf<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
+    private suspend fun before(name: String) { holds.remove(name)?.await(); if (!failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; throw it.second } }
     private fun after(name: String) { if (failAfterApply) fail?.takeIf { it.first == name }?.let { fail = null; failAfterApply = false; throw it.second } }
     private fun stale(etag: String) { if (etag != etag()) throw error(412, "STALE_ROSTER_REVISION") }
     fun completeJob() {
@@ -113,6 +115,11 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         listOf(SeniorCoverageDto("t-a", "가상 A팀", "NIGHT", 31, 1, 22, 31, true, listOf("MONTHLY_CAPACITY"))))
     override suspend fun confirmationCheck(roster: String): ConfirmationCheckDto { before("check"); return checkDto() }
     var ruleSlots: Map<String, List<RuleDiagnosticDto>> = emptyMap()
+    var offs = mutableListOf<OffRequest>()
+    override suspend fun offRequests(ward: String, month: String): OffRequestList { before("offs"); return OffRequestList(offs.filter { it.date.startsWith(month) }, "2026-11-15T15:00:00Z", 4) }
+    private fun decide(id: String, status: String): OffRequest { val i = offs.indexOfFirst { it.requestId == id }; if (i < 0 || offs[i].status != "SUBMITTED") throw DraftException(409, "OFF_REQUEST_NOT_PENDING"); offs[i] = offs[i].copy(status = status, decidedAt = "2026-11-20T00:00:00Z"); return offs[i] }
+    override suspend fun confirmOff(ward: String, id: String): OffRequest { before("decide"); return decide(id, "CONFIRMED") }
+    override suspend fun rejectOff(ward: String, id: String): OffRequest { before("decide"); return decide(id, "REJECTED") }
     override suspend fun changes(roster: String): DraftChangesDto { before("changes"); return DraftChangesDto(roster, revision, ruleSlots.map { (id, v) -> AffectedAssignmentDto(id, v.first().affectedDate ?: "", "D", "n-1", "가상 간호사 하나", v) }) }
     override suspend fun confirm(roster: String, etag: String, key: String, body: ConfirmInput): Response<RosterSummaryDto> {
         writes += Triple("confirm", etag, key); confirmBodies += body; before("confirm")
@@ -380,6 +387,79 @@ class DraftReviewViewModelTest {
         model.reload()
         assertEquals(listOf("s-2"), model.s.affected?.map { it.slotId })
         assertEquals("s-2", slotForViolation(model.s.affected, rule))
+    }
+
+    @Test fun failedPreferredDaysOffAreReportedNotTreatedAsNone() {
+        val (api, model) = setup()
+        api.offs += OffRequest("o-1", "n-1", "${api.month}-03", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        api.fail = "offs" to IOException("lost")
+        model.reload()
+        // The screen tells "could not load" apart from "nothing to show" after placement too.
+        assertTrue(model.s.offFailed)
+        assertNull(model.s.offRequests)
+        model.reload()
+        assertFalse(model.s.offFailed)
+        assertEquals(1, model.s.offRequests?.size)
+    }
+
+    @Test fun decidesPreferredDaysOffAndReloads() {
+        val (api, model) = setup()
+        api.offs += OffRequest("o-1", "n-1", "${api.month}-03", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        api.offs += OffRequest("o-2", "n-2", "${api.month}-04", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        model.reload()
+        assertEquals(listOf("o-1", "o-2"), pendingOffRequests(model.s.offRequests).map { it.requestId })
+        model.decideOff("o-1", confirm = true)
+        model.decideOff("o-2", confirm = false)
+        assertEquals(listOf("CONFIRMED", "REJECTED"), api.offs.map { it.status })
+        assertTrue(pendingOffRequests(model.s.offRequests).isEmpty())
+        // Deciding twice is refused by the server and explained.
+        model.decideOff("o-1", confirm = true)
+        assertTrue(model.s.error)
+        assertNull(model.s.offBusy)
+    }
+
+    @Test fun aPreferredDayOffDecisionLocksPlacingAndTheMonthUntilTheDraftIsReadAgain() {
+        val (api, model) = setup()
+        api.offs += OffRequest("o-1", "n-1", "${api.month}-03", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        model.reload()
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.holds["decide"] = answer
+        model.decideOff("o-1", confirm = true)
+        assertTrue(model.s.locked)
+        // Placing and moving month wait: the request is still undecided on the server.
+        val month = model.s.month
+        model.startGeneration(preserveLocked = false)
+        model.selectMonth(moveDraftMonth(month, 1))
+        assertTrue(api.writes.none { it.first == "start" })
+        assertEquals(month, model.s.month)
+        // The answer arrives and the draft is read again with it before anything unlocks.
+        val reloadGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.holds["offs"] = reloadGate
+        answer.complete(Unit)
+        assertTrue(model.s.locked)
+        reloadGate.complete(Unit)
+        assertFalse(model.s.locked)
+        assertEquals("CONFIRMED", model.s.offRequests?.single()?.status)
+    }
+
+    @Test fun aMalformedPreferredDayOffDateFailsOnlyThatList() {
+        val (api, model) = setup()
+        api.offs += OffRequest("o-1", "n-1", "${api.month}-3x", "SUBMITTED", "NURSE", "2026-11-01T00:00:00Z", afterDeadline = false)
+        model.reload()
+        assertFalse(model.s.loading)
+        assertEquals(2, model.s.roster?.slots?.size)
+        assertTrue(model.s.offFailed)
+        assertNull(model.s.offRequests)
+    }
+
+    @Test fun aNursesLateRequestAwaitingTheAdminIsNotUnmet() {
+        val (api, model) = setup()
+        val placed = model.s.roster!!.let { r -> r.copy(slots = r.slots.mapIndexed { i, x -> if (i == 0) x.copy(assignment = SlotAssignmentDto("n-1", "가상 간호사 하나", false)) else x }) }
+        val late = OffRequest("o-1", "n-1", "${api.month}-01", "SUBMITTED", "NURSE", "2026-11-20T00:00:00Z", afterDeadline = true)
+        assertTrue(unmetOffRequests(listOf(late), placed).isEmpty())
+        // An admin's own late entry and a confirmed one still count.
+        assertEquals(1, unmetOffRequests(listOf(late.copy(source = "ADMIN")), placed).size)
+        assertEquals(1, unmetOffRequests(listOf(late.copy(status = "CONFIRMED")), placed).size)
     }
 
     @Test fun blockingViolationKeepsConfirmDisabled() {

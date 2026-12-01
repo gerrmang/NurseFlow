@@ -1,5 +1,14 @@
 # B11 공개 근무표 변경 비교 검증
 
+## 최신 dev 통합 (2026-12-02)
+
+- 사용자 요청으로 B11 구현을 `7bc82e30`에 체크포인트 커밋한 뒤 원격 dev `4d5b2d5f`(#88·#89·#90·#91 포함)를 통합했다. 공개표 웹 화면, Android 화면·ViewModel·루트의 충돌 4개를 양쪽 기능을 보존해 해결했다.
+- 다음/진행 중 근무 갱신, 월별 본인 희망 오프 상태, 역할별 ViewModel 키와 B11 비교를 함께 유지한다. Android는 희망 오프 화면에서 복귀 시 공개표/비교도 재조회하고, 비교에서 권한 회수를 감지하면 희망 오프 카드도 제거한다. 해당 단위 회귀 1개를 추가했다.
+- 웹 `api:check`·`typecheck`·`lint`·전체 Vitest **710개 중 703 통과·기존 opt-in 7 건너뜀·실패 0**·`build` 성공. 통합 중 기존 안내 문구/모호한 영역 선택자에 의한 검사 2개를 최신 UI에 맞췄다. JS 약 562kB 청크 경고 유지.
+- Android 단위 XML **356개 중 352 통과·기존 opt-in 4 건너뜀·실패/오류 0**. 최초 통합 빌드의 매개변수 순서 충돌과 Lint 들여쓰기 오류는 수정했다. 최종 앱/계측 APK·Lint **BUILD SUCCESSFUL(1분 10초)**, Lint 오류 0·경고 25·정보 5. 최신 APK의 비교 UI **2개 통과(5.121초)**. 마지막 들여쓰기 보정 뒤 단위 전체는 중복 실행하지 않았다.
+- backend/OpenAPI는 통합 전후 변경이 없어 같은 소스의 bootJar를 사용한 `scripts/e2e/b11-revision-api.mjs` 재실행 **종료 코드 0**. 서버/API/DB/환경 추가 변경·실제 배포 없음. 원격 CI·독립 리뷰는 이번 푸시 후 별도로 확인해야 한다.
+- 롤백은 dev 병합 커밋을 첫 부모 기준 revert해 B11 체크포인트로 돌아가거나 B11 기능 커밋을 되돌린다. 원래 Figma 작업 브랜치는 전환하거나 편집하지 않았다. 아래 최초 구현 시점의 미커밋/미푸시 표기는 당시 이력이다.
+
 - 브랜치: `feat/client-revision-compare`.
 - 독립 worktree: `C:\Users\jjang\.codex\worktrees\b11-revision-compare\NurseFlow`.
 - 시작: 원격 dev `e0e9bb2f`(#87 포함). 진행 중 병합된 #86의 `cdb3bbf3`를 fast-forward로 반영했다. 원래 `fix/figma-design-audit`의 파일·브랜치·DB를 변경하지 않았다.

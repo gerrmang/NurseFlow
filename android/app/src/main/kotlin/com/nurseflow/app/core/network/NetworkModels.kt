@@ -64,6 +64,8 @@ data class StaffingSlotDto(
     val endAt: String,
     val status: String,
     val assignment: AssignmentDto? = null,
+    /** Code stored with the published slot (D, E, N…); empty from an older server. */
+    val shiftCode: String = "",
 )
 
 @Serializable

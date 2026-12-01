@@ -1,5 +1,13 @@
 # 공유 작업 현황
 
+## B11 최신 dev 통합·푸시 인계 (2026-12-02, Codex)
+
+- 사용자 요청으로 B11 구현을 `7bc82e30`에 커밋하고 원격 dev `4d5b2d5f`(#88~#91 포함)를 병합했다. 웹 공개표·Android 공개표/VM/루트의 충돌 4개를 해결했다. 현재/다음 근무, 희망 오프 상태, 역할별 VM 키와 B11 비교를 모두 유지한다. 희망 오프 화면 복귀 시 비교 재조회와 비교에서 권한 회수 시 희망 오프 카드 제거를 연결했다. 원래 Figma 작업 브랜치/파일/사용자 DB를 변경하지 않았다.
+- 웹 `api:check`·`typecheck`·`lint`·전체 Vitest **710개 중 703 통과·기존 opt-in 7 건너뜀·실패 0**·`build` 성공. 기존 테스트의 안내 문구/영역 선택자 2곳을 최신 UI에 맞췄다. JS 약 562kB 청크 경고 유지.
+- Android 단위 XML **356개 중 352 통과·기존 opt-in 4 건너뜀·실패/오류 0**, 비교 권한 상실 시 공개표와 희망 오프 동시 제거 회귀 1개 추가. 통합 중 매개변수 순서의 컴파일 오류·들여쓰기 Lint 오류를 정정했다. 마지막 `:app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --offline --no-daemon` **BUILD SUCCESSFUL(1분 10초)**, Lint 오류 0·경고 25·정보 5. 이 마지막 표시/들여쓰기 보정 뒤 단위 전체를 다시 실행했다고 세지 않는다. Pixel_10 `emulator-18082`에 최종 APK를 설치해 비교 UI **2개 통과(5.121초)**.
+- `scripts/e2e/b11-revision-api.mjs` 재실행 **종료 코드 0**. 통합 dev가 backend/OpenAPI를 바꾸지 않아 같은 소스로 빌드한 jar를 사용했다. 서버/API/DB/환경 추가 변경·배포 없음. 실제 Kakao/물리 기기/backend 전체 검사/B12 교차 UI E2E/독립 리뷰/원격 CI는 이번 통합에서 실행하지 않았다. `git diff --check`·스테이징 공백 검사 통과.
+- 같은 `C:\Users\jjang\.codex\worktrees\b11-revision-compare\NurseFlow`, `feat/client-revision-compare`에서 통합 결과와 이 기록을 커밋해 `origin/feat/client-revision-compare`에 푸시한다. 최종 SHA·원격 일치 여부는 실행 후 채팅에 보고한다. PR 생성/병합·dev/main 직접 푸시는 하지 않는다. 롤백은 통합 커밋을 첫 부모 기준 revert, 또는 B11 기능 커밋 revert. B12는 B11 병합 뒤 최신 dev에서 시작한다. 아래 미커밋/미푸시 표기는 최초 구현 시점의 이력이다.
+
 ## B11 공개 근무표 변경 비교 구현·실행 검증 (2026-12-02, Codex)
 
 - 사용자 요청으로 기존 PR 병합 대기를 풀고 원격 dev `e0e9bb2f`에서 독립 worktree `C:\Users\jjang\.codex\worktrees\b11-revision-compare\NurseFlow`, `feat/client-revision-compare`를 만들었다. 진행 중 병합된 #86의 `cdb3bbf3`도 fast-forward 반영했다. 원래 공유 worktree의 `fix/figma-design-audit`·DB/trace는 변경하지 않았다.
