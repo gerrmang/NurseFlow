@@ -29,6 +29,20 @@ class PublishedRosterSummaryTest {
         assertNull(nextShift(emptyList(), Instant.parse("2026-12-01T00:00:00Z")))
     }
 
+    @Test fun theScreenWakesAtTheNextShiftStartOrEndSoAFinishedShiftDropsOff() {
+        val night = timed("2026-12-03", "N", "2026-12-03T13:00:00Z", "2026-12-03T22:00:00Z")
+        // 30 seconds before the night shift ends: wake just after it ends, then the card moves on.
+        val before = Instant.parse("2026-12-03T21:59:30Z")
+        val wait = nextRefreshDelay(listOf(night), before)
+        assertTrue(wait.toMillis() in 30_000..30_010)
+        val after = before.plus(wait)
+        assertNull(nextShift(listOf(night), after))
+        assertEquals(NextShift(night, true), nextShift(listOf(night), before))
+        // Far from any boundary (or with none left) it still re-reads the clock every minute.
+        assertEquals(java.time.Duration.ofMinutes(1), nextRefreshDelay(listOf(night), Instant.parse("2026-12-01T00:00:00Z")))
+        assertEquals(java.time.Duration.ofMinutes(1), nextRefreshDelay(emptyList(), Instant.parse("2026-12-01T00:00:00Z")))
+    }
+
     @Test fun personalCalendarKeepsTheInstantsForNextShift() {
         val calendar = PublishedPersonalCalendarDto("2026-12", "Asia/Seoul", listOf(
             PersonalAssignmentDto("2026-12-03", "N", "2026-12-03T13:00:00Z", "2026-12-03T22:00:00Z"),

@@ -18,6 +18,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import java.time.ZoneId
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -43,12 +51,26 @@ fun PublishedRosterScreen(
     viewModel: PublishedRosterViewModel,
     /** Opens preferred days off for the month on screen. */
     onOffRequests: ((YearMonth) -> Unit)? = null,
-    today: LocalDate = LocalDate.now(),
-    now: Instant = Instant.now(),
+    clock: () -> Instant = Instant::now,
+    zone: ZoneId = ZoneId.systemDefault(),
     onBack: () -> Unit,
 ) {
     LaunchedEffect(entry) { viewModel.enter(entry) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // "지금 근무 중" and "다음 근무" follow the clock: re-read at each shift start or end (at least every minute)
+    // while the screen is shown, and again whenever the nurse comes back to it.
+    var now by remember { mutableStateOf(clock()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val mineDays = (state.content as? RosterContent.Mine)?.days.orEmpty()
+    LaunchedEffect(lifecycle, mineDays) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                now = clock()
+                delay(nextRefreshDelay(mineDays, now).toMillis())
+            }
+        }
+    }
+    val today = now.atZone(zone).toLocalDate()
     val m = state.month.monthValue
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack) { Text("‹ 내 병동") }

@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { createPublishedRosterApi, type WardCalendar } from '../api/publishedRosterApi'
 import { errorMessage } from '../messages'
-import { koreanDay, koreanMonth, localDate, monthDates, nextShift, shiftTime } from '../roster/calendar'
+import { koreanDay, koreanMonth, localDate, monthDates, nextRefreshMs, nextShift, shiftTime } from '../roster/calendar'
 import { moveMonth, PublishedRosterStore, validMonth, type RosterResult } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
@@ -66,13 +66,31 @@ function rosterError(code: string, status: number, month: string) {
   return errorMessage(code, status)
 }
 
+/**
+ * The current time for "지금·다음 근무": re-read at each shift start or end (at least every minute) while the page is
+ * open, and again when the tab becomes visible.
+ */
+function useNow(items: readonly { start: string; end: string }[]): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setTimeout(() => setNow(new Date()), nextRefreshMs(items, new Date()))
+    return () => clearTimeout(timer)
+  }, [items, now])
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible') setNow(new Date()) }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+  return now
+}
+
 function RosterContent({ result, selected, onSelect }: { result: RosterResult; selected: string; onSelect: (date: string) => void }) {
   const { calendar } = result
   const items = result.mode === 'mine'
     ? result.calendar.assignments.map((item, i) => ({ id: `mine-${i}`, date: item.date, code: item.shiftType, start: item.startsAt, end: item.endsAt, name: null }))
     : result.calendar.slots.map(item => ({ id: item.slotId, date: item.date, code: item.shiftCode, start: item.startAt, end: item.endAt, name: item.assignment?.displayName ?? '빈 칸' }))
   const sorted = [...items].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
-  const now = new Date()
+  const now = useNow(items)
   const today = localDate(now)
   const next = nextShift<(typeof items)[number]>(items, now)
   return <section aria-label={result.mode === 'mine' ? '본인 공개 근무표' : '병동 전체 공개 근무표'}>

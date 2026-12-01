@@ -57,3 +57,10 @@ export function nextShift<T extends { start: string; end: string }>(items: reado
   const upcoming = sorted.find(item => Date.parse(item.start) > at)
   return upcoming ? { item: upcoming, inProgress: false } : null
 }
+
+/** Milliseconds until "지금·다음 근무" can change: the next start or end after [now], at most a minute. */
+export function nextRefreshMs(items: readonly { start: string; end: string }[], now: Date): number {
+  const at = now.getTime()
+  const next = items.flatMap(item => [Date.parse(item.start), Date.parse(item.end)]).filter(t => t > at).sort((a, b) => a - b)[0]
+  return next === undefined ? 60_000 : Math.min(60_000, next - at + 1)
+}
