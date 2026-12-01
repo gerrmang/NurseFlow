@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import type { DraftApi, HolidayDay, ShiftType } from '../draft/draftApi'
 import { monthLabel } from '../draft/flow'
+import { fromDraft } from '../ui/ReturnToDraft'
 import { DAY_TYPES, KINDS, dayTypeLabel, datesOf, emptyCounts, expandTemplate, offDays, shiftForKind, type DayType, type Kind, type TemplateRow } from '../draft/requirementTemplate'
 
 const kindLabel: Record<Kind, string> = { DAY: '데이', EVENING: '이브닝', NIGHT: '나이트' }
@@ -45,8 +46,8 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
     <p className="draft-lead">평일과 주말·공휴일 기준만 정하면 {monthLabel(month)} {days.length}일에 모두 적용돼요. 특정 날짜는 근무 설정에서 따로 고칠 수 있어요.</p>
     {failed && <p role="alert" className="error">근무 유형과 휴일 달력을 불러오지 못했어요. 새로고침해 주세요.</p>}
     {!loaded && !failed && <p role="status">근무 유형과 휴일 달력을 불러오고 있어요…</p>}
-    {loaded && missingKinds.length === KINDS.length && <p role="alert" className="error">사용 중인 데이·이브닝·나이트 근무 유형이 없어요. <Link to={settings}>근무 유형 설정하기</Link></p>}
-    {loaded && missingKinds.length > 0 && missingKinds.length < KINDS.length && <p className="notice">{missingKinds.map(k => kindLabel[k]).join('·')} 근무 유형이 없어 해당 칸은 비워 둬요. <Link to={settings}>근무 유형 설정하기</Link></p>}
+    {loaded && missingKinds.length === KINDS.length && <p role="alert" className="error">사용 중인 데이·이브닝·나이트 근무 유형이 없어요. <Link to={settings} state={fromDraft(month)}>근무 유형 설정하기</Link></p>}
+    {loaded && missingKinds.length > 0 && missingKinds.length < KINDS.length && <p className="notice">{missingKinds.map(k => kindLabel[k]).join('·')} 근무 유형이 없어 해당 칸은 비워 둬요. <Link to={settings} state={fromDraft(month)}>근무 유형 설정하기</Link></p>}
     {loaded && <>
       <div className="draft-template-scroll">
         <table className="draft-template">

@@ -114,3 +114,7 @@
 .draft-dialog-failure { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--error-soft); }
 .draft-dialog-failure ul { margin: 8px 0 0; padding-left: 18px; }
 @media (min-width: 1024px) { .draft-dialog-backdrop { align-items: center; } }
+.draft-problem-rules { margin-bottom: 16px; padding: 12px; border-radius: 12px; background: var(--error-soft); }
+.draft-problem-rules h3 { margin: 0; color: var(--error); }
+.draft-page button.draft-problem-rule { border-color: var(--error); }
+.draft-problem-rule .draft-problem-kind { color: var(--error); }

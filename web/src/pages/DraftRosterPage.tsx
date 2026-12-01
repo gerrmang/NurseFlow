@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { createDraftApi, type Diagnostic, type Slot } from '../draft/draftApi'
 import { DraftReviewStore, type ReviewState } from '../draft/DraftReviewStore'
 import { DraftRosterStore, slotOrder, type DraftState } from '../draft/DraftRosterStore'
@@ -17,7 +17,8 @@ import '../draft/draft-roster.css'
 export function DraftRosterPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
   const [api] = useState(() => createDraftApi((path, init) => manager.authorizedFetch(path, init), wardId))
-  const [store] = useState(() => new DraftRosterStore(wardId, api, manager.api))
+  const [params] = useSearchParams()
+  const [store] = useState(() => new DraftRosterStore(wardId, api, manager.api, { month: params.get('month') ?? undefined }))
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [review] = useState(() => new DraftReviewStore(api, store))
   const reviewState = useSyncExternalStore(review.subscribe, review.getSnapshot)
@@ -103,7 +104,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         disabled={locked || state.conflict} onSave={items => void store.saveRequirements(items)} />}
       {state.roster && state.roster.value.slots.length > 0 && <DraftContent wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
         onConfirm={() => setConfirmFor(state.roster!.value.rosterId)} confirmDisabled={(locked && !state.held) || state.conflict || reviewState.loading || !reviewState.check || reviewState.loadedFor !== `${state.roster.value.rosterId}:${state.roster.etag}`} month={month} />}
-      {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks state={reviewState} wardId={wardId} />}
+      {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks state={reviewState} wardId={wardId} month={state.month} />}
       {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)} />}
     </div>
   </main>
@@ -175,7 +176,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
         </div>
         <aside className="draft-panel">
           {selected && <SlotPanel key={selected.slotId} slot={selected} team={teamName(selected)} state={state} store={store} locked={locked} timeZone={roster.timeZone} problems={problems} />}
-          <ProblemList problems={problems} teams={state.teams} selectedSlotId={state.selectedSlotId} disabled={running} onSelect={id => store.selectSlot(id)} />
+          <ProblemList problems={problems} violations={fresh ? review.check?.blockingViolations ?? [] : []} teams={state.teams} selectedSlotId={state.selectedSlotId} disabled={running} onSelect={id => store.selectSlot(id)} onDate={date => { const first = slots.find(s => s.date === date); if (first) store.selectSlot(first.slotId) }} />
         </aside>
       </div>
     </>}
@@ -207,7 +208,7 @@ function GenerationCard({ wardId, state, store, review, locked, running, placed 
       <h2>필요 인원 {state.roster!.value.staffing.required}칸을 자동으로 채워요</h2>
       <p className="draft-lead">근무 규칙, 승인된 휴가와 희망 오프를 지키며 배치해요. 결과는 공개 전까지 관리자에게만 보여요.</p>
     </>}
-    {must.length > 0 && <div role="alert" className="error"><p>자동배치 전에 설정할 항목이 있어요.</p><ReadinessList items={precheck!.items} wardId={wardId} /></div>}
+    {must.length > 0 && <div role="alert" className="error"><p>자동배치 전에 설정할 항목이 있어요.</p><ReadinessList items={precheck!.items} wardId={wardId} month={state.roster!.value.month} /></div>}
     {!asking ? <div className="draft-primary-row">
       {placed && <p>배치를 처음부터 다시 하고 싶다면</p>}
       <button type="button" className={placed ? 'secondary' : ''} disabled={locked || must.length > 0} onClick={() => setAsking(true)}>{startLabel}</button>

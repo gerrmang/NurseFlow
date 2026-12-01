@@ -81,6 +81,8 @@ export const slotOrder = (a: Slot, b: Slot) => a.date.localeCompare(b.date) || D
 
 export interface DraftStoreOptions {
   now?: Date
+  /** The month to open, e.g. when coming back from a settings page; otherwise next month. */
+  month?: string
   pollMs?: number
   key?: () => string
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -113,7 +115,7 @@ export class DraftRosterStore {
     this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
-      month: moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
+      month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
       nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
     }

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import type { ConfirmationCheck, NightDiagnostics, ReadinessItem, Roster, SeniorCoverage, Tagged } from '../draft/draftApi'
+import type { ConfirmationCheck, Diagnostic, NightDiagnostics, ReadinessItem, Roster, SeniorCoverage, Tagged } from '../draft/draftApi'
 import { hourKey, type DraftReviewStore, type ReviewState } from '../draft/DraftReviewStore'
 import { dayLabel, monthLabel, readinessLinks, readinessTitle, type Problem } from '../draft/flow'
+import { fromDraft } from '../ui/ReturnToDraft'
 
 const statusLabel: Record<ReadinessItem['status'], string> = { COMPLETE: '설정됨', DEFAULT: '기본값 사용', WARNING: '확인 필요', MISSING: '설정 필요' }
 const kindLabel = { DAY: 'Day', EVENING: 'Evening', NIGHT: 'Night' } as const
@@ -23,12 +24,12 @@ export const hours = (minutes: number) => `${Math.floor(minutes / 60)}시간${mi
 /** Items that stop the month from being prepared: blocking and missing, apart from the demand the next step fills in. */
 export const blockingItems = (items: readonly ReadinessItem[], ignore: readonly string[] = []) => items.filter(i => i.blocking && i.status === 'MISSING' && !ignore.includes(i.key))
 
-function ReadinessRow({ item, wardId }: { item: ReadinessItem; wardId: string }) {
+function ReadinessRow({ item, wardId, month }: { item: ReadinessItem; wardId: string; month: string }) {
   const link = readinessLinks[item.key]
   return <li className={`draft-readiness-${item.status.toLowerCase()}`}>
     <span className="draft-badge">{statusLabel[item.status]}</span>
     <span className="draft-readiness-text"><strong>{readinessTitle[item.key] ?? item.key}</strong> {item.message}</span>
-    {link && item.status !== 'COMPLETE' && <Link className="draft-fix-link" to={`/wards/${encodeURIComponent(wardId)}/${link.path}`}>{link.label}</Link>}
+    {link && item.status !== 'COMPLETE' && <Link className="draft-fix-link" to={`/wards/${encodeURIComponent(wardId)}/${link.path}`} state={fromDraft(month)}>{link.label}</Link>}
   </li>
 }
 
@@ -36,17 +37,17 @@ function ReadinessRow({ item, wardId }: { item: ReadinessItem; wardId: string })
  * Readiness as a short list: what must be fixed first, with a link to where it is fixed,
  * and the rest folded away until asked for.
  */
-export function ReadinessList({ items, wardId, ignore = [] }: { items: readonly ReadinessItem[]; wardId: string; ignore?: readonly string[] }) {
+export function ReadinessList({ items, wardId, month, ignore = [] }: { items: readonly ReadinessItem[]; wardId: string; month: string; ignore?: readonly string[] }) {
   const [open, setOpen] = useState(false)
   const must = blockingItems(items, ignore)
   const rest = items.filter(i => !must.includes(i) && i.status !== 'COMPLETE' && !ignore.includes(i.key))
     .sort((a, b) => Number(b.status === 'WARNING') - Number(a.status === 'WARNING'))
   return <>
-    {must.length > 0 && <ul className="draft-readiness" aria-label="먼저 설정할 항목">{must.map(item => <ReadinessRow key={item.key} item={item} wardId={wardId} />)}</ul>}
+    {must.length > 0 && <ul className="draft-readiness" aria-label="먼저 설정할 항목">{must.map(item => <ReadinessRow key={item.key} item={item} wardId={wardId} month={month} />)}</ul>}
     {must.length === 0 && rest.length === 0 && <p className="notice">모든 항목이 설정돼 있어요.</p>}
     {rest.length > 0 && <>
       <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(v => !v)}>참고할 항목 {rest.length}개 {open ? '접기' : '보기'}</button>
-      {open && <ul className="draft-readiness" aria-label="참고할 항목">{rest.map(item => <ReadinessRow key={item.key} item={item} wardId={wardId} />)}</ul>}
+      {open && <ul className="draft-readiness" aria-label="참고할 항목">{rest.map(item => <ReadinessRow key={item.key} item={item} wardId={wardId} month={month} />)}</ul>}
     </>}
   </>
 }
@@ -67,14 +68,14 @@ export function PrepareCard({ state, wardId, month, revising, disabled, onCreate
     {state.loading && !readiness && <p role="status">설정 상태를 확인하고 있어요…</p>}
     {readiness && <div aria-label="설정 준비 상태" role="region">
       <p>{must.length > 0 ? `설정 ${must.length}개를 마치면 초안을 만들 수 있어요.` : '초안을 만들 준비가 됐어요.'}</p>
-      <ReadinessList items={readiness.items} wardId={wardId} ignore={['REQUIREMENTS']} />
+      <ReadinessList items={readiness.items} wardId={wardId} month={month} ignore={['REQUIREMENTS']} />
     </div>}
     <div className="draft-primary-row"><button type="button" disabled={disabled || must.length > 0} onClick={onCreate}>{label}</button></div>
   </section>
 }
 
 /** The checks behind the summary, opened only when the admin wants the detail. */
-export function DetailedChecks({ state, wardId }: { state: ReviewState; wardId: string }) {
+export function DetailedChecks({ state, wardId, month }: { state: ReviewState; wardId: string; month: string }) {
   const [open, setOpen] = useState(false)
   const failed = state.failed.filter(f => f === 'precheck' || f === 'night')
   return <section className="card draft-details" aria-label="자세한 점검">
@@ -83,20 +84,20 @@ export function DetailedChecks({ state, wardId }: { state: ReviewState; wardId: 
     </button>
     <p className="notice">선임 부족 예상과 Night 진단이에요. 참고용이라 공개를 막지 않아요.</p>
     {open && <>
-      <PrecheckCard state={state} wardId={wardId} />
+      <PrecheckCard state={state} wardId={wardId} month={month} />
       <NightCard state={state} />
     </>}
   </section>
 }
 
-function PrecheckCard({ state, wardId }: { state: ReviewState; wardId: string }) {
+function PrecheckCard({ state, wardId, month }: { state: ReviewState; wardId: string; month: string }) {
   const precheck = state.precheck
   if (state.failed.includes('precheck')) return <div className="draft-review" role="region" aria-label="자동배치 전 점검"><p role="alert" className="error">자동배치 전 점검을 불러오지 못했어요. 새로고침해 주세요.</p></div>
   if (!precheck) return null
   const shortages = precheck.seniorCoverage.filter(c => c.shortage)
   return <div className="draft-review" role="region" aria-label="자동배치 전 점검">
     <h3>설정 점검</h3>
-    <ReadinessList items={precheck.items} wardId={wardId} />
+    <ReadinessList items={precheck.items} wardId={wardId} month={month} />
     {shortages.length > 0 && <>
       <h3>선임 부족 예상</h3>
       <ul className="draft-readiness" aria-label="선임 부족 예상">{shortages.map(c => <li key={`${c.teamId}-${c.shiftKind ?? 'ALL'}`} className="draft-readiness-warning">
@@ -130,12 +131,24 @@ function NightCard({ state }: { state: ReviewState }) {
 }
 
 /** Problem slots in date order: the admin works down this list before publishing. */
-export function ProblemList({ problems, teams, selectedSlotId, disabled, onSelect }: {
-  problems: Problem[]; teams: Record<string, string>; selectedSlotId: string | null; disabled: boolean; onSelect: (slotId: string) => void
+export function ProblemList({ problems, violations, teams, selectedSlotId, disabled, onSelect, onDate }: {
+  problems: Problem[]; violations: Diagnostic[]; teams: Record<string, string>; selectedSlotId: string | null; disabled: boolean; onSelect: (slotId: string) => void; onDate: (date: string) => void
 }) {
+  // Hard rule violations block publishing, so they come first, before any empty slot.
+  const rules = violations.length > 0 && <div role="alert" className="draft-problem-rules">
+    <h3>꼭 고쳐야 할 규칙 위반 {violations.length}건</h3>
+    <p className="notice">고치기 전에는 공개할 수 없어요.</p>
+    <ol className="draft-problem-list" aria-label="규칙 위반">{violations.map((d, i) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`}>
+      {d.affectedDate ? <button type="button" className="draft-problem draft-problem-rule" disabled={disabled} onClick={() => onDate(d.affectedDate!)}>
+        <span>{dayLabel(d.affectedDate)} · {d.message}</span><span className="draft-problem-kind">규칙</span>
+      </button> : <p className="draft-reason">{d.message}</p>}
+    </li>)}</ol>
+  </div>
+  if (problems.length === 0 && violations.length > 0) return <section className="card draft-problems" aria-label="문제 칸">{rules}</section>
   if (problems.length === 0) return <section className="card draft-problems" aria-label="문제 칸"><h2>문제 칸</h2><p>비어 있는 칸이 없어요. 공개 전 확인으로 넘어가면 돼요.</p></section>
   const senior = problems.filter(p => p.kind === 'senior').length
   return <section className="card draft-problems" aria-label="문제 칸">
+    {rules}
     <h2>문제 칸 {problems.length}개</h2>
     <p className="notice">{senior > 0 ? `선임이 필요한 빈 칸 ${senior}개를 먼저 채워 주세요.` : '빈 칸을 채우거나, 비워 둔 채 공개할 수도 있어요.'}</p>
     <ol className="draft-problem-list">{problems.map(p => <li key={p.slotId}>

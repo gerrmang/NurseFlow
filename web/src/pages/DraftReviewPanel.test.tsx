@@ -169,3 +169,26 @@ it('re-reads a failed confirmation check on refresh even when the revision is un
   const dialog = await openConfirm(user)
   expect(within(dialog).getByRole('checkbox', { name: /^빈 칸 모두 확인/ })).toBeInTheDocument()
 })
+
+it('lists hard rule violations first among the problems and opens that date', async () => {
+  const app = setup(); const user = userEvent.setup()
+  app.draft.blocking = [{ code: 'REST_AFTER_NIGHT', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.', affectedDate: `${app.draft.month}-02` }]
+  const problems = await screen.findByRole('region', { name: '문제 칸' })
+  const rules = await within(problems).findByRole('list', { name: '규칙 위반' })
+  expect(problems).toHaveTextContent('꼭 고쳐야 할 규칙 위반 1건')
+  await user.click(within(rules).getByRole('button', { name: /Night 다음 날에는 휴식이 필요합니다/ }))
+  expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent(dayLabel(`${app.draft.month}-02`))
+})
+
+it('sends a readiness fix back to the same month of the roster flow', async () => {
+  const app = setup({ draft: false }); const user = userEvent.setup()
+  app.draft.readinessItems = [...app.draft.readinessItems, { key: 'STAFF', status: 'MISSING', blocking: true, message: '편성 대상 간호사가 없어요.', missing: [] }]
+  await user.click(await screen.findByRole('button', { name: '다음 달' }))
+  const later = (() => { const [y, m] = app.draft.month.split('-').map(Number) as [number, number]; const d = new Date(Date.UTC(y, m, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` })()
+  await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
+  await user.click(await screen.findByRole('link', { name: '구성원 관리로 가기' }))
+  const back = await screen.findByRole('link', { name: '‹ 근무표 만들기로 돌아가기' })
+  expect(back).toHaveAttribute('href', `/wards/${WARD_1.wardId}/draft-roster?month=${later}`)
+  await user.click(back)
+  await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
+})
