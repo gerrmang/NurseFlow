@@ -13,6 +13,7 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
   let offFailure = !!options.offFailure
   const offReads: string[] = []
   let reverseSlots = false
+  let offs = options.offs ?? []
   const app = setupApp(options.at ?? path, { configure: ({ server, backend }) => {
     server.signInAs(USER_A)
     const base = backend.fetch
@@ -22,7 +23,7 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
         offReads.push(input)
         if (offFailure) return json(503, { code: 'SERVICE_UNAVAILABLE' })
         const month = new URL(input, 'http://local').searchParams.get('month')!
-        const items = (options.offs ?? []).filter(o => o.date.startsWith(`${month}-`)).map(o => ({ ...OFF_ITEM, ...o }))
+        const items = offs.filter(o => o.date.startsWith(`${month}-`)).map(o => ({ ...OFF_ITEM, ...o }))
         return json(200, { items, deadline: `${month}-01T00:00:00Z`, monthlyLimit: 4 })
       }
       if (input.includes('/published-rosters')) {
@@ -45,7 +46,7 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
       return base(input, init)
     })
   } })
-  return { ...app, requests, offReads, recoverOff: () => { offFailure = false }, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
+  return { ...app, requests, offReads, recoverOff: () => { offFailure = false }, setOffs: (next: typeof offs) => { offs = next }, recover: () => { failure = undefined }, reverseSlots: () => { reverseSlots = true } }
 }
 
 it('offers published roster entry for both nurses and admins on the ward list', async () => {
@@ -221,6 +222,15 @@ describe('own preferred days off', () => {
     app.recoverOff()
     await userEvent.click(within(card).getByRole('button', { name: '다시 불러오기' }))
     expect(await within(card).findByText('검토 중')).toBeInTheDocument()
+  })
+  it('reloads the status with the page so a decision made meanwhile shows up', async () => {
+    const app = setup({ at: `${path}?month=2031-07`, offs: [{ requestId: 'r1', date: '2031-07-05', status: 'SUBMITTED' }] })
+    const card = await screen.findByRole('region', { name: '내 희망 오프' })
+    await within(card).findByText('검토 중')
+    app.setOffs([{ requestId: 'r1', date: '2031-07-05', status: 'CONFIRMED' }])
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    expect(await within(screen.getByRole('region', { name: '내 희망 오프' })).findByText('확정됨')).toBeInTheDocument()
+    expect(screen.queryByText('검토 중')).not.toBeInTheDocument()
   })
   it('is not shown to an admin, who reviews requests on the off-request page', async () => {
     const app = setup({ admin: true, at: `${path}?month=2031-07` })

@@ -1,6 +1,8 @@
 package com.nurseflow.app.feature.roster
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -114,6 +116,9 @@ fun PublishedRosterScreen(
     }
 }
 
+/** About five rows; more scroll inside the card. */
+private val MyOffListMaxHeight = 136.dp
+
 /** The nurse's own preferred days off for the month: a one-line summary that opens into dates and statuses. */
 @Composable
 private fun MyOffCard(off: MyOffState, month: YearMonth, onRetry: () -> Unit) {
@@ -135,11 +140,15 @@ private fun MyOffCard(off: MyOffState, month: YearMonth, onRetry: () -> Unit) {
                         Text(if (open) "접기" else "보기", style = CaptionStyle)
                     }
                     if (open) {
-                        off.items.forEach { o -> Row(Modifier.fillMaxWidth()) {
-                            Text(dateLabel(o.date), style = BodyStyle, modifier = Modifier.weight(1f))
-                            Text(myOffLabels[o.status].orEmpty(), style = BodyStyle, fontWeight = FontWeight.SemiBold,
-                                color = if (o.status == "CONFIRMED") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        } }
+                        // A long list scrolls inside the card so the roster below keeps its space.
+                        Column(Modifier.fillMaxWidth().heightIn(max = MyOffListMaxHeight).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            off.items.forEach { o -> Row(Modifier.fillMaxWidth()) {
+                                Text(dateLabel(o.date), style = BodyStyle, modifier = Modifier.weight(1f))
+                                Text(myOffLabels[o.status].orEmpty(), style = BodyStyle, fontWeight = FontWeight.SemiBold,
+                                    color = if (o.status == "CONFIRMED") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            } }
+                        }
                         if (off.items.any { it.status == "SUBMITTED" }) Text("검토 중인 날은 관리자가 확정해야 근무에서 빠져요.", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

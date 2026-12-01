@@ -14,7 +14,7 @@ export function myOffRequests(items: readonly OffRequest[]): OffRequest[] {
 }
 
 /** A nurse's own preferred days off for the month on screen and whether each was confirmed, still in review, or rejected. */
-export function MyOffRequestsCard({ api, wardId, month }: { api: OffList; wardId: string; month: string }) {
+export function MyOffRequestsCard({ api, wardId, month, reloadKey = 0 }: { api: OffList; wardId: string; month: string; reloadKey?: number }) {
   const [loaded, setLoaded] = useState<{ month: string; items: OffRequest[] } | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -24,7 +24,8 @@ export function MyOffRequestsCard({ api, wardId, month }: { api: OffList; wardId
       .then(value => { if (live) { setLoaded({ month, items: value.items }); setFailed(null) } })
       .catch(() => { if (live) setFailed(month) })
     return () => { live = false }
-  }, [api, month, attempt])
+  // [reloadKey] changes when the page refreshes, so a decision made since the last read shows up.
+  }, [api, month, attempt, reloadKey])
   // A list loaded for another month never shows here.
   const items = loaded?.month === month ? myOffRequests(loaded.items) : null
   const m = Number(month.slice(5))
