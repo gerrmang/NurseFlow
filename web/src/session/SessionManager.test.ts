@@ -66,6 +66,14 @@ describe('restore', () => {
     manager.start('/', '')
     await vi.waitFor(() => expect(manager.getState()).toEqual({ status: 'restoreFailed', code: 'WEB_CLIENT_REQUIRED' }))
   })
+
+  it('shows the login screen with a server-unavailable notice when no server answers', async () => {
+    const server = new FakeAuthServer()
+    server.failNext('refresh', new ApiError(401, 'SERVER_UNAVAILABLE'))
+    const manager = managerFor(server)
+    manager.start('/', '')
+    await vi.waitFor(() => expect(manager.getState()).toEqual({ status: 'signedOut', notice: 'SERVER_UNAVAILABLE' }))
+  })
 })
 
 describe('authorized requests', () => {

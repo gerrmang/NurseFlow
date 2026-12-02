@@ -141,3 +141,8 @@ p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius:
 .related-links button:hover:not(:disabled) { background: var(--subtle); }
 /* 설정 패널 안에서는 페이지 밖으로 나가는 '내 병동' 링크를 숨김 */
 .roster-settings-panel .toolbar .actions a[href="/wards"] { display: none; }
+
+/* 좁은 옆 칸의 문제·희망 오프 목록: 내용은 줄바꿈, 종류 표시는 한 줄 배지 */
+.draft-page button.draft-problem { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; line-height: 20px; }
+.draft-page button.draft-problem > span:first-child { min-width: 0; }
+.draft-problem-kind { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--subtle); }

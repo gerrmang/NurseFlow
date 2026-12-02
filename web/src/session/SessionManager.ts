@@ -114,7 +114,8 @@ export class SessionManager {
     const outcome = await this.refreshSession()
     if (epoch !== this.epoch || outcome.ok) return
     if (outcome.error.status === 401) {
-      this.setState({ status: 'signedOut' })
+      // SERVER_UNAVAILABLE: 서버에 닿지 못해 로그인 화면으로 대신 온 경우. 데모 모드로 둘러볼 수 있다고 알려 준다.
+      this.setState(outcome.error.code === 'SERVER_UNAVAILABLE' ? { status: 'signedOut', notice: 'SERVER_UNAVAILABLE' } : { status: 'signedOut' })
     } else {
       this.setState({ status: 'restoreFailed', code: outcome.error.code })
     }

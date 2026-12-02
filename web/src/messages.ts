@@ -24,6 +24,8 @@ export function errorMessage(code: string, status = 0): string {
       return '접속 주소 설정이 올바르지 않아요. 운영자에게 웹 주소와 프록시 설정 확인을 요청해 주세요.'
     case 'DEMO_READ_ONLY':
       return '데모 모드에서는 바꾼 내용이 저장되지 않아요. 실제 병동 계정으로 로그인하면 저장할 수 있어요.'
+    case 'SERVER_UNAVAILABLE':
+      return '지금은 서버에 연결할 수 없어요. 잠시 후 다시 로그인하거나, 아래 시연 계정으로 둘러볼 수 있어요.'
     case 'DEMO_NOT_RECORDED':
       return '데모 모드에서는 이 화면의 자료가 준비되어 있지 않아요.'
     case 'PASSWORD_LOGIN_UNAVAILABLE':
