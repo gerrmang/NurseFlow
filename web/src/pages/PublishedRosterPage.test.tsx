@@ -259,7 +259,7 @@ describe('own preferred days off', () => {
   })
   it('is not shown to an admin, who reviews requests on the off-request page', async () => {
     const app = setup({ admin: true, at: `${path}?month=2031-07` })
-    await screen.findByRole('region', { name: /공개 근무표/ })
+    await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
     expect(screen.queryByRole('region', { name: '내 희망 오프' })).not.toBeInTheDocument()
     expect(app.offReads).toHaveLength(0)
   })

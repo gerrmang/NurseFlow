@@ -72,12 +72,18 @@ class PublishedRosterViewModel(
     initialMonth: YearMonth = YearMonth.now(),
     /** Given only for a nurse member, whose own preferred days off show beside the roster. */
     private val offApi: OffRequestApi? = null,
+    revisionApi: RevisionApi? = null,
 ) : ViewModel(scope) {
     private val scope = scope
     private val mutable = MutableStateFlow(RosterScreenState(initialMonth, RosterMode.MINE, RosterContent.Loading))
     val state: StateFlow<RosterScreenState> = mutable.asStateFlow()
     private var request: Job? = null
     private var ticket = 0
+    val revisions = revisionApi?.let { PublishedRevisionModel(it, wardId, scope) {
+        request?.cancel(); ++ticket
+        offRequest?.cancel(); ++offTicket
+        mutable.value = mutable.value.copy(content = RosterContent.Forbidden, myOff = MyOffState.Hidden)
+    } }
     private var offRequest: Job? = null
     private var offTicket = 0
 
@@ -117,6 +123,13 @@ class PublishedRosterViewModel(
         }
     }
 
+    fun leave() {
+        ++ticket
+        request?.cancel()
+        revisions?.clear()
+        offRequest?.cancel(); ++offTicket
+    }
+
     private var handledEntry: Int? = null
     /** Set when the nurse leaves for the off-request screen, where they may submit or withdraw requests. */
     private var offStale = false
@@ -128,7 +141,7 @@ class PublishedRosterViewModel(
     fun enter(token: Int) {
         if (token == handledEntry) {
             // Recomposition or Activity recreation of the same entry, or coming back from the off-request screen.
-            if (offStale) { offStale = false; loadOff() }
+            if (offStale) { offStale = false; load(); loadOff() }
             return
         }
         offStale = false
@@ -139,6 +152,7 @@ class PublishedRosterViewModel(
 
     private fun load() {
         request?.cancel()
+        revisions?.clear()
         val mine = ++ticket
         val target = mutable.value
         mutable.value = target.copy(content = RosterContent.Loading)
@@ -146,8 +160,14 @@ class PublishedRosterViewModel(
             val content = try {
                 val month = target.month.toString()
                 when (target.mode) {
-                    RosterMode.MINE -> apiCall { api.publishedMine(wardId, month) }.toContent()
-                    RosterMode.WARD -> apiCall { api.publishedWard(wardId, month) }.toContent()
+                    RosterMode.MINE -> apiCall { api.publishedMine(wardId, month) }.also {
+                        if (revisions != null) require(it.wardId == wardId && it.month == month && it.revision != null)
+                        if (mine == ticket) revisions?.load(month, target.mode, it.revision)
+                    }.toContent()
+                    RosterMode.WARD -> apiCall { api.publishedWard(wardId, month) }.also {
+                        if (revisions != null) require(it.wardId == wardId && it.month == month && it.revision != null)
+                        if (mine == ticket) revisions?.load(month, target.mode, it.revision)
+                    }.toContent()
                 }
             } catch (e: CancellationException) {
                 throw e

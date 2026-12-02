@@ -39,6 +39,10 @@ export class PublishedRosterStore {
     this.listeners.forEach(listener => listener())
   }
   stop = () => { ++this.ticket }
+  deny = () => {
+    ++this.ticket
+    this.set({ status: 'error', result: null, ward: null, error: { status: 403, code: 'FORBIDDEN' } })
+  }
   selectMonth = (month: string) => { if (validMonth(month)) { this.set({ month }); void this.load() } }
   selectMode = (mode: RosterMode) => {
     if (mode === 'ward' && !this.state.ward?.canViewWardCalendar) return

@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,9 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -62,6 +62,15 @@ fun PublishedRosterScreen(
 ) {
     LaunchedEffect(entry) { viewModel.enter(entry) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val activity = generateSequence(LocalContext.current) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
+    DisposableEffect(viewModel) { onDispose { if (activity?.isChangingConfigurations != true) viewModel.leave() } }
+    val revisionState = viewModel.revisions?.state?.collectAsStateWithLifecycle()?.value
+    val changedDates = revisionState?.content?.rows?.map { it.date }?.toSet().orEmpty()
+    var showingRevisions by rememberSaveable(state.month.toString(), state.mode) { mutableStateOf(false) }
+    if (showingRevisions && revisionState != null && (state.content is RosterContent.Mine || state.content is RosterContent.Ward)) {
+        RevisionScreen(state.month, revisionState, { showingRevisions = false }, viewModel::retry)
+        return
+    }
     // "지금 근무 중" and "다음 근무" follow the clock: re-read at each shift start or end (at least every minute)
     // while the screen is shown, and again whenever the nurse comes back to it.
     var now by remember { mutableStateOf(clock()) }
@@ -91,6 +100,10 @@ fun PublishedRosterScreen(
                 FilterChip(state.mode == RosterMode.WARD, { viewModel.selectMode(RosterMode.WARD) }, { Text("병동 전체", style = BodyStyle) })
             }
         }
+        if (revisionState != null && (state.content is RosterContent.Mine || state.content is RosterContent.Ward)) {
+            OutlinedButton(onClick = { showingRevisions = true }) { Text("버전 기록 · 변경 비교") }
+            if (changedDates.isNotEmpty()) Text("직전 공개본에서 변경된 날짜 "+changedDates.size+"일")
+        }
         MyOffCard(state.myOff, state.month, viewModel::retryOff)
         when (val content = state.content) {
             RosterContent.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "근무표 불러오는 중" })
@@ -110,8 +123,8 @@ fun PublishedRosterScreen(
             is RosterContent.Failed -> Notice("근무표를 불러오지 못했어요", content.message) {
                 Button(onClick = viewModel::retry) { Text("다시 불러오기") }
             }
-            is RosterContent.Mine -> MineContent(content.days, state.month, today, now, viewModel)
-            is RosterContent.Ward -> WardContent(content.days, today)
+            is RosterContent.Mine -> MineContent(content.days, state.month, today, now, viewModel, changedDates)
+            is RosterContent.Ward -> WardContent(content.days, today, changedDates)
         }
     }
 }
@@ -168,7 +181,7 @@ private fun Notice(title: String, body: String, actions: @Composable () -> Unit)
 }
 
 @Composable
-private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel) {
+private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel, changedDates: Set<String>) {
     if (days.isEmpty()) {
         Notice("${month.monthValue}월에 배정된 근무가 없어요", "근무표는 공개됐지만 내 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.") {
             if (viewModel.canViewWard) OutlinedButton(onClick = { viewModel.selectMode(RosterMode.WARD) }) { Text("병동 전체 보기") }
@@ -193,6 +206,7 @@ private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate,
             Card(Modifier.fillMaxWidth().semantics { contentDescription = "${dateLabel(day.date)}${if (isToday) " 오늘" else ""} ${day.shiftCode} ${day.timeLabel}" }) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(dateLabel(day.date), style = BodyStyle, fontWeight = if (isToday) FontWeight.Bold else null, modifier = Modifier.weight(1f))
+                    if (day.date.toString() in changedDates) Text("변경 · 직전 공개본과 달라졌어요", style = CaptionStyle)
                     Text(day.shiftCode, style = SectionStyle)
                     Text(day.timeLabel, style = BodyStyle)
                 }
@@ -203,7 +217,7 @@ private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate,
 }
 
 @Composable
-private fun WardContent(days: List<WardDay>, today: LocalDate) {
+private fun WardContent(days: List<WardDay>, today: LocalDate, changedDates: Set<String>) {
     if (days.isEmpty()) {
         Notice("이번 달 병동 근무가 없어요", "공개된 근무표에 배치된 근무가 없어요.") {}
         return
@@ -213,6 +227,7 @@ private fun WardContent(days: List<WardDay>, today: LocalDate) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(dateLabel(day.date) + if (day.date == today) " · 오늘" else "", style = SectionStyle)
+                    if (day.date.toString() in changedDates) Text("변경 · 직전 공개본과 달라졌어요", style = CaptionStyle)
                     day.groups.forEach { g ->
                         val names = if (g.names.isEmpty()) "배치 없음" else g.names.joinToString(", ")
                         val gap = if (g.unfilled > 0) " · 빈 칸 ${g.unfilled}" else ""
