@@ -5,6 +5,7 @@ import { RestoreNotice } from '../invite/InviteWidgets'
 import { cookiesDisabledMessage, errorMessage, noticeMessage } from '../messages'
 import { useSessionManager, useSessionState } from '../session/SessionContext'
 import { SessionStatusView } from './SessionStatusView'
+import { AUTO_OPEN_WARD } from './WardsPage'
 import { Brand } from '../ui/Brand'
 import brandMark from '../assets/brand-mark-white.svg'
 import calendarIcon from '../assets/feature-calendar.svg'
@@ -20,7 +21,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false)
   const [errorCode, setErrorCode] = useState<string | null>(null)
 
-  if (state.status === 'signedIn') return <Navigate to="/wards" replace />
+  if (state.status === 'signedIn') return <Navigate to="/wards" replace state={AUTO_OPEN_WARD} />
   if (state.status !== 'signedOut') return <SessionStatusView />
 
   const routeNotice = (location.state as { notice?: string } | null)?.notice
@@ -75,7 +76,7 @@ export function LoginPage() {
         <div className="actions">
           <button type="button" className="kakao" onClick={() => void start()} disabled={busy || cookiesDisabled}>
             <img src={kakaoSymbol} alt="" />
-            {busy ? '카카오로 이동하는 중…' : '카카오로 로그인'}
+            {busy ? '카카오로 이동하는 중…' : '카카오로 시작하기'}
           </button>
         </div>
         <Link className="login-invite" to="/invite">초대 링크가 있나요? 링크 붙여넣기</Link>

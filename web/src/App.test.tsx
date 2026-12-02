@@ -51,7 +51,7 @@ const location = () => screen.getByTestId('location').textContent
 describe('routing and session guard', () => {
   it('sends a visitor without a session to the login page', async () => {
     setup('/wards')
-    expect(await screen.findByRole('button', { name: '카카오로 로그인' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '카카오로 시작하기' })).toBeInTheDocument()
     expect(location()).toBe('/login')
   })
 
@@ -150,8 +150,8 @@ describe('login page', () => {
   it('starts Kakao login once with the exact callback URI', async () => {
     const { server, redirect } = setup('/login')
     const startSpy = vi.spyOn(server.auth, 'startKakaoLogin')
-    const button = await screen.findByRole('button', { name: '카카오로 로그인' })
-    expect(button).toHaveTextContent('카카오로 로그인')
+    const button = await screen.findByRole('button', { name: '카카오로 시작하기' })
+    expect(button).toHaveTextContent('카카오로 시작하기')
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('로그인')
     await userEvent.click(button)
@@ -163,9 +163,9 @@ describe('login page', () => {
 
   it('explains a server configuration problem and allows another try', async () => {
     setup('/login', (server) => server.failNext('authorize', new ApiError(503, 'IDENTITY_PROVIDER_NOT_CONFIGURED')))
-    await userEvent.click(await screen.findByRole('button', { name: '카카오로 로그인' }))
+    await userEvent.click(await screen.findByRole('button', { name: '카카오로 시작하기' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('웹 로그인 설정이 아직 완료되지 않았어요')
-    expect(screen.getByRole('button', { name: '카카오로 로그인' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '카카오로 시작하기' })).toBeEnabled()
   })
 })
 

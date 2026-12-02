@@ -1,10 +1,11 @@
+/* Noto Sans KR (Figma A안 type scale, 2026-12-01) is loaded in main.tsx; Inter is only the wordmark. */
 @font-face { font-family: Inter; src: url('./assets/Inter.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
-:root { --bg: #f4f6f8; --surface: #fff; --subtle: #eef2f5; --text: #18212b; --muted: #5b6775; --border: #e3e8ee; --border-strong: #c5ced8; --brand: #0f8b7e; --primary: #0e7c71; --brand-deep: #0b5f57; --brand-soft: #e0f3f0; --error: #d1343a; --error-soft: #fdecec; --warning: #8f5800; --warning-soft: #fff4db; --info: #2456b8; --info-soft: #e7eefb; --kakao: #fee500; --kakao-text: #191600; color-scheme: light; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans KR', 'Malgun Gothic', sans-serif; font-size: 14px; line-height: 20px; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+:root { --bg: #f4f6f8; --surface: #fff; --subtle: #eef2f5; --text: #18212b; --muted: #5b6775; --border: #e3e8ee; --border-strong: #c5ced8; --brand: #0f8b7e; --primary: #0e7c71; --brand-deep: #0b5f57; --brand-soft: #e0f3f0; --error: #d1343a; --error-soft: #fdecec; --warning: #8f5800; --warning-soft: #fff4db; --info: #2456b8; --info-soft: #e7eefb; --kakao: #fee500; --kakao-text: #191600; color-scheme: light; --font: 'Noto Sans KR Variable', 'Noto Sans KR', system-ui, -apple-system, 'Malgun Gothic', sans-serif; --fs-title: 18px; --lh-title: 26px; --fs-section: 15px; --lh-section: 22px; --fs-body: 13px; --lh-body: 19px; --fs-strong: 14px; --lh-strong: 20px; --fs-label: 12px; --lh-label: 16px; --fs-button: 15px; --lh-button: 20px; --shell-sidebar: 240px; --shell-tabbar: 64px; font-family: var(--font); font-size: var(--fs-body); line-height: var(--lh-body); font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); }
 button, input, select, textarea { font: inherit; }
 a { color: var(--brand-deep); text-underline-offset: 3px; }
-button, a.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 12px 20px; border: 1px solid transparent; border-radius: 12px; background: var(--primary); color: #fff; font-size: 15px; font-weight: 700; line-height: 22px; text-align: center; text-decoration: none; cursor: pointer; overflow-wrap: anywhere; }
+button, a.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 12px 20px; border: 1px solid transparent; border-radius: 12px; background: var(--primary); color: #fff; font-size: var(--fs-button); font-weight: 700; line-height: var(--lh-button); text-align: center; text-decoration: none; cursor: pointer; overflow-wrap: anywhere; }
 button:hover:not(:disabled), a.button:hover { background: var(--brand-deep); }
 button.secondary, a.button.secondary { border-color: var(--border-strong); background: var(--surface); color: var(--text); }
 button.secondary:hover:not(:disabled), a.button.secondary:hover { background: var(--subtle); }
@@ -14,9 +15,9 @@ button:disabled, fieldset:disabled button { color: var(--muted); background: var
 button.kakao:disabled { background: var(--kakao); color: var(--kakao-text); opacity: .65; }
 :focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
 h1, h2, h3, h4, p { margin: 0; overflow-wrap: anywhere; }
-h1 { font-size: 20px; font-weight: 700; line-height: 28px; }
-h2 { font-size: 16px; font-weight: 700; line-height: 24px; }
-h3, h4 { font-size: 14px; font-weight: 700; line-height: 20px; }
+h1 { font-size: var(--fs-title); font-weight: 700; line-height: var(--lh-title); }
+h2 { font-size: var(--fs-section); font-weight: 700; line-height: var(--lh-section); }
+h3, h4 { font-size: var(--fs-strong); font-weight: 700; line-height: var(--lh-strong); }
 p + p { margin-top: 8px; }
 .page { max-width: 720px; margin: 0 auto; padding: 16px 16px 40px; min-height: 100svh; }
 .page > p, .page > [role='status'], .page > [role='alert'] { margin: 12px 0; }
@@ -161,7 +162,6 @@ button.roster-day:hover { background: var(--subtle); }
 .nf-brand-caption { font-size: 11px; font-weight: 500; line-height: 16px; color: var(--muted); }
 .login-page { display: flex; flex-direction: column; min-height: 100svh; padding: 0; }
 .login-entry { display: flex; flex: 1; flex-direction: column; min-height: 100svh; }
-.login-desktop-brand, .login-desktop-title, .roster-sidebar, .desktop-ward-grid, .desktop-shift-times { display: none; }
 .roster-counts p { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .roster-counts { display: none; }
 .roster-note { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
@@ -194,6 +194,7 @@ button.roster-day:hover { background: var(--subtle); }
 .off-page { max-width: 960px; }
 .off-page h2 { font-size: 1.1rem; }
 .off-page time { overflow-wrap: anywhere; }
+.login-desktop-brand, .login-desktop-title, .desktop-ward-grid, .desktop-shift-times { display: none; }
 @media (min-width: 760px) { .page { padding-top: 32px; } .login-page { padding-top: 0; } .login-actions { width: min(100%, 408px); align-self: center; } }
 @media (max-width: 480px) { .toolbar .actions button { min-height: 36px; padding: 6px 10px; font-size: 12px; } }
 @media (min-width: 1024px) {
@@ -213,14 +214,6 @@ button.roster-day:hover { background: var(--subtle); }
   .login-desktop-title { display: block; }
   .login-desktop-title h2 { font-size: 26px; line-height: 36px; margin-bottom: 8px; }
   .login-desktop-title p { color: var(--muted); }
-  .page.roster-page { display: grid; grid-template-columns: 232px minmax(0, 1fr); max-width: none; padding: 0; }
-  .roster-sidebar { display: flex; flex-direction: column; gap: 20px; padding: 24px 16px; background: white; border-right: 1px solid var(--border); }
-  .roster-sidebar .desktop-wordmark { font-size: 17px; gap: 8px; }
-  .sidebar-app-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: var(--brand); }
-  .roster-sidebar .desktop-wordmark > span > span { color: var(--brand); }
-  .sidebar-ward { display: flex; flex-direction: column; gap: 4px; background: var(--bg); padding: 12px 10px; border-radius: 12px; color: var(--text); text-decoration: none; }
-  .sidebar-ward > span { color: var(--muted); font-size: 11px; }
-  .sidebar-current { display: flex; align-items: center; gap: 8px; background: var(--brand-soft); color: var(--brand-deep); border-radius: 10px; padding: 10px; font-weight: 700; }
   .roster-main { min-width: 0; padding: 24px 32px 40px; }
   .roster-controls { display: flex; align-items: center; gap: 16px; margin: 8px 0 16px; }
   .roster-month { margin: 0; flex: 1; }
@@ -258,3 +251,59 @@ button.roster-day:hover { background: var(--subtle); }
 .off-state-confirmed { background: var(--brand-soft); color: var(--brand-deep); }
 .off-state-rejected { background: var(--subtle); color: var(--muted); }
 .return-to-draft { margin: 0 0 8px; font-weight: 700; }
+/* Ward shell (Figma J4·J5 tab bar, M1 sidebar): one menu for every ward screen. */
+.ward-shell { min-height: 100svh; padding-bottom: calc(var(--shell-tabbar) + env(safe-area-inset-bottom)); }
+.ward-shell .page { min-height: auto; }
+.shell-sidebar { display: none; }
+.ward-nav { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+.ward-nav-link { flex: 1; max-width: 144px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: var(--shell-tabbar); color: var(--muted); font-size: var(--fs-label); font-weight: 500; line-height: var(--lh-label); text-decoration: none; }
+.ward-nav-link.active { color: var(--brand-deep); font-weight: 700; }
+.ward-nav-link.desktop-only { display: none; }
+@media (min-width: 1024px) {
+  .ward-shell { padding: 0 0 0 var(--shell-sidebar); }
+  .shell-sidebar { position: fixed; z-index: 20; top: 0; left: 0; bottom: 0; width: var(--shell-sidebar); display: flex; flex-direction: column; gap: 24px; padding: 24px 16px 0; background: var(--surface); border-right: 1px solid var(--border); }
+  .shell-ward { display: flex; flex-direction: column; color: var(--text); text-decoration: none; }
+  .shell-ward > span { color: var(--muted); font-size: var(--fs-label); line-height: var(--lh-label); }
+  .shell-ward strong { font-size: var(--fs-section); line-height: var(--lh-section); }
+  .ward-nav { top: 164px; right: auto; bottom: auto; width: var(--shell-sidebar); flex-direction: column; gap: 4px; padding: 0 16px; border: 0; background: transparent; }
+  .ward-nav-link, .ward-nav-link.desktop-only { flex: none; max-width: none; flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--text); font-size: var(--fs-strong); line-height: var(--lh-strong); display: flex; }
+  .ward-nav-link:hover { background: var(--subtle); }
+  .ward-nav-link.active { background: var(--brand-soft); color: var(--brand-deep); }
+  .ward-shell .page { max-width: 1120px; margin: 0; padding: 28px 32px 40px; }
+  .ward-shell .ward-home, .ward-shell .ward-more { max-width: 720px; }
+  .ward-shell .ward-home-header { display: none; }
+}
+.ward-home-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.ward-switch { display: flex; flex-direction: column; color: var(--text); text-decoration: none; }
+.ward-switch-hospital { color: var(--muted); font-size: 12px; line-height: 16px; }
+.ward-switch-name { font-size: 18px; font-weight: 700; line-height: 26px; }
+.home-card h2 { margin-bottom: 8px; }
+.home-card-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.home-card-title h2 { margin: 0; }
+.home-card-meta { color: var(--muted); font-size: 13px; line-height: 19px; margin-bottom: 12px; }
+.home-card > a.button { width: 100%; }
+.badge-warning { background: var(--warning-soft); color: var(--warning); }
+.todo-list, .more-list { list-style: none; padding: 0; margin: 0; }
+.todo-list a, .more-list a { display: flex; align-items: center; gap: 8px; min-height: 48px; color: var(--text); text-decoration: none; }
+.todo-list a > span:first-child, .more-list a { flex: 1; }
+.more-list a { justify-content: space-between; }
+.more-list button.link { min-height: 48px; }
+.todo-count { min-width: 28px; padding: 2px 8px; border-radius: 14px; background: var(--subtle); color: var(--muted); font-size: 12px; font-weight: 700; text-align: center; }
+.todo-count-active { background: var(--warning-soft); color: var(--warning); }
+.shift-counts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; font-weight: 700; }
+.shift-counts > span { display: inline-flex; align-items: center; gap: 6px; }
+.home-next { margin: 12px 0; padding: 20px; border-radius: 16px; background: var(--primary); color: #fff; }
+.home-next-label { font-size: 12px; font-weight: 700; line-height: 16px; opacity: .9; }
+.home-next-title { margin-top: 4px; font-size: 22px; font-weight: 700; line-height: 30px; }
+.home-next-time { margin-top: 4px; font-size: 13px; line-height: 19px; opacity: .9; }
+.week-strip { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.week-strip li { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; border-radius: 10px; }
+.week-strip li.week-today { background: var(--brand-soft); }
+.week-day { color: var(--muted); font-size: 12px; }
+.week-day.sunday { color: var(--error); }
+.week-day.saturday { color: var(--info); }
+.week-date { font-weight: 700; }
+.week-empty { color: var(--muted); }
+.settings-nav { display: flex; gap: 4px; margin: 0 0 16px; padding: 4px; overflow-x: auto; border-radius: 12px; background: var(--subtle); }
+.settings-nav a { flex: 1 0 auto; padding: 8px 12px; border-radius: 10px; color: var(--muted); font-size: var(--fs-strong); font-weight: 700; line-height: var(--lh-strong); text-align: center; text-decoration: none; white-space: nowrap; }
+.settings-nav a.active { background: var(--surface); color: var(--brand-deep); box-shadow: 0 1px 2px #0f172914; }

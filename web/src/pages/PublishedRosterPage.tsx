@@ -8,8 +8,6 @@ import { moveMonth, PublishedRosterStore, validMonth, type RosterResult } from '
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
 import { MyOffRequestsCard } from './MyOffRequests'
-import sidebarMark from '../assets/sidebar-mark.svg'
-import rosterIcon from '../assets/nav-roster.svg'
 import { createRevisionApi, type RevisionApi } from '../api/revisionApi'
 import { RevisionPanel } from '../roster/RevisionPanel'
 
@@ -27,16 +25,10 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
   useEffect(() => { void store.load(); return store.stop }, [store])
   return (
     <main className="page roster-page">
-      <aside className="roster-sidebar" aria-label="병동 메뉴">
-        <div className="desktop-wordmark"><span className="sidebar-app-icon"><img src={sidebarMark} alt="" /></span><span>Nurse<span>Flow</span></span></div>
-        <Link className="sidebar-ward" to="/wards">{state.ward?.hospitalName && <span>{state.ward.hospitalName}</span>}<strong>{state.ward?.wardName ?? '내 병동'}</strong><span>병동 선택 ▾</span></Link>
-        <div className="sidebar-current"><img src={rosterIcon} alt="" />근무표</div>
-      </aside>
       <div className="roster-main">
       <header className="toolbar roster-context">
         <h1 className="sr-only">공개 근무표</h1>
         <Link to="/wards">{state.ward ? `${state.ward.hospitalName ? `${state.ward.hospitalName} · ` : ''}${state.ward.wardName} ▾` : '내 병동으로'}</Link>
-        <button type="button" className="link" onClick={() => void manager.logout()}>로그아웃</button>
       </header>
       <div className="roster-controls"><div className="roster-month actions">
         <button type="button" className="month-arrow" aria-label="이전 달" disabled={!validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))}>‹</button>
