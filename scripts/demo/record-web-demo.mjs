@@ -15,6 +15,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { startRuntime, webOrigin } from './runtime.mjs';
 import { seed } from './seed.mjs';
 import { publishDemoRoster, currentMonth } from './roster.mjs';
+import { assignRotation } from './rotation.mjs';
+import { requireDemo } from './api.mjs';
 import { demoMonth } from './data.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -39,8 +41,9 @@ try {
   const thisMonth = currentMonth();
   const nextMonth = demoMonth();
   await publishDemoRoster(admin, result.wardId, thisMonth);
-  // Next month stays a draft with an auto-assign result, so the admin can show the review step.
-  await publishDemoRoster(admin, result.wardId, nextMonth, { publish: false });
+  // Next month starts as an empty draft (demand and rest days only), so the demo can show 자동배치 → 공개.
+  const draft = await publishDemoRoster(admin, result.wardId, nextMonth, { publish: false, generate: false });
+  const draftId = draft.rosterId ?? (await admin('GET', `/api/v1/wards/${result.wardId}/rosters?month=${nextMonth}`)).data.items[0].rosterId;
 
   vite = spawn('npx', ['vite', '--port', '5173', '--strictPort'], {
     cwd: path.join(root, 'web'), env: { ...process.env, VITE_DEV_API_TARGET: runtime.baseUrl }, stdio: 'ignore',
@@ -49,26 +52,32 @@ try {
 
   const { chromium } = await loadPlaywright();
   const browser = await chromium.launch();
-  const roles = {};
   const months = [currentMonth(new Date(Date.now() - 31 * 86_400_000)), thisMonth, nextMonth];
-  for (const [role, subject, label] of [['admin', 'admin', '가상 병동 관리자'], ['nurse', 'nurse-a2', '가상 간호사 A2']]) {
+  // Stage 0: next month is an empty draft. 1: after 자동배치. 2: after 공개. The demo replays them in order.
+  let stage = 0;
+  const roles = {};
+  const open = async (role, subject, label) => {
+    const record = roles[role] ??= { session: null, stages: [{}, {}, {}], transitions: {} };
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
-    const responses = {};
-    let session = null;
     page.on('response', async response => {
       const url = new URL(response.url());
       if (!url.pathname.startsWith('/api/v1/')) return;
       const method = response.request().method();
       const key = url.pathname.slice('/api/v1'.length) + url.search;
+      if (method === 'POST' && /\/generation-jobs$/.test(url.pathname)) stage = Math.max(stage, 1);
+      if (method === 'POST' && /\/confirm$/.test(url.pathname) && response.ok()) stage = 2;
+      const at = stage;
       let body = '';
       try { body = await response.text(); } catch { return; }
       if (key === '/auth/web/kakao/code' || key === '/auth/web/session/refresh') {
-        if (response.ok()) session = JSON.parse(body);
+        if (response.ok() && !record.session) record.session = { user: JSON.parse(body).user };
         return;
       }
-      if (method !== 'GET' || key.startsWith('/auth/')) return;
-      responses[key] = { status: response.status(), etag: response.headers().etag ?? null, body: body === '' ? null : JSON.parse(body) };
+      if (key.startsWith('/auth/')) return;
+      const entry = { status: response.status(), etag: response.headers().etag ?? null, body: body === '' ? null : JSON.parse(body) };
+      if (method === 'GET') record.stages[at][key] = entry;
+      else record.transitions[`${method} ${key}`] = { ...entry, to: at };
     });
     await page.goto(`${webOrigin}/login`);
     await page.getByRole('button', { name: /카카오로 시작하기/ }).click();
@@ -81,39 +90,87 @@ try {
       await delay(1500);
       if (after) { try { await after(); await delay(1200); } catch { /* optional control */ } }
     };
-    const click = name => page.getByRole('button', { name }).first().click({ timeout: 2000 });
+    const click = (name, timeout = 2000) => page.getByRole('button', { name }).first().click({ timeout });
+    return { page, context, visit, click };
+  };
+
+  const browseAdmin = async ({ page, visit, click }, ms) => {
     await visit('');
     await visit('/more');
-    await page.goto(`${webOrigin}/wards`); await delay(1200);
-    for (const m of months) {
+    for (const m of ms) {
       await visit(`/published-roster?month=${m}`, async () => { await click('병동 전체'); await click(/버전 기록/); });
       await visit(`/off-requests?month=${m}`);
-    }
-    if (role === 'nurse') {
-      await visit('/off-requests?view=history');
-      await visit('/published-roster', () => click('내 근무'));
-    } else {
-      for (const m of months) {
-        await visit(`/draft-roster?month=${m}`, () => click('팀별 필요 인원'));
-        for (const panel of ['staff', 'schedule-settings', 'rules', 'holiday-settings', 'off-requests', 'night-settings']) {
-          await visit(`/draft-roster?${new URLSearchParams({ month: m, panel })}`);
-        }
-        await visit(`/roster-check?month=${m}&tab=rest`);
-        await visit(`/roster-check?month=${m}&tab=hours`);
+      await visit(`/draft-roster?month=${m}`, () => click('팀별 필요 인원'));
+      for (const panel of ['staff', 'schedule-settings', 'rules', 'holiday-settings', 'off-requests', 'night-settings']) {
+        await visit(`/draft-roster?${new URLSearchParams({ month: m, panel })}`);
       }
-      for (const p of ['/staff', '/staff?view=roles', '/invitations', '/settings', '/schedule-settings', '/holiday-settings', '/night-settings']) await visit(p);
+      await visit(`/roster-check?month=${m}&tab=rest`);
+      await visit(`/roster-check?month=${m}&tab=hours`);
+    }
+    return page;
+  };
+  const browseNurse = async ({ visit, click }, ms) => {
+    await visit('');
+    await visit('/more');
+    for (const m of ms) {
+      await visit(`/published-roster?month=${m}`, async () => { await click('병동 전체'); await click(/버전 기록/); });
+      await visit(`/published-roster?month=${m}`, () => click('내 근무'));
+      await visit(`/off-requests?month=${m}`);
+    }
+    await visit('/off-requests?view=history');
+  };
+
+  // Stage 0 for both roles.
+  const admin0 = await open('admin', 'admin', '가상 병동 관리자');
+  await browseAdmin(admin0, months);
+  await page0Extras(admin0);
+  const nurse0 = await open('nurse', 'nurse-a2', '가상 간호사 A2');
+  await browseNurse(nurse0, months);
+  await nurse0.context.close();
+
+  // Stage 1: 자동배치 on screen. The demo ward then gets the fixed rotation (server-checked, see rotation.mjs).
+  await admin0.visit(`/draft-roster?month=${nextMonth}`);
+  await admin0.click('자동배치 시작', 10_000);
+  await admin0.page.getByRole('group', { name: '자동배치 시작 확인' }).getByRole('button', { name: '시작', exact: true }).click();
+  await admin0.page.getByRole('button', { name: '다시 자동배치' }).waitFor({ timeout: 180_000 });
+  requireDemo(stage === 1, '자동배치 요청을 기록하지 못했습니다.');
+  const placement = await assignRotation(admin, draftId);
+  console.log(`자동배치 결과: ${JSON.stringify(placement.staffing)} (서버가 거절한 배치 ${placement.refused.length}건)`);
+  await browseAdmin(admin0, [nextMonth]);
+  await admin0.visit('');
+
+  // Stage 2: 공개 전 확인 → acknowledge → 공개.
+  await admin0.visit(`/draft-roster?month=${nextMonth}`);
+  await admin0.click('공개 전 확인', 10_000);
+  const dialog = admin0.page.getByRole('dialog');
+  await dialog.waitFor();
+  await delay(1500);
+  for (const toggle of await dialog.getByRole('checkbox', { name: /모두 확인/ }).all()) await toggle.check();
+  await dialog.getByRole('button', { name: /근무표 공개하기/ }).click();
+  for (let i = 0; i < 40 && stage < 2; i++) await delay(250);
+  requireDemo(stage === 2, '공개 요청을 기록하지 못했습니다.');
+  await delay(2000);
+  await browseAdmin(admin0, [nextMonth]);
+  await admin0.visit('');
+  await admin0.context.close();
+  const nurse2 = await open('nurse', 'nurse-a2', '가상 간호사 A2');
+  await browseNurse(nurse2, [nextMonth]);
+  await nurse2.context.close();
+
+  async function page0Extras({ page, visit }) {
+    for (const p of ['/staff', '/staff?view=roles', '/invitations', '/settings', '/schedule-settings', '/holiday-settings', '/night-settings']) await visit(p);
+    await page.goto(`${webOrigin}/wards`); await delay(1200);
+    await visit('/staff');
+    const count = Math.min(await page.locator('button.staff-row').count(), 24);
+    for (let i = 0; i < count; i++) {
       await visit('/staff');
-      const rows = page.locator('button.staff-row');
-      const count = Math.min(await rows.count(), 24);
-      for (let i = 0; i < count; i++) {
-        await visit('/staff');
-        await page.locator('button.staff-row').nth(i).click(); await delay(900);
-      }
+      await page.locator('button.staff-row').nth(i).click(); await delay(900);
     }
-    if (!session) throw new Error(`${role} 세션 응답을 기록하지 못했습니다.`);
-    roles[role] = { session: { user: session.user }, responses };
-    console.log(`${role}: ${Object.keys(responses).length}개 응답 기록`);
-    await context.close();
+  }
+
+  for (const [role, record] of Object.entries(roles)) {
+    if (!record.session) throw new Error(`${role} 세션 응답을 기록하지 못했습니다.`);
+    console.log(`${role}: 단계별 GET ${record.stages.map(s => Object.keys(s).length).join('/')}개, 쓰기 ${Object.keys(record.transitions).length}개`);
   }
   await browser.close();
   const out = path.join(root, 'web/src/demo/demo-data.json');

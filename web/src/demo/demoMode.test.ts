@@ -16,16 +16,36 @@ const recording: DemoRecording = {
   roles: {
     admin: {
       session: { user: { userId: 'u-admin', displayName: '가상 병동 관리자' } },
-      responses: { '/wards': { status: 200, etag: '"v3"', body: [{ wardId: 'w1' }] } },
+      stages: [
+        { '/wards': { status: 200, etag: '"v3"', body: [{ wardId: 'w1' }] }, '/rosters/r1': { status: 200, etag: '"r0"', body: { assigned: 0 } } },
+        { '/rosters/r1': { status: 200, etag: '"r1"', body: { assigned: 549 } } },
+        {},
+      ],
+      transitions: { 'POST /rosters/r1/generation-jobs': { status: 202, etag: null, body: { jobId: 'j1' }, to: 1 } },
     },
     nurse: {
       session: { user: { userId: 'u-nurse', displayName: '가상 간호사 A2' } },
-      responses: { '/wards/w1/published-rosters/mine?month=2027-01': { status: 404, etag: null, body: { code: 'ROSTER_NOT_FOUND' } } },
+      stages: [{ '/wards/w1/published-rosters/mine?month=2027-01': { status: 404, etag: null, body: { code: 'ROSTER_NOT_FOUND' } } }, {}, {}],
+      transitions: {},
     },
   },
 }
 
 describe('demo responder', () => {
+  it('replays a recorded write and moves every later read to its stage', async () => {
+    const store = memoryStore()
+    enterDemo('admin', store)
+    const state = { stage: 0 }
+    const respond = createDemoResponder(async () => recording, store, state)
+    expect(await (await respond('/api/v1/rosters/r1')).json()).toEqual({ assigned: 0 })
+    const job = await respond('/api/v1/rosters/r1/generation-jobs', { method: 'POST', body: '{}' })
+    expect(job.status).toBe(202)
+    expect(state.stage).toBe(1)
+    expect(await (await respond('/api/v1/rosters/r1')).json()).toEqual({ assigned: 549 })
+    // Earlier stages still answer what the later stage did not change.
+    expect((await respond('/api/v1/wards')).status).toBe(200)
+  })
+
   it('answers 401 when demo mode is off, so the app stays signed out', async () => {
     const respond = createDemoResponder(async () => recording, memoryStore())
     expect((await respond('/api/v1/auth/web/session/refresh', { method: 'POST' })).status).toBe(401)
@@ -56,7 +76,7 @@ describe('demo responder', () => {
   it('refuses every write and leaves demo mode on logout', async () => {
     const store = memoryStore()
     enterDemo('nurse', store)
-    const respond = createDemoResponder(async () => recording, store)
+    const respond = createDemoResponder(async () => recording, store, { stage: 0 })
     const write = await respond('/api/v1/wards/w1/off-requests', { method: 'POST', body: '{}' })
     expect(write.status).toBe(409)
     expect((await write.json()).code).toBe('DEMO_READ_ONLY')

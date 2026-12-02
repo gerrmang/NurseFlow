@@ -17,9 +17,18 @@ export interface DemoRecording {
   months: { thisMonth: string; nextMonth: string }
   roles: Record<DemoRole, {
     session: { user: { userId: string; displayName: string; newUser?: boolean } }
-    responses: Record<string, { status: number; etag: string | null; body: unknown }>
+    /** GET responses by stage: 0 next month is an empty draft, 1 after 자동배치, 2 after 공개. */
+    stages: Record<string, RecordedResponse>[]
+    /** Writes the demo can replay ("POST /rosters/{id}/generation-jobs"), with the stage they lead to. */
+    transitions: Record<string, RecordedResponse & { to: number }>
   }>
 }
+
+interface RecordedResponse { status: number; etag: string | null; body: unknown }
+
+/** The demo's progress, shared by both roles and kept in memory only: a reload starts over. */
+export interface DemoProgress { stage: number }
+const progress: DemoProgress = { stage: 0 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -51,7 +60,7 @@ const json = (status: number, body: unknown, etag?: string | null) =>
   })
 
 /** Answers /api/v1 requests from a recording for one role. */
-export function createDemoResponder(load: () => Promise<DemoRecording>, store: StorageLike | null = storage()) {
+export function createDemoResponder(load: () => Promise<DemoRecording>, store: StorageLike | null = storage(), state: DemoProgress = progress) {
   return async (input: string, init?: RequestInit): Promise<Response> => {
     const role = demoRole(store)
     if (!role) return json(401, { code: 'SESSION_EXPIRED' })
@@ -71,12 +80,19 @@ export function createDemoResponder(load: () => Promise<DemoRecording>, store: S
       return json(204, null)
     }
     if (method !== 'GET') {
+      const step = recording.transitions[`${method} ${path}`]
+      if (step && step.to >= state.stage) {
+        state.stage = step.to
+        return json(step.status, step.body, step.etag)
+      }
       if (typeof window !== 'undefined') window.dispatchEvent(new Event(DEMO_WRITE_BLOCKED_EVENT))
       return json(409, { code: 'DEMO_READ_ONLY' })
     }
-    const hit = recording.responses[path]
-    if (!hit) return json(404, { code: 'DEMO_NOT_RECORDED' })
-    return json(hit.status, hit.body, hit.etag)
+    for (let stage = Math.min(state.stage, recording.stages.length - 1); stage >= 0; stage--) {
+      const hit = recording.stages[stage]![path]
+      if (hit) return json(hit.status, hit.body, hit.etag)
+    }
+    return json(404, { code: 'DEMO_NOT_RECORDED' })
   }
 }
 
