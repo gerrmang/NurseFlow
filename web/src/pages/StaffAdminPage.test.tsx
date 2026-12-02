@@ -30,7 +30,7 @@ it('describes team, order, stage, senior eligibility and account connection on s
   const app = open()
   app.data.staff[0]!.seniorEligible = true
   const row = await screen.findByRole('button', { name: NURSE_A.displayName })
-  expect(row).toHaveAccessibleDescription(/가상 A팀 · 팀 안 순서 1 · 편성 4단계 · 기록 활성\s*· 선임 자격 있음 계정 연결됨/)
+  expect(row).toHaveAccessibleDescription(/가상 A팀 · 팀 안 순서 1 ·\s*편성 4단계\s*· 기록 활성\s*· 선임 자격 있음 계정 연결됨/)
   expect(screen.getByRole('button', { name: NURSE_B.displayName })).toHaveAccessibleDescription(/계정 미연결/)
 })
 it('labels server demo mode and replaces it after a successful refresh', async () => {
@@ -160,7 +160,7 @@ it('sends teamId null when unassigning a nurse', async () => {
 it('explains member reactivation independently of nurse record reactivation', async () => {
   const app = open()
   app.data.members = [ADMIN, { ...MEMBER, active: false }]
-  await app.user.click(await screen.findByRole('button', { name: '구성원' }))
+  await app.user.click(await screen.findByRole('link', { name: '권한' }))
   await app.user.click(screen.getByRole('button', { name: '접근 재활성화' }))
   expect(screen.getByRole('region', { name: '변경 확인' })).toHaveTextContent('병동 접근만 복구')
   await app.user.click(screen.getByRole('button', { name: '확인하고 실행' }))
@@ -171,7 +171,7 @@ it('explains member reactivation independently of nurse record reactivation', as
 it('removes all management controls after the caller relinquishes admin rights', async () => {
   const app = open()
   app.writes.mockImplementationOnce(async () => { app.backend.addMember(WARD_1.wardId, USER_A.userId, ['WARD_MEMBER']); return json(200, { ...ADMIN, roles: ['WARD_MEMBER'] }) })
-  await app.user.click(await screen.findByRole('button', { name: '구성원' }))
+  await app.user.click(await screen.findByRole('link', { name: '권한' }))
   await app.user.click(screen.getByRole('button', { name: '관리자 해제' }))
   expect(screen.getByRole('region', { name: '변경 확인' })).toHaveTextContent('본인의 관리 권한을 잃으면')
   await app.user.click(screen.getByRole('button', { name: '확인하고 실행' }))

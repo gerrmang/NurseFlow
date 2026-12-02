@@ -7,7 +7,7 @@ import { wardPath } from '../ui/WardNav'
 
 /**
  * "더보기" tab (Figma L2-6): who is signed in and where, switching ward, and logout; admins also get every
- * ward screen that is not a tab, so none is reachable only through another page. Notification toggles,
+ * ward screen that is not a tab on a phone (병동 설정 holds the settings screens), so none is reachable only through another page. Notification toggles,
  * help and app version have no server or page behind them yet and are left out.
  */
 export function WardMorePage({ wardId }: { wardId: string }) {
@@ -22,10 +22,9 @@ export function WardMorePage({ wardId }: { wardId: string }) {
   }, [manager, wardId])
   const admin = ward?.roles.includes('WARD_ADMIN') ?? false
   const adminLinks: [string, string][] = [
+    ['settings', '병동 설정'],
     ['draft-roster', '근무표 만들기'],
-    ['schedule-settings', '근무 설정 · 근무 형태'],
-    ['holiday-settings', '휴일 · 목표시간'],
-    ['night-settings', 'Night 정책 · 전담'],
+    ['off-requests', '희망 오프 취합'],
     ['invitations', '초대 관리'],
   ]
   const chevron = <span className="ward-chevron" aria-hidden="true" />

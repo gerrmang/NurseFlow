@@ -45,7 +45,7 @@ export function wardMenu(wardId: string, admin: boolean): Item[] {
     { section: 'requests', label: '신청', to: wardPath(wardId, 'off-requests') },
     ...(admin ? [
       { section: 'members' as const, label: '구성원', to: wardPath(wardId, 'staff') },
-      { section: 'settings' as const, label: '설정', to: wardPath(wardId, 'schedule-settings'), desktopOnly: true },
+      { section: 'settings' as const, label: '설정', to: wardPath(wardId, 'settings'), desktopOnly: true },
     ] : []),
     { section: 'more', label: '더보기', to: wardPath(wardId, 'more') },
   ]

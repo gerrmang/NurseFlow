@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { MembersHeader } from '../ui/MembersHeader'
 import { Link } from 'react-router'
 import { asApiError, ClientErrorCode } from '../api/http'
 import type { CreatedInvitation, Invitation, InvitationRole, InvitationStatus, StaffMember } from '../api/types'
@@ -209,14 +210,14 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
 
   if (load.status === 'loading') {
     return (
-      <Shell wardName={null}>
+      <Shell wardId={wardId} wardName={null}>
         <p role="status">초대 목록을 불러오고 있어요…</p>
       </Shell>
     )
   }
   if (load.status === 'forbidden') {
     return (
-      <Shell wardName={null}>
+      <Shell wardId={wardId} wardName={null}>
         <p role="alert" className="error">
           이 병동의 관리자만 초대를 관리할 수 있어요.
         </p>
@@ -230,7 +231,7 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
   }
   if (load.status === 'error') {
     return (
-      <Shell wardName={null}>
+      <Shell wardId={wardId} wardName={null}>
         <p role="alert" className="error">
           {errorMessage(load.code, load.httpStatus)}
         </p>
@@ -249,9 +250,11 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
   const candidates = linkableNurses(load.staff, load.items)
   // A nurse chosen before a reload may no longer be linkable (someone else invited or linked them).
   const selectedNurse = candidates.some((member) => member.nurseId === nurseId) ? nurseId : ''
+  // Figma L1-8 counts links still usable apart from used, expired and revoked ones.
+  const pending = load.items.filter((item) => isManageable(item.status)).length
 
   return (
-    <Shell wardName={load.wardName}>
+    <Shell wardId={wardId} wardName={load.wardName}>
       {notice && (
         <p role={notice.tone === 'error' ? 'alert' : 'status'} className={notice.tone === 'error' ? 'error' : 'notice'}>
           {notice.text}
@@ -298,16 +301,16 @@ export function InvitationAdminPage({ wardId }: { wardId: string }) {
         <div className="toolbar">
           <h2>초대 목록</h2>
           <div className="actions">
-            <button type="button" className="secondary" onClick={() => void reload()} disabled={busy}>
-              새로고침
+            <button type="button" className="icon-button" aria-label="새로고침" title="새로고침" onClick={() => void reload()} disabled={busy}>
+              <span aria-hidden="true">↻</span>
             </button>
           </div>
         </div>
-        <p className="notice">상태는 불러온 시점 기준이에요. 새로고침하면 갱신돼요.</p>
         {load.items.length === 0 && <p>아직 만든 초대가 없어요.</p>}
-        <ul className="invite-list">
+        {load.items.length > 0 && <p className="invite-group-title">대기 중 {pending} · 지난 초대 {load.items.length - pending} · 불러온 시점 기준</p>}
+        <ul className="invite-list card">
           {load.items.map((item) => (
-            <li key={item.invitationId} className="card">
+            <li key={item.invitationId}>
               <div>
                 <div className="invite-row-title"><span className="ward-name">{invitationRoleLabel(item.role)} 초대</span><span className={`badge invitation-status-${item.status.toLowerCase()}`}>{invitationStatusLabel(item.status)}</span></div>
                 <div>{invitationTargetLabel(item, load.staff)}</div>
@@ -382,17 +385,11 @@ function composeNotice(action: Action, failure: InviteFailure | null, reloaded: 
   }
 }
 
-function Shell({ wardName, children }: { wardName: string | null; children: ReactNode }) {
+function Shell({ wardId, wardName, children }: { wardId: string; wardName: string | null; children: ReactNode }) {
   return (
     <main className="page invitation-admin-page">
-      <header className="toolbar">
-        <div><h1>초대 관리</h1>{wardName && <p className="notice">{wardName}</p>}</div>
-        <div className="actions">
-          <Link className="button secondary" to="/wards">
-            내 병동
-          </Link>
-        </div>
-      </header>
+      <MembersHeader wardId={wardId} current="invitations" subtitle={wardName} />
+      <h2 className="sr-only">초대 관리</h2>
       {children}
     </main>
   )

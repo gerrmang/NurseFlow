@@ -387,3 +387,41 @@ button.roster-day { align-items: center; gap: 4px; min-height: 60px; padding: 4p
 .more-list a > span:first-child { flex: 1; }
 .more-value { color: var(--muted); font-size: var(--fs-label); font-weight: 700; }
 .more-logout { min-height: 44px; padding: 0; color: var(--text); font-size: var(--fs-strong); text-decoration: none; }
+
+/* 구성원 (Figma J8, L1-8): one header with 팀·간호사 / 초대 / 권한 tabs. */
+.members-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.members-header h1 { margin: 0; }
+.members-header .notice { margin: 2px 0 0; font-size: var(--fs-label); }
+.members-tabs { margin: 12px 0; }
+.members-tabs a { flex: 1; min-height: 36px; padding: 8px 10px; border-radius: 999px; color: var(--muted); font-size: var(--fs-body); font-weight: 500; line-height: 20px; text-align: center; text-decoration: none; }
+.members-tabs a[aria-current='page'] { background: var(--surface); color: var(--text); font-weight: 700; box-shadow: 0 1px 2px #0f172914; }
+.staff-mode { font-size: var(--fs-label); }
+.staff-page .staff-team h3 { font-size: var(--fs-strong); }
+.staff-tool { margin-top: 12px; }
+.staff-tool > summary { cursor: pointer; font-weight: 700; font-size: var(--fs-strong); line-height: 24px; }
+.staff-tool[open] > summary { margin-bottom: 8px; }
+.invite-list.card { padding: 4px 16px; }
+.invite-list:empty { display: none; }
+.invite-list.card > li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.invite-list.card > li:last-child { border-bottom: 0; }
+.invite-list .ward-name { font-size: var(--fs-strong); }
+.invite-group-title { margin: 0 0 8px; color: var(--muted); font-size: var(--fs-label); }
+.invitation-admin-page section[aria-label='초대 목록'] > .toolbar h2 { font-size: var(--fs-section); }
+
+/* 병동 설정 home (Figma L3-1). */
+.ward-shell .ward-settings { max-width: 720px; }
+.settings-progress { border-color: transparent; background: var(--brand-soft); }
+.settings-progress-blocked { background: var(--warning-soft); }
+.settings-progress-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.settings-progress-head h2 { margin: 0; font-size: var(--fs-section); }
+.settings-progress-head strong { font-size: var(--fs-label); }
+.settings-progress progress { width: 100%; height: 8px; margin: 10px 0 6px; accent-color: var(--brand); }
+.settings-list { list-style: none; padding: 4px 16px; }
+.settings-list li + li, .settings-screens li + li { border-top: 1px solid var(--border); }
+.settings-list a, .settings-screens a { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 0; color: var(--text); text-decoration: none; }
+.settings-row-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.settings-row-copy strong { font-weight: 500; font-size: var(--fs-strong); }
+.settings-list .badge { flex-shrink: 0; }
+.settings-nav a.settings-home-link { flex: 0 0 auto; color: var(--muted); font-weight: 500; }
+.invite-list.card .actions { margin-top: 4px; }
+.invite-list.card .actions button { min-height: 36px; padding: 6px 14px; font-size: var(--fs-body); }
