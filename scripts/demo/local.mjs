@@ -7,6 +7,7 @@ import { startRuntime, webOrigin } from './runtime.mjs';
 import { shifts, nurses, nurseAccounts, teams } from './data.mjs';
 import { verifyAccounts } from './accounts.mjs';
 import { webLogin } from './weblogin.mjs';
+import { publishDemoRoster } from './roster.mjs';
 
 let runtime;
 let shuttingDown = false;
@@ -88,8 +89,12 @@ try {
   } else {
     const show = async () => {
       try {
-        const result = await seed(await runtime.login(), subject => runtime.login(subject));
+        const admin = await runtime.login();
+        const result = await seed(admin, subject => runtime.login(subject));
+        // Publish this month's roster too, so the nurse home and the roster screens have something to show.
+        const roster = await publishDemoRoster(admin, result.wardId);
         process.exitCode = 0;
+        console.log(`${roster.month} 근무표 ${roster.created ? '자동 배치·공개 완료' : '이미 공개됨'}${roster.unfilled ? ` (미충원 ${roster.unfilled}칸 확인 후 공개)` : ''}.`);
         console.log(`[시연 모드 ON / 가상 데이터] ${runtime.baseUrl} / 병동 ${result.wardId}`);
         console.log(`${result.teams}팀·간호사 ${result.nurses}명(간호사 계정 ${result.accounts}개)·D/E/N·` +
           `${result.month} 희망 오프 ${result.offRequests}건·편성 대상 ${result.nurses}명 조회 검증 성공.`);

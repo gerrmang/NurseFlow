@@ -119,11 +119,31 @@ export function WardHomePage({ wardId }: { wardId: string }) {
             </div>
           </section>
         )}
-        {state.status === 'ready' && state.nurse && <NurseCards wardId={wardId} calendar={state.nurse.calendar} today={today} now={now} />}
-        {state.status === 'ready' && state.admin && <AdminCards wardId={wardId} home={state.admin} today={today} />}
+        {state.status === 'ready' && <HomeHero wardId={wardId} ward={state.ward} admin={state.admin !== null} today={today} />}
+        {state.status === 'ready' && state.nurse && <div className="home-grid"><NurseCards wardId={wardId} calendar={state.nurse.calendar} today={today} now={now} /></div>}
+        {state.status === 'ready' && state.admin && <div className="home-grid home-grid-admin"><AdminCards wardId={wardId} home={state.admin} today={today} /></div>}
       </main>
     </>
   )
+}
+
+/** Greeting strip with the role's two most common next steps (admin: build/publish; nurse: check/ask). */
+function HomeHero({ wardId, ward, admin, today }: { wardId: string; ward: WardMembership; admin: boolean; today: string }) {
+  const nextMonth = moveMonth(today.slice(0, 7), 1)
+  return <section className="home-hero" aria-label="병동 요약">
+    <p>{ward.hospitalName ? `${ward.hospitalName} · ` : ''}{koreanDay(today)}</p>
+    <h1>{admin ? `${ward.wardName} 근무 현황` : `${ward.wardName}, 오늘도 안전한 근무 되세요`}</h1>
+    <div className="home-hero-actions">
+      {admin ? <>
+        <Link className="button" to={`${wardPath(wardId, 'draft-roster')}?${new URLSearchParams({ month: nextMonth })}`}>{monthNumber(nextMonth)}월 근무표 만들기</Link>
+        <Link className="button ghost" to={wardPath(wardId, 'off-requests')}>희망 오프 취합</Link>
+        <Link className="button ghost" to={wardPath(wardId, 'staff')}>구성원 관리</Link>
+      </> : <>
+        <Link className="button" to={wardPath(wardId, 'published-roster')}>내 근무표 보기</Link>
+        <Link className="button ghost" to={wardPath(wardId, 'off-requests')}>희망 오프 신청</Link>
+      </>}
+    </div>
+  </section>
 }
 
 function monthNumber(month: string) { return Number(month.slice(5, 7)) }

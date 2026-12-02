@@ -13,7 +13,7 @@ export const nurses = teams.flatMap((team, teamIndex) => teamStages.map((stage, 
   const letter = 'ABC'[teamIndex];
   return {
     displayName: `가상 간호사 ${letter}${index + 1}`,
-    team, stage, teamOrder: index + 1, seniorEligible: index < 3, rank: rankForStage(stage),
+    team, stage, teamOrder: index + 1, seniorEligible: index < 5, rank: rankForStage(stage),
     // Dates are fixed fictional history; explicit stageOverride keeps the demo stable over time.
     careerStartedOn: `${2025 - stage * 2}-${String(index + 1).padStart(2, '0')}`,
   };

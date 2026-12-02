@@ -59,16 +59,24 @@ function Icon({ section }: { section: WardSection }) {
   return <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[section]} /></svg>
 }
 
+const SECTION_TITLES: Record<WardSection, string> = { home: '홈', roster: '근무표', requests: '희망 오프·신청', members: '구성원', settings: '병동 설정', more: '더보기' }
+
+function todayLabel(now: Date): string {
+  return `${now.getMonth() + 1}월 ${now.getDate()}일 (${'일월화수목금토'[now.getDay()]})`
+}
+
 /**
- * One frame for every ward screen: a left sidebar on wide screens and a bottom tab bar on phones,
- * the same items in the same order, so the way around never depends on which page you came from.
+ * One frame for every ward screen: a dark left sidebar and a top bar on wide screens, a top bar and a
+ * bottom tab bar on phones. Same items in the same order, so the way around never depends on the page.
  */
 export function WardShell({ wardId, children }: { wardId: string; children: ReactNode }) {
   const manager = useSessionManager()
   const { pathname } = useLocation()
   const session = useSessionState()
   const userId = session.status === 'signedIn' ? session.user.userId : null
+  const displayName = session.status === 'signedIn' ? session.user.displayName : ''
   const [ward, setWard] = useState<WardMembership | null>(null)
+  const [now] = useState(() => new Date())
   useEffect(() => {
     let active = true
     manager.api.getWards().then(list => {
@@ -80,24 +88,49 @@ export function WardShell({ wardId, children }: { wardId: string; children: Reac
     return () => { active = false }
   }, [manager, wardId, userId])
   const current = sectionOf(pathname)
-  const items = wardMenu(wardId, ward?.roles.includes('WARD_ADMIN') ?? false)
+  const admin = ward?.roles.includes('WARD_ADMIN') ?? false
+  const items = wardMenu(wardId, admin)
   const link = (item: Item, className: string) => (
     <NavLink key={item.section} to={item.to} end className={`${className}${item.section === current ? ' active' : ''}${item.desktopOnly ? ' desktop-only' : ''}`} aria-current={item.section === current ? 'page' : undefined}>
       <Icon section={item.section} /><span>{item.label}</span>
     </NavLink>
   )
+  const initial = displayName.replace(/^가상\s*/, '').slice(0, 1) || 'N'
   return (
     <WardContext.Provider value={ward}>
       <div className="ward-shell">
         <aside className="shell-sidebar">
-          <Brand />
+          <div className="shell-brand"><Brand light /></div>
           <Link className="shell-ward" to="/wards" aria-label={`병동 바꾸기${ward ? ` (현재 ${ward.wardName})` : ''}`}>
-            {ward?.hospitalName && <span>{ward.hospitalName}</span>}
-            <strong>{ward?.wardName ?? '병동'} <span aria-hidden="true">▾</span></strong>
+            <span className="shell-ward-icon" aria-hidden="true">{(ward?.wardName ?? '병').slice(0, 1)}</span>
+            <span className="shell-ward-copy">
+              {ward?.hospitalName && <span>{ward.hospitalName}</span>}
+              <strong>{ward?.wardName ?? '병동'}</strong>
+            </span>
+            <span className="shell-ward-caret" aria-hidden="true">⇅</span>
           </Link>
+          <p className="shell-nav-label">메뉴</p>
+          <nav className="ward-nav" aria-label="병동 메뉴">{items.map(item => link(item, 'ward-nav-link'))}</nav>
+          <div className="shell-user">
+            <span className="shell-avatar" aria-hidden="true">{initial}</span>
+            <span className="shell-user-copy"><strong>{displayName}</strong><span>{admin ? '병동 관리자' : '간호사'}</span></span>
+            <button type="button" className="shell-logout" onClick={() => void manager.logout()} aria-label="계정 로그아웃" title="로그아웃">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3" /></svg>
+            </button>
+          </div>
         </aside>
+        <header className="shell-topbar">
+          <div className="shell-topbar-title">
+            <span className="shell-crumb">{ward?.wardName ?? '병동'}</span>
+            <strong>{SECTION_TITLES[current]}</strong>
+          </div>
+          <div className="shell-topbar-tools">
+            <span className="shell-today">{todayLabel(now)}</span>
+            <span className={`shell-role${admin ? ' shell-role-admin' : ''}`}>{admin ? '관리자' : '간호사'}</span>
+            <span className="shell-avatar shell-avatar-sm" aria-hidden="true">{initial}</span>
+          </div>
+        </header>
         <div className="shell-content">{children}</div>
-        <nav className="ward-nav" aria-label="병동 메뉴">{items.map(item => link(item, 'ward-nav-link'))}</nav>
       </div>
     </WardContext.Provider>
   )
