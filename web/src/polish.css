@@ -93,8 +93,10 @@ p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius:
 /* Ward chooser */
 .wards-page { max-width: none !important; padding: 0 !important; }
 .chooser { min-height: 100svh; padding: 24px; background: radial-gradient(1200px 500px at 50% -10%, #eceaff 0%, transparent 60%), var(--bg); }
-.chooser-corner { display: inline-flex; padding: 18px 26px; border-radius: 20px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); }
+.chooser-corner { position: fixed; top: 24px; left: 24px; z-index: 5; display: inline-flex; padding: 18px 26px; border-radius: 20px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); }
 .chooser-main { width: min(760px, 100%); margin: 48px auto 0; }
+/* 고정 배너와 본문이 겹치지 않도록: 넓은 화면은 본문이 가운데라 여유가 있고, 좁으면 배너 높이만큼 내린다 */
+@media (max-width: 1340px) { .chooser-main { margin-top: 120px; } }
 .chooser-main h1 { font-size: 28px; line-height: 38px; letter-spacing: -0.02em; }
 .chooser-lead { margin-top: 8px; color: var(--muted); }
 .chooser-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 24px 0 16px; }
@@ -105,7 +107,6 @@ p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius:
 .chooser-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .chooser-card { display: flex; align-items: center; gap: 16px; padding: 22px 26px; border: 1.5px solid var(--border); border-radius: 18px; background: #fff; color: var(--text); text-decoration: none; transition: border-color .15s, box-shadow .15s, transform .15s; }
 .chooser-card:hover { border-color: #b9b7ff; box-shadow: 0 8px 24px #4f46e51a; transform: translateY(-1px); }
-.chooser-card-active { border-color: var(--brand); box-shadow: 0 0 0 3px #5b5bf01f; }
 .chooser-card-copy { flex: 1; display: grid; gap: 10px; min-width: 0; }
 .chooser-card-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .chooser-card-title strong { font-size: 19px; line-height: 26px; }

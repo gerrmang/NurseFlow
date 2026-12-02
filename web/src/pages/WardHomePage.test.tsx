@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { setupApp } from '../test/harness'
 import { json, USER_A } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
@@ -106,6 +106,14 @@ it('opens the only ward’s home right after sign-in, and asks again among sever
   window.localStorage.clear()
   setup({ at: '/', wards: 2 })
   expect(await screen.findByRole('heading', { name: /작업할 병동을 선택하세요/ })).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(2)
+  // 병원이 한 곳이어도 병원 선택이 보이고, 검색은 병원 이름으로도 찾는다. 계속 남는 선택 강조는 없다.
+  expect(screen.getByRole('combobox', { name: '병원' })).toHaveValue(WARD_1.hospitalName)
+  expect(document.querySelector('.chooser-card-active')).toBeNull()
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '외과' } })
+  expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(1)
+  fireEvent.change(search, { target: { value: WARD_1.hospitalName } })
   expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(2)
   expect(location()).toBe('/wards')
   cleanup()

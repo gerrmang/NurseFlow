@@ -133,25 +133,25 @@ export function WardsPage({ user }: { user: SessionUser }) {
  */
 function WardChooser({ user, wards, joinedWardId, footer }: { user: SessionUser; wards: WardMembership[]; joinedWardId?: string; footer: ReactNode }) {
   const hospitals = [...new Set(wards.map(ward => ward.hospitalName).filter((name): name is string => !!name))]
-  const [hospital, setHospital] = useState('')
+  const [hospital, setHospital] = useState(hospitals.length === 1 ? hospitals[0] : '')
   const [query, setQuery] = useState('')
   const recent = lastWardId(user.userId)
   const visible = wards
     .filter(ward => !hospital || ward.hospitalName === hospital)
-    .filter(ward => ward.wardName.toLowerCase().includes(query.trim().toLowerCase()))
+    .filter(ward => `${ward.wardName} ${ward.hospitalName ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => Number(b.wardId === recent) - Number(a.wardId === recent))
   return <div className="chooser">
     <div className="chooser-corner"><Brand /></div>
     <section className="chooser-main" aria-labelledby="chooser-title">
       <h1 id="chooser-title">{user.displayName} 님, 작업할 병동을 선택하세요</h1>
-      <p className="chooser-lead">소속된 병동 {wards.length}곳 · 마지막으로 연 병동을 맨 위에 보여 드려요.</p>
+      <p className="chooser-lead">소속된 병동 {wards.length}곳 · 마지막으로 연 병동을 맨 위에 보여 드려요. 다른 병원의 병동은 그 병동의 초대 링크로 가입하면 여기에 나타나요.</p>
       <div className="chooser-filters">
-        {hospitals.length > 1 && <label className="chooser-field"><span className="sr-only">병원</span>
+        {hospitals.length > 0 && <label className="chooser-field"><span className="sr-only">병원</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M3 21h18M8 8h3M8 12h3M8 16h3" /></svg>
-          <select aria-label="병원" value={hospital} onChange={e => setHospital(e.target.value)}><option value="">모든 병원</option>{hospitals.map(name => <option key={name}>{name}</option>)}</select></label>}
-        <label className="chooser-field"><span className="sr-only">병동 검색</span>
+          <select aria-label="병원" value={hospital} onChange={e => setHospital(e.target.value)}>{hospitals.length > 1 && <option value="">모든 병원</option>}{hospitals.map(name => <option key={name}>{name}</option>)}</select></label>}
+        <label className="chooser-field"><span className="sr-only">병동·병원 검색</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-          <input type="search" placeholder="병동 검색" value={query} onChange={e => setQuery(e.target.value)} /></label>
+          <input type="search" placeholder="병동·병원 이름 검색" value={query} onChange={e => setQuery(e.target.value)} /></label>
       </div>
       {visible.length === 0 && <p className="empty-state">찾는 병동이 없어요. 병원이나 검색어를 바꿔 보세요.</p>}
       <ul className="chooser-list" aria-label="소속 병동">
@@ -159,7 +159,7 @@ function WardChooser({ user, wards, joinedWardId, footer }: { user: SessionUser;
           const admin = ward.roles.includes('WARD_ADMIN')
           const isRecent = ward.wardId === recent
           return <li key={ward.wardId}>
-            <Link className={`chooser-card${isRecent || joinedWardId === ward.wardId ? ' chooser-card-active' : ''}`} to={wardHome(ward.wardId)}>
+            <Link className="chooser-card" to={wardHome(ward.wardId)}>
               <span className="chooser-card-copy">
                 <span className="chooser-card-title"><strong className="ward-name">{ward.wardName}</strong>
                   {isRecent && <span className="chooser-recent">최근 사용</span>}
