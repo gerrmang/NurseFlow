@@ -76,13 +76,13 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         <div className="draft-title">
           <h1>{monthLabel(state.month)} 근무표 만들기</h1>
           {badge && <span className={`draft-status draft-status-${badge === '공개됨' ? 'published' : badge === '초안 없음' ? 'none' : 'draft'}`}>{badge}</span>}
-          {state.ward && <p className="off-subtitle">{state.ward.hospitalName && `${state.ward.hospitalName} · `}{state.ward.wardName}</p>}
+          {state.ward && <p className="off-subtitle">{publishedHere || state.publishedExists ? '공개본은 간호사에게 그대로 보여요. 수정 초안은 다시 공개할 때까지 관리자에게만 보여요.' : '간호사에게는 공개하기 전까지 아무것도 보이지 않아요.'}</p>}
         </div>
-        <div className="actions draft-month">
-          <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
-          <label className="off-month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
-          <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
-          <button type="button" className="secondary" disabled={state.busy || state.loading || running || offSettling} onClick={() => void refresh()}>새로고침</button>
+        <div className="roster-month draft-month">
+          <button type="button" className="month-arrow" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
+          <label className="month-picker"><span className="month-title month-title-small" aria-hidden="true">다른 달</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
+          <button type="button" className="month-arrow" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
+          <button type="button" className="icon-button" aria-label="새로고침" title="새로고침" disabled={state.busy || state.loading || running || offSettling} onClick={() => void refresh()}><span aria-hidden="true">↻</span></button>
         </div>
       </header>
       {state.ward && <Stepper step={step} />}
@@ -178,7 +178,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
           <li className={unfilled ? 'draft-chip-warn' : ''}>빈 칸 <strong>{unfilled}</strong>{roster.staffing.seniorUnfilled ? ` (선임 ${roster.staffing.seniorUnfilled})` : ''}</li>
           <li>고정 <strong>{slots.filter(s => s.assignment?.locked).length}</strong></li>
         </ul>
-        {roster.needsRevalidation && <p role="status">근무 유형이 바뀌어 배치를 다시 확인해야 해요.</p>}
+        {roster.needsRevalidation && <p role="status">근무 설정·구성원·희망 오프가 바뀌어 배치를 다시 확인해야 해요.</p>}
         <div className="draft-primary-row">
           <label className="check"><input type="checkbox" checked={onlyProblems} onChange={e => setOnlyProblems(e.target.checked)} />문제 칸만 보기</label>
           <button type="button" disabled={confirmDisabled || running} onClick={onConfirm}>공개 전 확인</button>

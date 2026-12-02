@@ -20,22 +20,32 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
   const reload = () => { void store.load(); setOffReload(n => n + 1) }
   const [selectedDates, setSelectedDates] = useState<Record<string, string>>({})
   useEffect(() => { void store.load(); return store.stop }, [store])
+  const today = localDate(new Date())
+  // Today is selected first when it is in the month on screen, as on a paper roster.
+  const selected = selectedDates[state.month] ?? (today.startsWith(`${state.month}-`) ? today : `${state.month}-01`)
+  const goToday = () => {
+    setSelectedDates(current => ({ ...current, [today.slice(0, 7)]: today }))
+    if (state.month !== today.slice(0, 7)) store.selectMonth(today.slice(0, 7))
+  }
   return (
     <main className="page roster-page">
       <div className="roster-main">
-      <header className="toolbar roster-context">
-        <h1 className="sr-only">공개 근무표</h1>
-        <Link to="/wards">{state.ward ? `${state.ward.hospitalName ? `${state.ward.hospitalName} · ` : ''}${state.ward.wardName} ▾` : '내 병동으로'}</Link>
-      </header>
-      <div className="roster-controls"><div className="roster-month actions">
+      <h1 className="sr-only">근무표</h1>
+      {/* The ward switch sits in the sidebar on a desktop; a phone shows it above the month. */}
+      <Link className="roster-ward" to="/wards" aria-label={`병동 바꾸기${state.ward ? ` (현재 ${state.ward.wardName})` : ''}`}>{state.ward ? `${state.ward.hospitalName ? `${state.ward.hospitalName} · ` : ''}${state.ward.wardName}` : '병동'} <span aria-hidden="true">▾</span></Link>
+      <div className="roster-controls"><div className="roster-month">
         <button type="button" className="month-arrow" aria-label="이전 달" disabled={!validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))}>‹</button>
-        <label className="month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} onChange={event => store.selectMonth(event.target.value)} /></label>
+        {/* The month reads in Korean; the native picker sits over it so a tap still opens it. */}
+        <label className="month-picker"><span className="month-title" aria-hidden="true">{koreanMonth(state.month)}</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} onChange={event => store.selectMonth(event.target.value)} /></label>
         <button type="button" className="month-arrow" aria-label="다음 달" disabled={!validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))}>›</button>
-        <button type="button" className="secondary compact-button" onClick={reload} disabled={state.status === 'loading'}>새로고침</button>
+        <span className="roster-month-tools">
+          <button type="button" className="icon-button" aria-label="새로고침" title="새로고침" onClick={reload} disabled={state.status === 'loading'}>↻</button>
+          <button type="button" className="secondary compact-button" onClick={goToday}>오늘</button>
+        </span>
       </div>
-      {state.ward && <div className="actions segmented" role="group" aria-label="근무표 보기">
-        <button type="button" className="secondary" aria-pressed={state.mode === 'mine'} onClick={() => store.selectMode('mine')}>본인</button>
-        {state.ward.canViewWardCalendar && <button type="button" className="secondary" aria-pressed={state.mode === 'ward'} onClick={() => store.selectMode('ward')}>병동 전체</button>}
+      {state.ward?.canViewWardCalendar && <div className="segmented" role="group" aria-label="근무표 보기">
+        <button type="button" aria-pressed={state.mode === 'mine'} onClick={() => store.selectMode('mine')}>내 근무</button>
+        <button type="button" aria-pressed={state.mode === 'ward'} onClick={() => store.selectMode('ward')}>병동 전체</button>
       </div>}
       </div>
       {state.status === 'loading' && <p role="status">{koreanMonth(state.month)} 근무표를 불러오고 있어요…</p>}
@@ -44,12 +54,12 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         <div className="actions">
           {state.error?.code === 'NURSE_IDENTITY_REQUIRED' && state.ward?.canViewWardCalendar && <button type="button" onClick={() => store.selectMode('ward')}>전체 보기</button>}
           {/* Not published yet: a member can still send preferred days off for this or a later month. */}
-          {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && state.month >= localDate(new Date()).slice(0, 7) && <Link className="button" to={`/wards/${encodeURIComponent(wardId)}/off-requests?month=${state.month}`}>희망 오프 내기</Link>}
+          {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && state.month >= today.slice(0, 7) && <Link className="button" to={`/wards/${encodeURIComponent(wardId)}/off-requests?month=${state.month}`}>희망 오프 내기</Link>}
           {state.error?.code === 'PUBLISHED_ROSTER_NOT_FOUND' && validMonth(moveMonth(state.month, -1)) && <button type="button" className="secondary" onClick={() => store.selectMonth(moveMonth(state.month, -1))}>{Number(moveMonth(state.month, -1).slice(5))}월 근무표 보기</button>}
           <button type="button" className="secondary" onClick={reload}>다시 불러오기</button>
         </div>
       </section>}
-      {state.result && <RosterContent result={state.result} selected={selectedDates[state.month] ?? `${state.month}-01`} onSelect={date => setSelectedDates(current => ({ ...current, [state.month]: date }))} />}
+      {state.result && <RosterContent result={state.result} crew={state.crew} selected={selected} onSelect={date => setSelectedDates(current => ({ ...current, [state.month]: date }))} />}
       {/* A nurse sees their own preferred days off for this month, published or not; admins review them on the off-request page. */}
       {state.ward && state.ward.roles.includes('WARD_MEMBER') && !state.ward.roles.includes('WARD_ADMIN') && <MyOffRequestsCard api={offApi} wardId={wardId} month={state.month} reloadKey={offReload} />}
       </div>
@@ -83,7 +93,9 @@ function useNow(items: readonly { start: string; end: string }[]): Date {
   return now
 }
 
-function RosterContent({ result, selected, onSelect }: { result: RosterResult; selected: string; onSelect: (date: string) => void }) {
+const SHIFT_NAMES: Record<string, string> = { D: 'Day', E: 'Evening', N: 'Night' }
+
+function RosterContent({ result, crew, selected, onSelect }: { result: RosterResult; crew: WardCalendar | null; selected: string; onSelect: (date: string) => void }) {
   const { calendar } = result
   const items = result.mode === 'mine'
     ? result.calendar.assignments.map((item, i) => ({ id: `mine-${i}`, date: item.date, code: item.shiftType, start: item.startsAt, end: item.endsAt, name: null }))
@@ -92,42 +104,48 @@ function RosterContent({ result, selected, onSelect }: { result: RosterResult; s
   const now = useNow(items)
   const today = localDate(now)
   const next = nextShift<(typeof items)[number]>(items, now)
-  return <section aria-label={result.mode === 'mine' ? '본인 공개 근무표' : '병동 전체 공개 근무표'}>
-    <h2>{koreanMonth(calendar.month)} 근무표</h2>
+  const onDay = sorted.filter(item => item.date === selected)
+  // Everyone on the same published shift, the nurse included: the own calendar carries no nurse id to leave out.
+  const crewOf = (item: (typeof items)[number]) => crew?.slots.filter(slot => slot.assignment && slot.date === item.date && slot.shiftCode === item.code && slot.startAt === item.start).map(slot => slot.assignment!) ?? null
+  const own = result.mode === 'mine' && onDay.length === 1 ? onDay[0]! : null
+  return <section className="roster-content" aria-label={result.mode === 'mine' ? '본인 공개 근무표' : '병동 전체 공개 근무표'}>
+    <h2 className="sr-only">{koreanMonth(calendar.month)} 근무표</h2>
     {result.mode === 'mine' && items.length === 0 && <p role="status">{Number(calendar.month.slice(5))}월에 배정된 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.</p>}
-    {result.mode === 'mine' && next && <p className="card roster-next" aria-label="다음 근무"><strong>{next.inProgress ? '지금 근무 중' : next.item.date === today ? '오늘 근무' : '다음 근무'}</strong> {koreanDay(next.item.date)} · {next.item.code} {shiftTime(next.item.start, next.item.end, calendar.timeZone)}</p>}
-    {result.mode === 'ward' && <p>필요 {result.calendar.staffing.required} · 배치 {result.calendar.staffing.assigned} · 빈 칸 {result.calendar.staffing.unfilled}</p>}
+    {result.mode === 'mine' && next && <p className="roster-next" aria-label="다음 근무"><strong>{next.inProgress ? '지금 근무 중' : next.item.date === today ? '오늘 근무' : '다음 근무'}</strong> {koreanDay(next.item.date)} · {next.item.code} {shiftTime(next.item.start, next.item.end, calendar.timeZone)}</p>}
+    {result.mode === 'ward' && <p className="roster-staffing">필요 {result.calendar.staffing.required} · 배치 {result.calendar.staffing.assigned} · 빈 칸 {result.calendar.staffing.unfilled}</p>}
     <div className={`roster-workspace roster-workspace-${result.mode}`}>
     <div className={result.mode === 'ward' ? 'mobile-roster-calendar' : ''}>
     <div className="roster-calendar" aria-label={`${calendar.month} 날짜 선택`}>
       {['일', '월', '화', '수', '목', '금', '토'].map(day => <span className="roster-weekday" key={day}>{day}</span>)}
-      {monthDates(calendar.month).map((date, i) => date === null ? <span key={`blank-${i}`} /> : <button type="button" key={date} className="roster-day" aria-label={`${date} 보기`} aria-pressed={date === selected} onClick={() => onSelect(date)}>
-        <span>{Number(date.slice(-2))}</span>
-        <span className="roster-day-code">{items.some(item => item.date === date) ? [...new Set(items.filter(item => item.date === date).map(item => item.code))].map(code => <ShiftChip key={code} code={code} />) : '—'}</span>
-        {result.mode === 'mine' && <span className="desktop-shift-times">{items.filter(item => item.date === date).map(item => <span key={item.id}>{shiftTime(item.start, item.end, calendar.timeZone)}</span>)}</span>}
+      {monthDates(calendar.month).map((date, i) => date === null ? <span key={`blank-${i}`} /> : <button type="button" key={date} className={`roster-day weekday-${new Date(`${date}T00:00:00Z`).getUTCDay()}${date === today ? ' is-today' : ''}`} aria-label={`${date} 보기`} aria-pressed={date === selected} aria-current={date === today ? 'date' : undefined} onClick={() => onSelect(date)}>
+        <span className="roster-day-number">{Number(date.slice(-2))}</span>
+        <span className="roster-day-code">{[...new Set(items.filter(item => item.date === date).map(item => item.code))].map(code => <ShiftChip key={code} code={code} />)}</span>
+        {result.mode === 'mine' && <span className="desktop-shift-times">{items.filter(item => item.date === date).map(item => <span key={item.id}>{shiftTime(item.start, item.end, calendar.timeZone).replace(/\d{4}-\d{2}-\d{2} /, '')}</span>)}</span>}
       </button>)}
     </div>
+    <p className="notice roster-note">근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.</p>
     </div>
     {result.mode === 'ward' && <WardMonthTable calendar={result.calendar} selected={selected} onSelect={onSelect} />}
     <aside className="roster-day-panel">
-    <section className="card" aria-label="선택 날짜 근무">
-      <h2>{koreanDay(selected)}</h2>
-      {!items.some(item => item.date === selected) && <p>표시할 근무가 없습니다.</p>}
-      <ul className="roster-shifts">{sorted.filter(item => item.date === selected).map(item => <li key={item.id}>
-        <ShiftChip code={item.code} />{item.name !== null && <span className="person-chip">{item.name}</span>}
-        <span>{shiftTime(item.start, item.end, calendar.timeZone)}</span>
-      </li>)}</ul>
+    <section className="card roster-day-card" aria-label="선택 날짜 근무">
+      <h2>{own && <ShiftChip code={own.code} />}{koreanDay(selected)}{own && ` · ${SHIFT_NAMES[own.code] ?? own.code}`}</h2>
+      {onDay.length === 0 && <p>표시할 근무가 없습니다.</p>}
+      {own ? <OwnShift time={shiftTime(own.start, own.end, calendar.timeZone)} crew={crewOf(own)} />
+        : <ul className="roster-shifts">{onDay.map(item => <li key={item.id}>
+          <ShiftChip code={item.code} />{item.name !== null && <span className="person-chip">{item.name}</span>}
+          <span>{shiftTime(item.start, item.end, calendar.timeZone)}</span>
+        </li>)}</ul>}
     </section>
-    {result.mode === 'mine' && <section className="card roster-counts" aria-label="월 배정 건수"><h2>{Number(calendar.month.slice(-2))}월 배정</h2>{[...new Set(items.map(item => item.code))].map(code => <p key={code}><ShiftChip code={code} /><span>{items.filter(item => item.code === code).length}번</span></p>)}</section>}
-    <p className="notice roster-note">근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.</p>
     </aside>
     </div>
-    <details className="card"><summary>월 전체 근무 목록</summary>
-      {sorted.length === 0 ? <p>표시할 근무가 없습니다.</p> : <ul className="roster-shifts">{sorted.map(item => <li key={item.id}>
-        <time dateTime={item.date}>{koreanDay(item.date)}</time><ShiftChip code={item.code} />{item.name !== null && <span>{item.name}</span>}<span>{shiftTime(item.start, item.end, calendar.timeZone)}</span>
-      </li>)}</ul>}
-    </details>
   </section>
+}
+
+function OwnShift({ time, crew }: { time: string; crew: { nurseId: string; displayName: string }[] | null }) {
+  return <>
+    <p className="roster-day-meta"><span>{time}</span>{crew && <span>같은 근무 {crew.length}명</span>}</p>
+    {crew && crew.length > 0 && <ul className="crew-list" aria-label="같은 근무">{crew.map(person => <li key={person.nurseId} className="person-chip">{person.displayName}</li>)}</ul>}
+  </>
 }
 
 function WardMonthTable({ calendar, selected, onSelect }: { calendar: WardCalendar; selected: string; onSelect: (date: string) => void }) {

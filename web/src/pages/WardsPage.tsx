@@ -1,29 +1,38 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { asApiError, ClientErrorCode } from '../api/http'
-import type { CurrentUser, WardMembership } from '../api/types'
+import type { WardMembership } from '../api/types'
 import { usePendingInvite } from '../invite/InviteContext'
 import { PasteInviteForm, PendingInviteBanner, RestoreNotice } from '../invite/InviteWidgets'
 import { errorMessage, roleLabel } from '../messages'
 import { useSessionManager } from '../session/SessionContext'
 import type { SessionUser } from '../session/SessionManager'
+import { Brand } from '../ui/Brand'
+import { lastWardId } from '../ui/lastWard'
 
 /**
  * Route state set by the entry points right after sign-in (`/`, `/login`, the Kakao callback).
- * With exactly one ward and nothing else to finish here, the ward list opens that ward's home directly.
+ * With nothing else to finish here, the ward list opens a ward's home directly: the only ward,
+ * or the ward opened last when there are several (Figma L1-5).
  */
 export const AUTO_OPEN_WARD = { autoOpenWard: true } as const
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; code: string; httpStatus: number }
-  | { status: 'ready'; me: CurrentUser; wards: WardMembership[] }
+  | { status: 'ready'; wards: WardMembership[] }
 
-/** Rendered with key=userId:epoch, so a new session always starts from an empty screen state. */
+const wardHome = (wardId: string) => `/wards/${encodeURIComponent(wardId)}`
+
+/**
+ * Ward start (Figma L1-2, no ward yet) and ward choice (L1-5, two or more wards).
+ * Rendered with key=userId:epoch, so a new session always starts from an empty screen state.
+ */
 export function WardsPage({ user }: { user: SessionUser }) {
   const manager = useSessionManager()
   const location = useLocation()
   const navigate = useNavigate()
+  // Set by the invitation screen after a successful join; non-sensitive (ward id and name only).
   const [joined] = useState(() => location.state as { joinedWardId?: string; joinedWardName?: string } | null)
   const [autoOpen] = useState(() => (location.state as { autoOpenWard?: boolean } | null)?.autoOpenWard === true)
   const pendingInvite = usePendingInvite()
@@ -35,9 +44,9 @@ export function WardsPage({ user }: { user: SessionUser }) {
 
   useEffect(() => {
     let active = true
-    Promise.all([manager.api.getMe(), manager.api.getWards()]).then(
-      ([me, wards]) => {
-        if (active) setLoad({ status: 'ready', me, wards: wards.items })
+    manager.api.getWards().then(
+      (wards) => {
+        if (active) setLoad({ status: 'ready', wards: wards.items })
       },
       (error: unknown) => {
         const apiError = asApiError(error)
@@ -56,28 +65,16 @@ export function WardsPage({ user }: { user: SessionUser }) {
     setAttempt((value) => value + 1)
   }
 
-  const single = load.status === 'ready' && load.wards.length === 1 ? load.wards[0] : null
+  const wards = load.status === 'ready' ? load.wards : null
+  const target = wards && (wards.length === 1 ? wards[0] : wards.find(ward => ward.wardId === lastWardId(user.userId)))
   useEffect(() => {
-    if (autoOpen && single && !pendingInvite) navigate(`/wards/${encodeURIComponent(single.wardId)}`, { replace: true })
-  }, [autoOpen, single, pendingInvite, navigate])
+    if (autoOpen && target && !pendingInvite) navigate(wardHome(target.wardId), { replace: true })
+  }, [autoOpen, target, pendingInvite, navigate])
 
-  const name = load.status === 'ready' ? load.me.displayName : user.displayName
-  // Set by the invitation screen after a successful join; non-sensitive (ward id and name only).
+  const logout = <>{<p className="notice">{user.displayName}님으로 로그인했어요.</p>}<button type="button" className="link start-footer-link" onClick={() => void manager.logout()}>다른 카카오 계정으로 로그인</button></>
 
   return (
     <main className="page wards-page">
-      <header className="toolbar">
-        <h1>내 병동</h1>
-        <div className="actions">
-          <button type="button" className="secondary" onClick={reload} disabled={load.status === 'loading'}>
-            새로고침
-          </button>
-          <button type="button" className="secondary" onClick={() => void manager.logout()}>
-            로그아웃
-          </button>
-        </div>
-      </header>
-      <p className="page-subtitle">{name}님, 안녕하세요.</p>
       <RestoreNotice />
       {joined?.joinedWardName && (
         <p role="status" className="notice">
@@ -85,7 +82,6 @@ export function WardsPage({ user }: { user: SessionUser }) {
         </p>
       )}
       <PendingInviteBanner />
-      <div className="actions"><Link className="button" to="/wards/new">병동 만들기</Link></div>
       {load.status === 'loading' && <p role="status">병동 목록을 불러오고 있어요…</p>}
       {load.status === 'error' && (
         <section className="card">
@@ -97,39 +93,62 @@ export function WardsPage({ user }: { user: SessionUser }) {
               다시 시도
             </button>
           </div>
+          {logout}
         </section>
       )}
-      {load.status === 'ready' && load.wards.length === 0 && (
-        <section className="card">
-          <p>아직 소속된 병동이 없어요.</p>
-          <ul className="hints">
-            <li>병동 만들기: 병원을 검색하고 새 병동의 관리자가 될 수 있어요.</li>
-            <li>초대 수락: 받은 초대 링크를 열거나 아래에 붙여넣어 가입해요.</li>
-          </ul>
-        </section>
+      {wards && wards.length === 0 && (
+        <>
+          <div className="start-brand"><Brand /></div>
+          <header className="start-header">
+            <h1>아직 소속된 병동이 없어요</h1>
+            <p>초대를 받은 간호사라면 링크로, 병동을 처음 여는 관리자라면 병동 만들기로 시작해요.</p>
+          </header>
+          <section className="card start-option start-option-primary" aria-label="초대 링크로 들어가기">
+            <h2>초대 링크로 들어가기</h2>
+            <p className="notice">간호사·관리자에게 받은 카카오톡 링크</p>
+            <PasteInviteForm />
+          </section>
+          <Link className="card start-option start-option-link" to="/wards/new">
+            <span><strong>새 병동 만들기</strong><span className="notice">수간호사·병동 관리자용. 병원을 찾고 병동 이름을 정해요.</span></span>
+            <span className="ward-chevron" aria-hidden="true" />
+          </Link>
+          <footer className="start-footer">{logout}</footer>
+        </>
       )}
-      {load.status === 'ready' && load.wards.length > 0 && (
-        <section aria-label="내 병동 목록"><h2 className="section-label">내 병동 {load.wards.length}</h2>
-        <ul className="ward-list" aria-label="소속 병동">
-          {load.wards.map((ward) => (
-            <li key={ward.wardId} className={`card${joined?.joinedWardId === ward.wardId ? ' highlight' : ''}`}>
-              <div className="ward-card-title">
-                <Link className="ward-name" to={`/wards/${encodeURIComponent(ward.wardId)}`}>{ward.wardName}<span className="ward-chevron" aria-hidden="true" /></Link>
-                {ward.hospitalName && <div className="notice">{ward.hospitalName}</div>}
-              </div>
-              <span className="roles">
-                {ward.roles.map((role) => (
-                  <span key={role} className="badge">
-                    {roleLabel(role)}
+      {wards && wards.length > 0 && (
+        <>
+          <header className="start-header">
+            <h1>어느 병동으로 들어갈까요?</h1>
+            <p>마지막으로 연 병동을 다음에 먼저 열어요. 더보기에서 언제든 바꿀 수 있어요.</p>
+          </header>
+          <ul className="ward-list" aria-label="소속 병동">
+            {wards.map((ward) => (
+              <li key={ward.wardId}>
+                <Link className={`card ward-choice${joined?.joinedWardId === ward.wardId ? ' highlight' : ''}`} to={wardHome(ward.wardId)}>
+                  <span className="ward-choice-copy">
+                    {ward.hospitalName && <span className="notice">{ward.hospitalName}</span>}
+                    <strong className="ward-name">{ward.wardName}</strong>
                   </span>
-                ))}
-                <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}`}>병동 홈</Link>
-              </span>
-            </li>
-          ))}
-        </ul></section>
+                  {ward.roles.map((role) => (
+                    <span key={role} className={`badge${role === 'WARD_ADMIN' ? '' : ' badge-muted'}`}>
+                      {roleLabel(role)}
+                    </span>
+                  ))}
+                  <span className="ward-chevron" aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <footer className="start-footer">
+            <details className="start-paste">
+              <summary>다른 병동 초대 링크 붙여넣기</summary>
+              <PasteInviteForm />
+            </details>
+            <Link to="/wards/new">새 병동 만들기</Link>
+            {logout}
+          </footer>
+        </>
       )}
-      {load.status === 'ready' && <section className="card" aria-label="초대 링크로 가입"><h2>초대 링크로 가입</h2><PasteInviteForm /></section>}
     </main>
   )
 }

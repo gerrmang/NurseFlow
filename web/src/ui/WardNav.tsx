@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 import type { WardMembership } from '../api/types'
-import { useSessionManager } from '../session/SessionContext'
+import { useSessionManager, useSessionState } from '../session/SessionContext'
+import { rememberWard } from './lastWard'
 import { Brand } from './Brand'
 
 export type WardSection = 'home' | 'roster' | 'requests' | 'members' | 'settings' | 'more'
@@ -44,7 +45,7 @@ export function wardMenu(wardId: string, admin: boolean): Item[] {
     { section: 'requests', label: '신청', to: wardPath(wardId, 'off-requests') },
     ...(admin ? [
       { section: 'members' as const, label: '구성원', to: wardPath(wardId, 'staff') },
-      { section: 'settings' as const, label: '설정', to: wardPath(wardId, 'schedule-settings'), desktopOnly: true },
+      { section: 'settings' as const, label: '설정', to: wardPath(wardId, 'settings'), desktopOnly: true },
     ] : []),
     { section: 'more', label: '더보기', to: wardPath(wardId, 'more') },
   ]
@@ -65,12 +66,19 @@ function Icon({ section }: { section: WardSection }) {
 export function WardShell({ wardId, children }: { wardId: string; children: ReactNode }) {
   const manager = useSessionManager()
   const { pathname } = useLocation()
+  const session = useSessionState()
+  const userId = session.status === 'signedIn' ? session.user.userId : null
   const [ward, setWard] = useState<WardMembership | null>(null)
   useEffect(() => {
     let active = true
-    manager.api.getWards().then(list => { if (active) setWard(list.items.find(item => item.wardId === wardId) ?? null) }, () => undefined)
+    manager.api.getWards().then(list => {
+      const found = list.items.find(item => item.wardId === wardId) ?? null
+      if (!active) return
+      setWard(found)
+      if (found && userId) rememberWard(userId, found.wardId)
+    }, () => undefined)
     return () => { active = false }
-  }, [manager, wardId])
+  }, [manager, wardId, userId])
   const current = sectionOf(pathname)
   const items = wardMenu(wardId, ward?.roles.includes('WARD_ADMIN') ?? false)
   const link = (item: Item, className: string) => (

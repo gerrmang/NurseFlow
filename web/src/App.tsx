@@ -11,6 +11,7 @@ import { PublishedRosterPage } from './pages/PublishedRosterPage'
 import { WardCreatePage } from './pages/WardCreatePage'
 import { StaffAdminPage } from './pages/StaffAdminPage'
 import { OffRequestsPage } from './pages/OffRequestsPage'
+import { WardSettingsPage } from './pages/WardSettingsPage'
 import { ScheduleSettingsPage } from './pages/ScheduleSettingsPage'
 import { HolidaySettingsPage } from './pages/HolidaySettingsPage'
 import { NightSettingsPage } from './pages/NightSettingsPage'
@@ -40,6 +41,7 @@ export function AppRoutes() {
         <Route path="/wards/new" element={<RequireSession>{(user, epoch) => <WardCreatePage key={`${user.userId}:${epoch}`} epoch={epoch} />}</RequireSession>} />
         <Route path="/wards/:wardId" element={<WardHomeRoute />} />
         <Route path="/wards/:wardId/more" element={<WardMoreRoute />} />
+        <Route path="/wards/:wardId/settings" element={<WardSettingsRoute />} />
         <Route path="/wards/:wardId/staff" element={<StaffAdminRoute />} />
         <Route path="/wards/:wardId/off-requests" element={<OffRequestsRoute />} />
         <Route path="/wards/:wardId/schedule-settings" element={<ScheduleSettingsRoute />} />
@@ -56,6 +58,11 @@ export function AppRoutes() {
 function OffRequestsRoute() {
   const { wardId = '' } = useParams()
   return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><OffRequestsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
+}
+
+function WardSettingsRoute() {
+  const { wardId = '' } = useParams()
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><WardSettingsPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function ScheduleSettingsRoute() {
