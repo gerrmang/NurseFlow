@@ -37,31 +37,31 @@ it('describes team, order, stage, senior eligibility and account connection on s
 it('labels server demo mode and replaces it after a successful refresh', async () => {
   const app = open()
   app.data.demoMode = true
-  expect(await screen.findByText(/시연 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
+  expect(await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
   app.data.demoMode = false
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
   expect(await screen.findByText(/일반 모드 · 초대를 수락한/)).toBeInTheDocument()
-  expect(screen.queryByText(/시연 모드 · 계정이 연결되지 않은/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/테스트 모드 · 계정이 연결되지 않은/)).not.toBeInTheDocument()
 })
 it('does not label a failed mode refresh as normal mode', async () => {
   const app = open()
   app.data.demoMode = true
-  await screen.findByText(/시연 모드 · 계정이 연결되지 않은/)
+  await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)
   app.data.eligibilityFails = true
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
-  await screen.findByText(/시연 모드 확인 불가/)
+  await screen.findByText(/테스트 모드 확인 불가/)
   expect(screen.queryByText(/일반 모드 · 초대를 수락한/)).not.toBeInTheDocument()
   await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
   expect(screen.getByRole('button', { name: '팀 추가' })).toBeEnabled()
   expect(screen.getByRole('button', { name: NURSE_A.displayName })).toBeInTheDocument()
   app.data.eligibilityFails = false
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
-  expect(await screen.findByText(/시연 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
+  expect(await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
 })
 it('keeps management available when only mode lookup fails on entry', async () => {
   const app = open()
   app.data.eligibilityFails = true
-  await screen.findByText(/시연 모드 확인 불가/)
+  await screen.findByText(/테스트 모드 확인 불가/)
   expect(screen.getByRole('button', { name: NURSE_A.displayName })).toBeInTheDocument()
   expect(screen.queryByText(/일반 모드 · 초대를 수락한/)).not.toBeInTheDocument()
   await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
