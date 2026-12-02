@@ -147,3 +147,7 @@ p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius:
 .draft-page button.draft-problem { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; line-height: 20px; }
 .draft-page button.draft-problem > span:first-child { min-width: 0; }
 .draft-problem-kind { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--subtle); }
+
+/* 모달·설정 패널이 열려 있으면 뒤 페이지는 스크롤되지 않고, 패널 안 스크롤이 끝나도 뒤로 넘어가지 않음 */
+html:has(dialog[open]) { overflow: hidden; }
+dialog[open], .nf-modal-body, .panel-body { overscroll-behavior: contain; }
