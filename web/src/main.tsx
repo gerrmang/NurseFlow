@@ -13,6 +13,7 @@ import { createLogoutChannel } from './session/logoutChannel'
 import '@fontsource-variable/noto-sans-kr'
 import './styles.css'
 import './redesign.css'
+import './polish.css'
 
 const manager = new SessionManager({
   auth: createAuthApi(appFetch),

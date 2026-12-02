@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { asApiError, ClientErrorCode } from '../api/http'
 import type { WardMembership } from '../api/types'
@@ -115,40 +115,68 @@ export function WardsPage({ user }: { user: SessionUser }) {
           <footer className="start-footer">{logout}</footer>
         </>
       )}
-      {wards && wards.length > 0 && (
-        <>
-          <header className="start-header">
-            <h1>어느 병동으로 들어갈까요?</h1>
-            <p>마지막으로 연 병동을 다음에 먼저 열어요. 더보기에서 언제든 바꿀 수 있어요.</p>
-          </header>
-          <ul className="ward-list" aria-label="소속 병동">
-            {wards.map((ward) => (
-              <li key={ward.wardId}>
-                <Link className={`card ward-choice${joined?.joinedWardId === ward.wardId ? ' highlight' : ''}`} to={wardHome(ward.wardId)}>
-                  <span className="ward-choice-copy">
-                    {ward.hospitalName && <span className="notice">{ward.hospitalName}</span>}
-                    <strong className="ward-name">{ward.wardName}</strong>
-                  </span>
-                  {ward.roles.map((role) => (
-                    <span key={role} className={`badge${role === 'WARD_ADMIN' ? '' : ' badge-muted'}`}>
-                      {roleLabel(role)}
-                    </span>
-                  ))}
-                  <span className="ward-chevron" aria-hidden="true" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <footer className="start-footer">
-            <details className="start-paste">
-              <summary>다른 병동 초대 링크 붙여넣기</summary>
-              <PasteInviteForm />
-            </details>
-            <Link to="/wards/new">새 병동 만들기</Link>
-            {logout}
-          </footer>
-        </>
-      )}
+      {wards && wards.length > 0 && <WardChooser user={user} wards={wards} joinedWardId={joined?.joinedWardId} footer={<>
+        <details className="start-paste">
+          <summary>다른 병동 초대 링크 붙여넣기</summary>
+          <PasteInviteForm />
+        </details>
+        <Link to="/wards/new">새 병동 만들기</Link>
+        {logout}
+      </>} />}
     </main>
   )
+}
+
+/**
+ * Ward choice (who: a nurse or admin who belongs to several wards; why: open the one to work on now).
+ * Shows only what the ward list API gives: hospital, ward name, the user's roles and the ward opened last.
+ */
+function WardChooser({ user, wards, joinedWardId, footer }: { user: SessionUser; wards: WardMembership[]; joinedWardId?: string; footer: ReactNode }) {
+  const hospitals = [...new Set(wards.map(ward => ward.hospitalName).filter((name): name is string => !!name))]
+  const [hospital, setHospital] = useState('')
+  const [query, setQuery] = useState('')
+  const recent = lastWardId(user.userId)
+  const visible = wards
+    .filter(ward => !hospital || ward.hospitalName === hospital)
+    .filter(ward => ward.wardName.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => Number(b.wardId === recent) - Number(a.wardId === recent))
+  return <div className="chooser">
+    <div className="chooser-corner"><Brand /></div>
+    <section className="chooser-main" aria-labelledby="chooser-title">
+      <h1 id="chooser-title">{user.displayName} 님, 작업할 병동을 선택하세요</h1>
+      <p className="chooser-lead">소속된 병동 {wards.length}곳 · 마지막으로 연 병동을 맨 위에 보여 드려요.</p>
+      <div className="chooser-filters">
+        {hospitals.length > 1 && <label className="chooser-field"><span className="sr-only">병원</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M3 21h18M8 8h3M8 12h3M8 16h3" /></svg>
+          <select aria-label="병원" value={hospital} onChange={e => setHospital(e.target.value)}><option value="">모든 병원</option>{hospitals.map(name => <option key={name}>{name}</option>)}</select></label>}
+        <label className="chooser-field"><span className="sr-only">병동 검색</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <input type="search" placeholder="병동 검색" value={query} onChange={e => setQuery(e.target.value)} /></label>
+      </div>
+      {visible.length === 0 && <p className="empty-state">찾는 병동이 없어요. 병원이나 검색어를 바꿔 보세요.</p>}
+      <ul className="chooser-list" aria-label="소속 병동">
+        {visible.map(ward => {
+          const admin = ward.roles.includes('WARD_ADMIN')
+          const isRecent = ward.wardId === recent
+          return <li key={ward.wardId}>
+            <Link className={`chooser-card${isRecent || joinedWardId === ward.wardId ? ' chooser-card-active' : ''}`} to={wardHome(ward.wardId)}>
+              <span className="chooser-card-copy">
+                <span className="chooser-card-title"><strong className="ward-name">{ward.wardName}</strong>
+                  {isRecent && <span className="chooser-recent">최근 사용</span>}
+                  {joinedWardId === ward.wardId && <span className="chooser-recent">방금 가입</span>}</span>
+                <span className="chooser-card-meta">
+                  {ward.roles.map(role => <span key={role} className={`chooser-role chooser-role-${role === 'WARD_ADMIN' ? 'admin' : 'member'}`}>
+                    {role === 'WARD_ADMIN' ? '관리자 · 편집 가능' : `${roleLabel(role)} · 내 근무 보기`}</span>)}
+                  {ward.hospitalName && <span>{ward.hospitalName}</span>}
+                  {!admin && !ward.canViewWardCalendar && <span>병동 전체 근무표는 관리자가 공개하면 보여요</span>}
+                </span>
+              </span>
+              <span className="chooser-chevron" aria-hidden="true">›</span>
+            </Link>
+          </li>
+        })}
+      </ul>
+      <footer className="start-footer chooser-footer">{footer}</footer>
+    </section>
+  </div>
 }

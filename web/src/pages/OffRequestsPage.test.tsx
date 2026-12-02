@@ -78,7 +78,7 @@ it('submits a nurse request with only date and restores it after reentry', async
   const date = await selectDate(); await userEvent.click(screen.getByRole('button', { name: /신청하기$/ }))
   await waitFor(() => expect(screen.getByRole('region', { name: '마감과 한도' })).toHaveTextContent('1/4일'))
   expect(app.writes[0]?.body).toEqual({ date })
-  act(() => app.navigate('/wards')); await screen.findByRole('heading', { name: /어느 병동으로 들어갈까요|아직 소속된 병동이 없어요/ }); act(() => app.navigate(path))
+  act(() => app.navigate('/wards')); await screen.findByRole('heading', { name: /작업할 병동을 선택하세요|아직 소속된 병동이 없어요/ }); act(() => app.navigate(path))
   await userEvent.click(await screen.findByRole('button', { name: '내 신청 내역' }))
   expect(screen.getByRole('region', { name: '희망 오프 목록' })).toHaveTextContent(`${Number(date.slice(5, 7))}월 2일`)
 })
@@ -219,7 +219,9 @@ it('links a filtered admin grid request to its existing decision card without wr
   expect(document.getElementById(href.slice(1))).toHaveTextContent('검토 중')
   expect(app.writes).toHaveLength(0)
   await userEvent.click(within(screen.getByRole('group', { name: '상태 필터' })).getByRole('button', { name: /^확정됨/ }))
-  expect(within(screen.getByRole('region', { name: '병동 희망 오프 월간 표' })).queryByRole('link')).not.toBeInTheDocument()
+  // An empty filter shows the empty state instead of a grid with no links.
+  expect(screen.queryByRole('region', { name: '병동 희망 오프 월간 표' })).not.toBeInTheDocument()
+  expect(screen.getByText('표시할 요청이 없어요.')).toBeInTheDocument()
 })
 
 it('describes calendar request status and restricts proxy markers to the selected nurse', async () => {

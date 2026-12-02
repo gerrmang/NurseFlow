@@ -218,11 +218,11 @@ it('allows baseline review after placement without offering destructive whole re
 
 it('does not automatically create a draft on entering an empty month', async () => {
   const app = open(); app.data.draft = false; await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   expect(screen.getByRole('button', { name: '이 달 초안 만들기' })).toBeEnabled(); expect(app.writes).not.toHaveBeenCalled()
 })
 it('converts absence input in the ward zone without collecting a reason', async () => {
-  const app = open(); await screen.findByLabelText('근무 코드'); await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  const app = open(); await screen.findByLabelText('근무 코드'); await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   await app.user.selectOptions(screen.getByLabelText('부재 간호사'), NURSE_A.nurseId)
   fireEvent.change(screen.getByLabelText('부재 시작'), { target: { value: '2026-11-02T09:00' } })
   fireEvent.change(screen.getByLabelText('부재 종료'), { target: { value: '2026-11-02T13:00' } })
@@ -245,7 +245,7 @@ it('requires result acknowledgement before resending an uncertain creation', asy
 })
 it('keeps absence input after server validation rejection', async () => {
   const app = open(); await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   await app.user.selectOptions(screen.getByLabelText('부재 간호사'), NURSE_A.nurseId)
   fireEvent.change(screen.getByLabelText('부재 시작'), { target: { value: '2026-11-02T09:00' } })
   fireEvent.change(screen.getByLabelText('부재 종료'), { target: { value: '2026-11-02T13:00' } })
@@ -294,7 +294,7 @@ async function editAbsence(absence = existingAbsence, zone = 'Asia/Seoul') {
   app.data.roster.timeZone = zone
   app.writes.mockImplementation(async () => taggedJson(absence, '"roster-r2"'))
   await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   await app.user.click(screen.getByRole('button', { name: '부재 수정' }))
   return app
 }

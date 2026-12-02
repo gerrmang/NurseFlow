@@ -105,7 +105,7 @@ it('shows a nurse the next shift, this week and month totals without admin data 
 it('opens the only ward’s home right after sign-in, and asks again among several wards until one was opened', async () => {
   window.localStorage.clear()
   setup({ at: '/', wards: 2 })
-  expect(await screen.findByRole('heading', { name: '어느 병동으로 들어갈까요?' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /작업할 병동을 선택하세요/ })).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(2)
   expect(location()).toBe('/wards')
   cleanup()
