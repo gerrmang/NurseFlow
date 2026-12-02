@@ -6,7 +6,7 @@ import { createPublishedRosterApi, type PersonalCalendar, type WardCalendar } fr
 import type { Invitation, StaffMember, WardMembership } from '../api/types'
 import { createDraftApi, type RosterSummary } from '../draft/draftApi'
 import { errorMessage } from '../messages'
-import { koreanDay, localDate, nextShift, shiftTime } from '../roster/calendar'
+import { deadlineText, koreanDay, localDate, nextShift, shiftTime } from '../roster/calendar'
 import { moveMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
@@ -128,11 +128,10 @@ export function WardHomePage({ wardId }: { wardId: string }) {
 
 function monthNumber(month: string) { return Number(month.slice(5, 7)) }
 
-/** The server deadline is the instant exception handling starts; show it in the viewer's local time. */
-function deadlineText(deadline: string): string {
+/** The server deadline is the instant exception handling starts; show its last minute as the off-request screen does. */
+function offDeadlineText(deadline: string): string {
   if (Date.now() >= Date.parse(deadline)) return '희망 오프 일반 신청 마감됨'
-  const at = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(deadline))
-  return `희망 오프 마감 ${at}`
+  return `희망 오프 마감 ${deadlineText(deadline)}`
 }
 
 function AdminCards({ wardId, home, today }: { wardId: string; home: AdminHome; today: string }) {
@@ -167,7 +166,7 @@ function MonthCard({ wardId, status, staffCount }: { wardId: string; status: Mon
   const submitted = off ? new Set(off.items.filter(item => item.status === 'SUBMITTED' || item.status === 'CONFIRMED').map(item => item.nurseId)).size : null
   return <section className="card home-card" aria-label={title}>
     <div className="home-card-title"><h2>{title}</h2><span className="badge badge-muted">시작 전</span></div>
-    {off && <p className="home-card-meta">{deadlineText(off.deadline)}{submitted !== null && staffCount !== null ? ` · 제출 ${submitted}/${staffCount}명` : ''}</p>}
+    {off && <p className="home-card-meta">{offDeadlineText(off.deadline)}{submitted !== null && staffCount !== null ? ` · 제출 ${submitted}/${staffCount}명` : ''}</p>}
     <Link className="button secondary" to={draftLink}>근무표 만들기</Link>
   </section>
 }
