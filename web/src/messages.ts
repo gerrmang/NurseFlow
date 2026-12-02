@@ -22,6 +22,10 @@ export function errorMessage(code: string, status = 0): string {
       return '웹 로그인 설정이 아직 완료되지 않았어요. 운영자에게 문의해 주세요.'
     case 'WEB_CLIENT_REQUIRED':
       return '접속 주소 설정이 올바르지 않아요. 운영자에게 웹 주소와 프록시 설정 확인을 요청해 주세요.'
+    case 'PASSWORD_LOGIN_UNAVAILABLE':
+      return '아이디 로그인은 시연 서버에서만 쓸 수 있어요. 지금은 카카오로 로그인해 주세요.'
+    case 'UNKNOWN_DEMO_ACCOUNT':
+      return '아이디 또는 비밀번호를 다시 확인해 주세요.'
     case 'NETWORK':
       return '서버에 연결할 수 없어요. 네트워크와 서버 주소를 확인해 주세요.'
     case 'SESSION_EXPIRED':

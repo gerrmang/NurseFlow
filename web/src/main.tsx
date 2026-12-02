@@ -12,6 +12,7 @@ import { createSessionLock } from './session/sessionLock'
 import { createLogoutChannel } from './session/logoutChannel'
 import '@fontsource-variable/noto-sans-kr'
 import './styles.css'
+import './redesign.css'
 
 const manager = new SessionManager({
   auth: createAuthApi(browserFetch),
