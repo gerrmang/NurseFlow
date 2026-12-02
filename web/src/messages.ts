@@ -6,6 +6,7 @@ const notices: Record<string, string> = {
   loggedOut: '로그아웃했어요.',
   cancelled: '카카오 로그인을 취소했어요.',
   loginFailed: '카카오 로그인에 실패했어요. 잠시 후 다시 시도해 주세요.',
+  SERVER_UNAVAILABLE: '지금은 서버에 연결할 수 없어요. 잠시 후 다시 로그인하거나, 아래 시연 계정으로 둘러볼 수 있어요.',
 }
 
 export function errorMessage(code: string, status = 0): string {
@@ -25,7 +26,7 @@ export function errorMessage(code: string, status = 0): string {
     case 'DEMO_READ_ONLY':
       return '데모 모드에서는 바꾼 내용이 저장되지 않아요. 실제 병동 계정으로 로그인하면 저장할 수 있어요.'
     case 'SERVER_UNAVAILABLE':
-      return '지금은 서버에 연결할 수 없어요. 잠시 후 다시 로그인하거나, 아래 시연 계정으로 둘러볼 수 있어요.'
+      return '지금은 서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.'
     case 'DEMO_NOT_RECORDED':
       return '데모 모드에서는 이 화면의 자료가 준비되어 있지 않아요.'
     case 'PASSWORD_LOGIN_UNAVAILABLE':

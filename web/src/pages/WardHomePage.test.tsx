@@ -16,7 +16,8 @@ const profile = (status: string) => ({ status, hospitalJoinedOn: null })
 function setup(options: { admin?: boolean; nurseRecord?: boolean; wards?: number; at?: string } = {}) {
   const requests: string[] = []
   const wards = [{ ...WARD_1, roles: [options.admin ? 'WARD_ADMIN' : 'WARD_MEMBER'], canViewWardCalendar: true }]
-  if ((options.wards ?? 1) > 1) wards.push({ ...wards[0]!, wardId: '10000000-0000-4000-8000-000000000009', wardName: '가상 외과 병동' })
+  // 두 번째 병동은 병원 정보가 없는 기존 병동이다.
+  if ((options.wards ?? 1) > 1) wards.push({ ...wards[0]!, wardId: '10000000-0000-4000-8000-000000000009', wardName: '가상 외과 병동', hospitalName: null as unknown as string })
   const app = setupApp(options.at ?? home, { configure: ({ server, backend }) => {
     server.signInAs(USER_A)
     const base = backend.fetch
@@ -108,12 +109,17 @@ it('opens the only ward’s home right after sign-in, and asks again among sever
   expect(await screen.findByRole('heading', { name: /작업할 병동을 선택하세요/ })).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(2)
   // 병원이 한 곳이어도 병원 선택이 보이고, 검색은 병원 이름으로도 찾는다. 계속 남는 선택 강조는 없다.
-  expect(screen.getByRole('combobox', { name: '병원' })).toHaveValue(WARD_1.hospitalName)
+  // 기본은 '모든 병원'이라 병원 정보가 없는 기존 병동도 가려지지 않는다.
+  const hospitalSelect = screen.getByRole('combobox', { name: '병원' })
+  expect(hospitalSelect).toHaveValue('')
+  expect(within(hospitalSelect).getAllByRole('option').map(o => o.textContent)).toEqual(['모든 병원', WARD_1.hospitalName])
   expect(document.querySelector('.chooser-card-active')).toBeNull()
   const search = screen.getByRole('searchbox')
   fireEvent.change(search, { target: { value: '외과' } })
   expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(1)
   fireEvent.change(search, { target: { value: WARD_1.hospitalName } })
+  expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(1)
+  fireEvent.change(search, { target: { value: '' } })
   expect(within(screen.getByRole('list', { name: '소속 병동' })).getAllByRole('link')).toHaveLength(2)
   expect(location()).toBe('/wards')
   cleanup()

@@ -88,11 +88,13 @@ describe('demo responder', () => {
 describe('restore without a server', () => {
   const refresh = '/api/v1/auth/web/session/refresh'
 
-  it('treats a missing server as signed out so the login screen appears', async () => {
+  it('reports a missing server as SERVER_UNAVAILABLE (not 401, so a signed-in session is never expired by it)', async () => {
     const proxyError = withoutServerFallback(async () => new Response('Bad Gateway', { status: 502, headers: { 'Content-Type': 'text/plain' } }))
-    expect((await proxyError(refresh, { method: 'POST' })).status).toBe(401)
+    const answer = await proxyError(refresh, { method: 'POST' })
+    expect(answer.status).toBe(503)
+    expect(await answer.json()).toEqual({ code: 'SERVER_UNAVAILABLE' })
     const offline = withoutServerFallback(async () => { throw new TypeError('Failed to fetch') })
-    expect((await offline(refresh, { method: 'POST' })).status).toBe(401)
+    expect((await offline(refresh, { method: 'POST' })).status).toBe(503)
   })
 
   it('passes real server errors and other calls through unchanged', async () => {

@@ -106,9 +106,10 @@ const REFRESH_PATH = `${API_BASE}/auth/web/session/refresh`
 /**
  * The session restore at start-up must not block the login screen when no NurseFlow server answers
  * (web only via `npm run dev`, or a static preview such as Vercel). If the refresh call fails in
- * transport or gets a non-JSON answer (a proxy 502 page, a static 404), it is treated as "no
- * session", so the login screen and its demo buttons still appear. A JSON error from the real
- * server is passed through unchanged.
+ * transport or gets a non-JSON answer (a proxy 502 page, a static 404), it becomes 503
+ * `SERVER_UNAVAILABLE`. Only the start-up restore turns that into the login screen (with its demo
+ * buttons); a token renewal during a signed-in session keeps the session and reports the connection
+ * error, as before. A JSON error from the real server is passed through unchanged.
  */
 export function withoutServerFallback(fetchImpl: FetchLike): FetchLike {
   return async (input, init) => {
@@ -118,10 +119,10 @@ export function withoutServerFallback(fetchImpl: FetchLike): FetchLike {
       response = await fetchImpl(input, init)
     } catch (error) {
       if ((error as { name?: unknown } | null)?.name === 'AbortError') throw error
-      return json(401, { code: 'SERVER_UNAVAILABLE' })
+      return json(503, { code: 'SERVER_UNAVAILABLE' })
     }
     const fromServer = (response.headers.get('Content-Type') ?? '').includes('json')
-    return response.ok || fromServer ? response : json(401, { code: 'SERVER_UNAVAILABLE' })
+    return response.ok || fromServer ? response : json(503, { code: 'SERVER_UNAVAILABLE' })
   }
 }
 

@@ -133,7 +133,7 @@ export function WardsPage({ user }: { user: SessionUser }) {
  */
 function WardChooser({ user, wards, joinedWardId, footer }: { user: SessionUser; wards: WardMembership[]; joinedWardId?: string; footer: ReactNode }) {
   const hospitals = [...new Set(wards.map(ward => ward.hospitalName).filter((name): name is string => !!name))]
-  const [hospital, setHospital] = useState(hospitals.length === 1 ? hospitals[0] : '')
+  const [hospital, setHospital] = useState('')
   const [query, setQuery] = useState('')
   const recent = lastWardId(user.userId)
   const visible = wards
@@ -148,7 +148,7 @@ function WardChooser({ user, wards, joinedWardId, footer }: { user: SessionUser;
       <div className="chooser-filters">
         {hospitals.length > 0 && <label className="chooser-field"><span className="sr-only">병원</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M3 21h18M8 8h3M8 12h3M8 16h3" /></svg>
-          <select aria-label="병원" value={hospital} onChange={e => setHospital(e.target.value)}>{hospitals.length > 1 && <option value="">모든 병원</option>}{hospitals.map(name => <option key={name}>{name}</option>)}</select></label>}
+          <select aria-label="병원" value={hospital} onChange={e => setHospital(e.target.value)}><option value="">모든 병원</option>{hospitals.map(name => <option key={name}>{name}</option>)}</select></label>}
         <label className="chooser-field"><span className="sr-only">병동·병원 검색</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input type="search" placeholder="병동·병원 이름 검색" value={query} onChange={e => setQuery(e.target.value)} /></label>
