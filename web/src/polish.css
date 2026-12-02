@@ -131,3 +131,13 @@ p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius:
 .draft-month { margin-left: auto; }
 .more-list a { display: flex !important; width: 100%; } .more-list .ward-chevron { margin-left: auto !important; }
 .more-list a > .ward-chevron { flex: 0 0 auto !important; }
+
+/* 관련 설정 링크 묶음 */
+.related-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 16px; }
+.related-links > span { font-size: 13px; color: var(--muted, #6b7280); font-weight: 600; }
+.related-links a { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 999px; font-size: 13px; text-decoration: none; background: #fff; }
+.related-links a:hover { border-color: var(--accent, #2563eb); }
+.related-links button { min-height: 0; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; background: var(--surface); color: var(--brand-deep, #4338ca); box-shadow: none; }
+.related-links button:hover:not(:disabled) { background: var(--subtle); }
+/* 설정 패널 안에서는 페이지 밖으로 나가는 '내 병동' 링크를 숨김 */
+.roster-settings-panel .toolbar .actions a[href="/wards"] { display: none; }

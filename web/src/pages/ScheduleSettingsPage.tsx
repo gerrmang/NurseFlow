@@ -10,6 +10,7 @@ import { compareInstants, localTime, toInstant } from '../schedule/timeZone'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftCatalog } from '../schedule/ScheduleViews'
 import { autoRecognized, defaultFor, durationMinutes, hoursLabel, missingDefaults, spansMidnight } from '../schedule/shiftDefaults'
+import { usePanelNavigation } from './RosterSettingsPanel'
 import '../schedule/schedule-settings.css'
 
 type Confirm = (label: string, text: string, operation: () => Promise<unknown>, preview?: Preview) => void
@@ -27,6 +28,7 @@ export function ScheduleSettingsPage({ wardId, initialTab = 'shifts' }: { wardId
     return new ScheduleSettingsStore(createScheduleSettingsApi(fetch, wardId), createStaffAdminApi(fetch, wardId), () => manager.api.getWards(), wardId, month)
   }, [manager, wardId, draftMonth])
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const panelNav = usePanelNavigation()
   const [tab, setTab] = useState<string>(initialTab)
   const [confirmation, setConfirmation] = useState<{ label: string; text: string; operation: () => Promise<unknown>; preview?: Preview } | null>(null)
   const confirmationPanel = useRef<HTMLElement>(null)
@@ -40,10 +42,11 @@ export function ScheduleSettingsPage({ wardId, initialTab = 'shifts' }: { wardId
     <div className="settings-main">
       <SettingsNav wardId={wardId} />
     <ReturnToDraft wardId={wardId} />
-    <header className="toolbar"><div><h1>근무 설정</h1><p className="settings-subtitle">{data?.wardName ?? '병동'} · 근무 유형과 편성 기준</p></div><div className="actions"><Link to="/wards">내 병동</Link><button className="secondary" disabled={state.loading || state.busy || confirmation !== null} onClick={() => void store.reload()}>새로고침</button></div></header>
+    <header className="toolbar"><div><h1>근무 설정</h1><p className="settings-subtitle">{data?.wardName ?? '병동'} · 근무 유형과 편성 기준</p></div><div className="actions"><Link className="button secondary" to="/wards">내 병동</Link><button className="secondary" disabled={state.loading || state.busy || confirmation !== null} onClick={() => void store.reload()}>새로고침</button></div></header>
     <p className="notice">입력한 설정은 서버가 검증해요. 변경 후 초안 재검증이 필요할 수 있고, 공개본은 재확정 전까지 유지돼요.</p>
-    {data && !state.forbidden && <Link to={`/wards/${encodeURIComponent(wardId)}/holiday-settings`}>휴일 달력·목표시간 설정</Link>}
-    {data && !state.forbidden && <Link to={`/wards/${encodeURIComponent(wardId)}/night-settings`}>Night 정책·전담 설정</Link>}
+    {data && !state.forbidden && <nav className="related-links" aria-label="관련 설정"><span>관련 설정</span>{panelNav
+      ? <><button type="button" onClick={() => panelNav('holiday-settings')}>휴일 달력·목표시간 설정</button><button type="button" onClick={() => panelNav('night-settings')}>Night 정책·전담 설정</button></>
+      : <><Link to={`/wards/${encodeURIComponent(wardId)}/holiday-settings`}>휴일 달력·목표시간 설정</Link><Link to={`/wards/${encodeURIComponent(wardId)}/night-settings`}>Night 정책·전담 설정</Link></>}</nav>}
     {state.loading && <p role="status">최신 설정을 불러오고 있어요…</p>}
     {state.notice && <p role="status" className="notice">{state.notice}</p>}
     {state.forbidden && <p role="alert">관리 권한 또는 세션이 변경됐어요. <Link to="/wards">내 병동에서 다시 확인해 주세요.</Link></p>}
