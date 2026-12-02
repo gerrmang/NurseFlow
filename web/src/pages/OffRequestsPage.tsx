@@ -4,7 +4,7 @@ import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
 import { createOffRequestApi, validDate, type Decision, type OffRequest } from '../api/offRequestApi'
 import { deadlinePassed, isAdmin, OffRequestStore, ownCount, type OffData } from '../offrequest/OffRequestStore'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
-import { koreanDay, koreanMonth, monthDates } from '../roster/calendar'
+import { deadlineText, koreanDay, koreanMonth, monthDates } from '../roster/calendar'
 import { useSessionManager } from '../session/SessionContext'
 import { OffCalendar, OffRequestGrid } from '../offrequest/OffRequestViews'
 import '../offrequest/off-requests.css'
@@ -196,11 +196,4 @@ function historyLine(item: OffRequest): string {
   const parts = [item.source === 'ADMIN' ? '관리자가 대신 입력' : null, item.afterDeadline ? '마감 후 신청' : null,
     item.decidedAt && item.status !== 'SUBMITTED' ? `${shortDay(item.decidedAt)} ${nurseStatus[item.status]}` : `${shortDay(item.submittedAt)} 제출`]
   return parts.filter(Boolean).join(' · ')
-}
-
-/** The last minute before the deadline instant, in the device's zone: "12월 15일 (화) 23:59". */
-function deadlineText(deadline: string): string {
-  const last = new Date(Date.parse(deadline) - 60_000)
-  const date = `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`
-  return `${koreanDay(date)} ${String(last.getHours()).padStart(2, '0')}:${String(last.getMinutes()).padStart(2, '0')}`
 }

@@ -64,3 +64,10 @@ export function nextRefreshMs(items: readonly { start: string; end: string }[], 
   const next = items.flatMap(item => [Date.parse(item.start), Date.parse(item.end)]).filter(t => t > at).sort((a, b) => a - b)[0]
   return next === undefined ? 60_000 : Math.min(60_000, next - at + 1)
 }
+
+/** The last minute before the deadline instant, in the device's zone: "12월 15일 (화) 23:59". */
+export function deadlineText(deadline: string): string {
+  const last = new Date(Date.parse(deadline) - 60_000)
+  const date = `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`
+  return `${koreanDay(date)} ${String(last.getHours()).padStart(2, '0')}:${String(last.getMinutes()).padStart(2, '0')}`
+}
