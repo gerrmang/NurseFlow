@@ -4,16 +4,16 @@ export const hospitalName = 'B6 가상병원';
 export const wardName = 'B6 가상 시연 병동';
 export const teams = ['가상 A팀', '가상 B팀', '가상 C팀'];
 
-/** Roster stage of each team member in team order: two seniors (4·5), the rest spread over 1~3. */
-const teamStages = [5, 4, 4, 3, 3, 2, 2, 1];
+/** Roster stage of each team member in team order: senior eligibility stays separate from the three career stages. */
+const teamStages = [3, 3, 3, 2, 2, 2, 2, 1];
 /** Rank names of the server's default career policy (팀장·과장·신규). The seed checks they exist. */
-export const rankForStage = stage => (stage === 5 ? '팀장' : stage >= 3 ? '과장' : '신규');
+export const rankForStage = stage => (stage === 3 ? '팀장' : stage === 2 ? '과장' : '신규');
 
 export const nurses = teams.flatMap((team, teamIndex) => teamStages.map((stage, index) => {
   const letter = 'ABC'[teamIndex];
   return {
     displayName: `가상 간호사 ${letter}${index + 1}`,
-    team, stage, teamOrder: index + 1, seniorEligible: stage >= 4, rank: rankForStage(stage),
+    team, stage, teamOrder: index + 1, seniorEligible: index < 3, rank: rankForStage(stage),
     // Dates are fixed fictional history; explicit stageOverride keeps the demo stable over time.
     careerStartedOn: `${2025 - stage * 2}-${String(index + 1).padStart(2, '0')}`,
   };

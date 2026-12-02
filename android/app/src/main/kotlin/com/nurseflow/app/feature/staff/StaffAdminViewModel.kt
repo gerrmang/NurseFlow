@@ -170,7 +170,7 @@ class StaffAdminViewModel(
     }
     fun confirmProfile(id: String) = write("실제 경력 확인") { api.confirmProfile(wardId, id) }
     fun saveSettings(id: String, senior: Boolean, stage: Int?) {
-        if (stage != null && stage !in 1..5) return
+        if (stage != null && stage !in 1..3) return
         write("편성 정보 저장") { api.settings(wardId, id, AdminRosterSettings(senior, stage)) }
     }
     fun membership(id: String, input: AdminMembershipInput) = write("구성원 변경") { api.membership(wardId, id, input) }

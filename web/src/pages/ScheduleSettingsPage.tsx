@@ -1,14 +1,14 @@
+import { DemandEditor } from '../draft/DemandEditor'
 import { SettingsNav } from '../ui/SettingsNav'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
-import { ReturnToDraft } from '../ui/ReturnToDraft'
-import { createScheduleSettingsApi, type Shift, type ShiftInput, type Preview, type Requirement, type Absence, type Pattern } from '../api/scheduleSettingsApi'
+import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
+import { createScheduleSettingsApi, type Shift, type ShiftInput, type Preview, type Absence, type Pattern } from '../api/scheduleSettingsApi'
 import { createStaffAdminApi } from '../api/staffAdminApi'
 import { ScheduleSettingsStore, type SettingsData } from '../schedule/ScheduleSettingsStore'
 import { compareInstants, localTime, toInstant } from '../schedule/timeZone'
 import { useSessionManager } from '../session/SessionContext'
-import { monthDates } from '../roster/calendar'
-import { ShiftCatalog, DemandSummary } from '../schedule/ScheduleViews'
+import { ShiftCatalog } from '../schedule/ScheduleViews'
 import { autoRecognized, defaultFor, durationMinutes, hoursLabel, missingDefaults, spansMidnight } from '../schedule/shiftDefaults'
 import '../schedule/schedule-settings.css'
 
@@ -19,12 +19,13 @@ const kindLabel: Record<Shift['kind'], string> = { DAY: '데이', EVENING: '이�
 
 export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
+  const draftMonth = useDraftMonth()
   const store = useMemo(() => {
     const fetch = (path: string, init?: RequestInit) => manager.authorizedFetch(path, init)
     const now = new Date()
-    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    const month = draftMonth ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
     return new ScheduleSettingsStore(createScheduleSettingsApi(fetch, wardId), createStaffAdminApi(fetch, wardId), () => manager.api.getWards(), wardId, month)
-  }, [manager, wardId])
+  }, [manager, wardId, draftMonth])
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [tab, setTab] = useState('shifts')
   const [confirmation, setConfirmation] = useState<{ label: string; text: string; operation: () => Promise<unknown>; preview?: Preview } | null>(null)
@@ -60,7 +61,7 @@ export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
       <fieldset className="admin-fields" disabled={locked}><legend className="sr-only">근무 설정 입력</legend>
         {tab === 'shifts' && <ShiftSettings key={`shifts:${state.version}`} data={data} store={store} run={run} confirm={confirm} />}
         {tab === 'patterns' && <PatternSettings version={state.version} data={data} store={store} confirm={confirm} />}
-        {tab === 'demand' && data.draft && <DemandSettings key={`demand:${state.version}`} data={data} store={store} confirm={confirm} />}
+        {tab === 'demand' && data.draft && <DemandEditor key={data.draft.etag} wardId={wardId} month={state.month} roster={data.draft} teams={Object.fromEntries(data.teams.map(t=>[t.teamId,t.name]))} disabled={locked} onSaved={async()=>{await store.reload()}} />}
         {tab === 'absences' && data.draft && <AbsenceSettings key={`absences:${state.version}`} data={data} store={store} confirm={confirm} />}
       </fieldset>
     </>}
@@ -167,43 +168,6 @@ function PatternEditor({ id, store, confirm }: { id: string; store: ScheduleSett
     {!value && !error && <p role="status">근무 형태 조회 중…</p>}
     {value && !error && <><label className="field">근무 형태<select value={value} onChange={e => setValue(e.target.value as Pattern['workPattern'])}>{Object.entries(patterns).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><button onClick={() => confirm('근무 형태 저장', `${patterns[value]}으로 저장하고 모든 초안을 재검증 대상으로 표시해요. 공개본은 유지해요.`, () => store.api.savePattern(id, { workPattern: value }))}>근무 형태 저장</button></>}
   </>
-}
-
-function DemandSettings({ data, store, confirm }: { data: SettingsData; store: ScheduleSettingsStore; confirm: Confirm }) {
-  const draft = data.draft!
-  const [rows, setRows] = useState<(Requirement & { key: string })[]>([])
-  const [error, setError] = useState('')
-  const [ack, setAck] = useState(false)
-  const assigned = draft.value.slots.some(s => s.assignment || s.status === 'FILLED')
-  const groups = new Map<string, { date: string; team: string; code: string; count: number; senior: number }>()
-  for (const s of draft.value.slots) { const key = `${s.date}:${s.teamId}:${s.shiftTypeId}`; const g = groups.get(key) ?? { date: s.date, team: data.teams.find(t => t.teamId === s.teamId)?.name ?? (s.teamId ? '기존 팀' : '팀 미지정'), code: s.shiftCode, count: 0, senior: 0 }; ++g.count; if (s.seniorRequired) ++g.senior; groups.set(key, g) }
-  const shifts = data.shifts.value.items.filter(s => s.active && (data.teams.length === 0 || s.kind !== 'OTHER'))
-  const change = (key: string, patch: Partial<Requirement>) => { setAck(false); setRows(rows.map(r => r.key === key ? { ...r, ...patch } : r)) }
-  return <section className="card"><h2>팀별 필요 인원</h2><p>현재 {draft.value.slots.length}칸 · 선임 미충원 {draft.value.staffing.seniorUnfilled ?? 0}칸</p>
-    <details><summary>현재 수요 보기 (읽기 전용)</summary><DemandSummary groups={[...groups].map(([key, group]) => ({ key, ...group }))} /></details>
-    <p className="notice">저장은 이 달의 수요 전체를 아래 목록으로 교체해요. 기존 필요 자격은 조회 API에 없어 자동 복사하지 않아요. 필요한 모든 날짜·팀·근무와 자격을 새로 입력해 주세요. 팀 지정 D/E/N 양수 수요에는 선임 칸 1개가 포함돼요.</p>
-    {assigned && <p role="alert">이미 배치가 있는 초안이에요. 수요 교체는 서버에서 거절돼요. 배치 편집에서 먼저 해제해야 해요.</p>}
-    <fieldset className="admin-fields" disabled={assigned}><legend className="sr-only">전체 교체할 수요</legend>
-    <form onSubmit={e => { e.preventDefault(); const seen = new Set<string>(); let total = 0
-      const items = rows.map(({ key: _key, ...r }) => ({ ...r, requiredQualifications: r.requiredQualifications.map(q => q.trim()).filter(Boolean) }))
-      for (const r of items) { const key = `${r.date}:${r.teamId}:${r.shiftTypeId}`; total += r.requiredCount; if (!r.date.startsWith(`${draft.value.month}-`) || seen.has(key) || (data.teams.length > 0 && r.requiredCount > 0 && !r.teamId) || !r.shiftTypeId || r.requiredQualifications.length > 50 || r.requiredQualifications.some(q => q.length > 64)) { setError('월·중복·팀·근무 유형·필요 자격(각 64자, 최대 50개)을 확인해 주세요.'); return } seen.add(key) }
-      if (total > 10000) { setError('총 필요 인원은 10,000명 이하여야 해요.'); return }
-      setError('')
-      confirm('수요 전체 교체', `${draft.value.month}의 기존 ${draft.value.slots.length}칸과 필요 자격을 새 목록 ${rows.length}건 · ${total}명으로 모두 교체할까요?`, () => store.api.requirements(draft.value.rosterId, items, draft.etag))
-    }}>
-      {rows.map((r, index) => <section className="team-editor" key={r.key} aria-label={`새 수요 ${index + 1}`}><h3>새 수요 {index + 1}</h3><div className="staff-grid">
-        <label className="field">날짜<input required type="date" min={`${draft.value.month}-01`} max={monthDates(draft.value.month).filter(Boolean).at(-1)!} value={r.date} onChange={e => change(r.key, { date: e.target.value })} /></label>
-        <label className="field">팀<select required={data.teams.length > 0 && r.requiredCount > 0} value={r.teamId ?? ''} onChange={e => change(r.key, { teamId: e.target.value || null })}><option value="">팀 미지정</option>{data.teams.map(t => <option value={t.teamId} key={t.teamId}>{t.name}</option>)}</select></label>
-        <label className="field">근무 유형<select required value={r.shiftTypeId} onChange={e => change(r.key, { shiftTypeId: e.target.value })}><option value="">선택해 주세요</option>{shifts.map(s => <option key={s.shiftTypeId} value={s.shiftTypeId}>{s.code} · {s.displayName}</option>)}</select></label>
-        <label className="field">필요 인원<input required type="number" min={0} max={100} step={1} value={Number.isNaN(r.requiredCount) ? '' : r.requiredCount} onChange={e => change(r.key, { requiredCount: e.target.value === '' ? NaN : Number(e.target.value) })} /></label>
-        <label className="field">필요 자격 (쉼표 구분)<input value={r.requiredQualifications.join(',')} onChange={e => change(r.key, { requiredQualifications: e.target.value ? e.target.value.split(',') : [] })} /></label>
-      </div><button className="secondary" type="button" onClick={() => { setRows(rows.filter(x => x.key !== r.key)); setAck(false) }}>이 수요 제거</button></section>)}
-      <div className="actions"><button className="secondary" type="button" disabled={rows.length >= 1000 || shifts.length === 0} onClick={() => { setRows([...rows, { key: crypto.randomUUID(), date: `${draft.value.month}-01`, teamId: data.teams[0]?.teamId ?? null, shiftTypeId: shifts[0]!.shiftTypeId, requiredCount: 1, requiredQualifications: [] }]); setAck(false) }}>수요 항목 추가</button></div>
-      {shifts.length === 0 && <p>먼저 활성 D/E/N 근무 유형을 등록해 주세요.</p>}
-      <label className="check"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />기존 수요·필요 자격 전체를 교체함을 확인했어요. 빈 목록은 전체 삭제예요.</label>
-      {error && <p role="alert" className="error">{error}</p>}<button disabled={!ack}>수요 전체 교체 확인</button>
-    </form></fieldset>
-  </section>
 }
 
 function AbsenceSettings({ data, store, confirm }: { data: SettingsData; store: ScheduleSettingsStore; confirm: Confirm }) {

@@ -225,6 +225,9 @@ class RosterJdbcRepository(
         { rs, _ -> uuid(rs, "team_id") }, wardId,
     ).toSet()
 
+    fun deleteSlot(rosterId: UUID, slotId: UUID) { jdbc.update("DELETE FROM roster_slots WHERE roster_id=? AND slot_id=?", rosterId,slotId) }
+    fun setSeniorRequired(rosterId: UUID, slotId: UUID, required: Boolean) { jdbc.update("UPDATE roster_slots SET senior_required=? WHERE roster_id=? AND slot_id=?",required,rosterId,slotId) }
+
     fun deleteSlots(rosterId: UUID) {
         jdbc.update("DELETE FROM roster_slots WHERE roster_id=?", rosterId)
     }

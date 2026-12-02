@@ -33,7 +33,7 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
   return (
     <main className="page roster-page">
       <div className="roster-main">
-      <h1 className="sr-only">근무표</h1>
+      <h1 className="sr-only">{state.mode === 'ward' ? '병동 공개 근무표' : '내 근무표'}</h1>
       {/* The ward switch sits in the sidebar on a desktop; a phone shows it above the month. */}
       <Link className="roster-ward" to="/wards" aria-label={`병동 바꾸기${state.ward ? ` (현재 ${state.ward.wardName})` : ''}`}>{state.ward ? `${state.ward.hospitalName ? `${state.ward.hospitalName} · ` : ''}${state.ward.wardName}` : '병동'} <span aria-hidden="true">▾</span></Link>
       <div className="roster-controls"><div className="roster-month">
@@ -47,7 +47,7 @@ export function PublishedRosterPage({ wardId }: { wardId: string }) {
         </span>
       </div>
       {state.ward?.canViewWardCalendar && <div className="segmented" role="group" aria-label="근무표 보기">
-        <button type="button" aria-pressed={state.mode === 'mine'} onClick={() => store.selectMode('mine')}>내 근무</button>
+        {!state.ward.roles.includes('WARD_ADMIN') && <button type="button" aria-pressed={state.mode === 'mine'} onClick={() => store.selectMode('mine')}>내 근무</button>}
         <button type="button" aria-pressed={state.mode === 'ward'} onClick={() => store.selectMode('ward')}>병동 전체</button>
       </div>}
       </div>
