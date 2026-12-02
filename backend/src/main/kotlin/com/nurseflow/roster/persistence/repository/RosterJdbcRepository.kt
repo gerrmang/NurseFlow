@@ -161,6 +161,13 @@ class RosterJdbcRepository(
         wardId, status, java.sql.Date.valueOf(month.atDay(1)), java.sql.Date.valueOf(month.atEndOfMonth()),
     )
 
+    /** Confirmed days across the current month and contiguous published months used by the work-run rule. */
+    fun confirmedOffDays(wardId: UUID, from: java.time.LocalDate, to: java.time.LocalDate): Set<Pair<UUID, java.time.LocalDate>> = jdbc.query(
+        "SELECT nurse_id,off_date FROM off_requests WHERE ward_id=? AND status='CONFIRMED' AND off_date BETWEEN ? AND ?",
+        { rs, _ -> uuid(rs, "nurse_id") to rs.getDate("off_date").toLocalDate() },
+        wardId, java.sql.Date.valueOf(from), java.sql.Date.valueOf(to),
+    ).toSet()
+
     fun wardNurseIds(wardId: UUID): Set<UUID> = jdbc.query(
         "SELECT nurse_id FROM nurses WHERE ward_id=?", { rs, _ -> uuid(rs, "nurse_id") }, wardId,
     ).toSet()

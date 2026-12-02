@@ -930,7 +930,7 @@ class RosterService(
         val rests: List<RosterRestDay>,
         val adjacentRests: List<RosterRestDay>,
         val maxConsecutiveWorkDays: Int,
-        val confirmedOffs: ConfirmedOffRequestRule,
+        val confirmedOffDays: Set<Pair<UUID, LocalDate>>,
         val requestedOffs: Set<Pair<UUID, LocalDate>>,
         val crossTeam: CrossTeamSupportRule,
     )
@@ -949,10 +949,11 @@ class RosterService(
         while (last.plusMonths(1) in available) last = last.plusMonths(1)
         val covered = first.atDay(1)..last.atEndOfMonth()
         val policy = repo.maxConsecutiveWorkDays(roster.wardId) ?: throw BusinessException(ErrorCode.WARD_NOT_FOUND)
+        val confirmedOffDays = repo.confirmedOffDays(roster.wardId, covered.start, covered.endInclusive)
         return ValidationSource(
             existing, ownAbsences + adjacentAbsences, ownAbsences, covered,
             repo.restDays(roster.id), repo.adjacentPublishedRestDays(roster.wardId, roster.month), policy,
-            ConfirmedOffRequestRule(repo.offRequestDays(roster.wardId, month, "CONFIRMED")),
+            confirmedOffDays,
             repo.offRequestDays(roster.wardId, month, "SUBMITTED", onTimeOnly = true).toSet(),
             CrossTeamSupportRule(supportAllowances.activeOverlapping(roster.wardId, month.atDay(1), month.atEndOfMonth())),
         )
@@ -963,12 +964,14 @@ class RosterService(
         val approved = absences.map { ApprovedAbsence(it.nurseId, ApprovedAbsenceKind.valueOf(it.kind), it.startsAt, it.endsAt) }
         val rests = rests.filter { it !in droppedRest }
         val annualLeave = absences.filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
-        val effectiveRests = (rests + adjacentRests).filter { rest ->
+        val effectiveRests = (rests + adjacentRests + confirmedOffDays.map { (nurseId, date) ->
+            RosterRestDay(nurseId, date, RestDayKind.OF)
+        }).filter { rest ->
             rest.date in covered && annualLeave[rest.nurseId]?.none { rest.conflictsWith(it, roster.zone) } != false
         }
         val consecutiveWork = ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests)
         val restConflicts = restLeaveConflicts(rests, absences, roster.zone) + restLeaveConflicts(adjacentRests, ownAbsences, roster.zone)
-        return ValidationContext(existing, approved, consecutiveWork, restConflicts, confirmedOffs, requestedOffs, crossTeam)
+        return ValidationContext(existing, approved, consecutiveWork, restConflicts, ConfirmedOffRequestRule(confirmedOffDays), requestedOffs, crossTeam)
     }
 
     /** True when the suggested [rest] overlaps approved annual leave: it can never stay, whatever else is kept. */
