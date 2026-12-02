@@ -59,6 +59,8 @@ it('renders own night shift with ward timezone, selected date details and no inf
   expect(section).not.toHaveTextContent('Asia/Seoul')
   expect(section).not.toHaveTextContent('revision')
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  // Today is selected first when it falls in the month, so pick the fixture day explicitly.
+  await userEvent.setup().click(screen.getByRole('button', { name: `${month}-01 보기` }))
   expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByText(`22:00 → ${month}-02 07:00`)).toBeInTheDocument()
   expect(section).toHaveTextContent('근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.')
 })
@@ -66,8 +68,9 @@ it('renders full roster for admin including unfilled slots and supports date sel
   const app = setup({ admin: true }); const user = userEvent.setup()
   const section = await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
   expect(section).toHaveTextContent('필요 2 · 배치 1 · 빈 칸 1')
-  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('가상 간호사')
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  await user.click(screen.getByRole('button', { name: `${month}-01 보기` }))
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('가상 간호사')
   await user.click(screen.getByRole('button', { name: `${month}-02 보기` }))
   expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('표시할 근무가 없습니다.')
   expect(app.requests.every(request => !request.includes('/mine?'))).toBe(true)
@@ -76,6 +79,7 @@ it('hides ward tab without permission, including for an admin', async () => {
   setup({ permission: false, admin: true, empty: true })
   expect(await screen.findByText(/월에 배정된 근무가 없어요/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '병동 전체' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('list', { name: '같은 근무' })).not.toBeInTheDocument()
 })
 it('keeps nurse rows in name and ID order when the slot response is reversed', async () => {
   const app = setup({ admin: true, multipleNurses: true })
@@ -271,4 +275,22 @@ it('moves on from a shift once it ends while the page stays open', async () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
     expect(screen.queryByLabelText('다음 근무')).not.toBeInTheDocument()
   } finally { vi.useRealTimers() }
+})
+
+it('names who works the same published shift on the chosen day, and nothing when the ward view is not allowed', async () => {
+  setup({ at: `${path}?month=2031-07`, multipleNurses: true })
+  const day = await screen.findByRole('region', { name: '선택 날짜 근무' })
+  expect(within(day).getByRole('heading')).toHaveTextContent('7월 1일 (화)')
+  const crew = await within(day).findByRole('list', { name: '같은 근무' })
+  // Only filled slots of the same shift: the D slot and the empty one are left out.
+  expect(within(crew).getAllByRole('listitem').map(li => li.textContent)).toEqual(['가상 나', '가상 간호사'])
+  expect(day).toHaveTextContent('같은 근무 2명')
+})
+it('reads the month in Korean and jumps back to today', async () => {
+  setup({ at: `${path}?month=2031-07` })
+  await screen.findByRole('region', { name: '본인 공개 근무표' })
+  expect(screen.getByText('2031년 7월')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '오늘' }))
+  const today = new Date()
+  await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`))
 })

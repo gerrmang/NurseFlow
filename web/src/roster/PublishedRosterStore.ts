@@ -12,6 +12,8 @@ export interface RosterState {
   status: 'loading' | 'ready' | 'error'
   result: RosterResult | null
   error: { code: string; status: number } | null
+  /** The ward's published calendar next to a nurse's own, for who else works a shift; null when not allowed or not loaded. */
+  crew: WardCalendar | null
 }
 
 export const validMonth = (month: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month)
@@ -28,7 +30,7 @@ export class PublishedRosterStore {
   private listeners = new Set<() => void>()
   constructor(private wardId: string, private api: PublishedRosterApi, private memberships: Pick<NurseFlowApi, 'getWards'>, now = new Date(), initialMonth?: string | null) {
     const current = `${now.getFullYear().toString().padStart(4, '0')}-${(now.getMonth() + 1).toString().padStart(2, '0')}`
-    this.state = { month: initialMonth && validMonth(initialMonth) ? initialMonth : current, mode: null, ward: null, status: 'loading', result: null, error: null }
+    this.state = { month: initialMonth && validMonth(initialMonth) ? initialMonth : current, mode: null, ward: null, status: 'loading', result: null, error: null, crew: null }
   }
   getState = () => this.state
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -49,7 +51,7 @@ export class PublishedRosterStore {
   load = async () => {
     const ticket = ++this.ticket
     const month = this.state.month
-    this.set({ status: 'loading', result: null, error: null })
+    this.set({ status: 'loading', result: null, error: null, crew: null })
     try {
       const { items } = await this.memberships.getWards()
       if (ticket !== this.ticket) return
@@ -64,6 +66,12 @@ export class PublishedRosterStore {
       if (ticket !== this.ticket) return
       if (result.calendar.wardId !== this.wardId || result.calendar.month !== month) throw new ApiError(0, 'INVALID_RESPONSE')
       this.set({ status: 'ready', result })
+      // Best effort: the own schedule stands on its own when the ward view cannot be read.
+      if (mode === 'mine' && ward.canViewWardCalendar) {
+        this.api.ward(this.wardId, month).then(crew => {
+          if (ticket === this.ticket && crew.wardId === this.wardId && crew.month === month) this.set({ crew })
+        }, () => undefined)
+      }
     } catch (error) {
       if (ticket !== this.ticket) return
       const problem = asApiError(error)

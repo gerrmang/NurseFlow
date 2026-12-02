@@ -2,7 +2,7 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { setupApp } from '../test/harness'
 import { json, USER_A } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
-import { localDate } from '../roster/calendar'
+import { deadlineText, localDate } from '../roster/calendar'
 import { moveMonth } from '../roster/PublishedRosterStore'
 import { weekOf } from './WardHomePage'
 
@@ -69,6 +69,8 @@ it('shows an admin the month cards, to-dos and today’s headcount with links in
   const nextCard = screen.getByRole('region', { name: `${Number(next.slice(5))}월 근무표` })
   expect(nextCard).toHaveTextContent('시작 전')
   expect(nextCard).toHaveTextContent('제출 1/2명')
+  // Same last-minute wording as the off-request screen ("… 23:59"), not the deadline instant itself.
+  expect(nextCard).toHaveTextContent(`희망 오프 마감 ${deadlineText(`${next}-20T00:00:00Z`)}`)
   expect(within(nextCard).getByRole('link', { name: '근무표 만들기' })).toHaveAttribute('href', `${home}/draft-roster?month=${next}`)
   const todo = screen.getByRole('region', { name: '할 일' })
   expect(within(todo).getByRole('link', { name: /대기 중인 초대\s*1/ })).toHaveAttribute('href', `${home}/invitations`)
@@ -127,4 +129,15 @@ it('keeps the ward list when it is opened on purpose', async () => {
 it('lists Monday-start weeks across month edges', () => {
   expect(weekOf('2026-12-01')).toEqual(['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'])
   expect(weekOf('2026-12-06')[0]).toBe('2026-11-30')
+})
+
+it('shows a nurse who is signed in where on 더보기, with ward switch and logout but no admin links', async () => {
+  setup({ at: `${home}/more` })
+  const profile = await screen.findByRole('region', { name: '내 계정' })
+  expect(profile).toHaveTextContent(USER_A.displayName)
+  await waitFor(() => expect(profile).toHaveTextContent(WARD_1.wardName))
+  expect(screen.getByRole('link', { name: '병동 바꾸기 · 초대 링크로 가입' })).toHaveAttribute('href', '/wards')
+  expect(screen.queryByRole('region', { name: '병동 관리' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: '병동 메뉴' })).getByRole('link', { name: '더보기' })).toHaveAttribute('aria-current', 'page')
 })
