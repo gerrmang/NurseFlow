@@ -296,8 +296,17 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val automatic = waitForGeneration(generation.start(
             november.rosterId, tag(november), UUID.randomUUID(), StartGenerationRequest(false), admin,
         ))
-        assertEquals("PARTIAL", automatic.status)
-        assertEquals(0, automatic.staffing!!.assigned)
+        // Automatic placement may let the blank Nov 1 end the run (Nov 2 is leave): it fills Nov 3 and records that OF.
+        assertEquals("COMPLETED", automatic.status, automatic.diagnostics.toString())
+        assertEquals(1, automatic.staffing!!.assigned)
+        assertTrue(automatic.diagnostics.any { it.code == "OF_SUGGESTED" })
+        val autoPlaced = service.getRoster(november.rosterId, admin)
+        assertEquals(
+            listOf(RosterRestDay(nurseId, LocalDate.parse("2026-11-01"), RestDayKind.OF, suggested = true)),
+            service.listRestDays(november.rosterId, admin).items,
+        )
+        // Without that OF the same assignment breaks the limit again.
+        service.replaceRestDays(november.rosterId, tag(autoPlaced), emptyList(), admin)
 
         val afterGeneration = service.getRoster(november.rosterId, admin)
         jdbc.update("UPDATE roster_slots SET nurse_id=?,locked=TRUE WHERE slot_id=?", nurseId, slot)

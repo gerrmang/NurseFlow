@@ -588,9 +588,9 @@ class RosterService(
             finishStoppedBeforePlacement(jobId, it)
             return
         }
-        val context = source.context(roster, dropped)
+        val context = source.context(roster, dropped, openMonth = true)
         val assignments = context.assignments.filterNot { it.assignmentId in removedIds }.toMutableList()
-        val preexistingViolations = preservedViolations(context)
+        val preexistingViolations = preservedViolations(source.context(roster, dropped))
         if (preexistingViolations.isNotEmpty()) {
             finishFailedUnlessCancelled(jobId, preexistingViolations.distinctBy { it.code to it.affectedDate })
             return
@@ -642,6 +642,8 @@ class RosterService(
         val placedSlots = repo.slots(roster.id)
         val (sofSuggestions, sofDiagnostics) = suggestSof(roster, placedSlots, soft)
         repo.insertRestDays(roster.id, sofSuggestions)
+        val (offSuggestions, offDiagnostics) = suggestOff(roster, placedSlots, soft)
+        repo.insertRestDays(roster.id, offSuggestions)
         val finalSlots = placedSlots
         val finalContext = loadValidationContext(roster, finalSlots)
         val nurseCache = mutableMapOf<UUID, DbNurse?>()
@@ -657,7 +659,7 @@ class RosterService(
             if (it.seniorRequired) RuleDiagnostic("SENIOR_UNFILLED", "SOFT", "선임 필수 칸이 비어 있습니다.", it.date)
             else RuleDiagnostic("UNFILLED_SLOT", "SOFT", "현재 배치 순서와 필수 규칙으로 채우지 못한 칸입니다.", it.date)
         }.distinctBy { it.code to it.affectedDate } + unmetOffRequests(selected, finalSlots, finalContext) +
-            careerMixDiagnostics(finalSlots, soft) + dedicatedNightDiagnostics(finalSlots, soft) + sofDiagnostics + if (timedOut) {
+            careerMixDiagnostics(finalSlots, soft) + dedicatedNightDiagnostics(finalSlots, soft) + sofDiagnostics + offDiagnostics + if (timedOut) {
             listOf(RuleDiagnostic("TIME_LIMIT_REACHED", "SOFT", "제한 시간에 도달해 남은 칸은 검토가 필요합니다."))
         } else {
             emptyList()
@@ -959,8 +961,14 @@ class RosterService(
         )
     }
 
-    /** Builds the context without database reads; [droppedRest] are suggested SOF days this generation replaces. */
-    private fun ValidationSource.context(roster: DbRoster, droppedRest: Set<RosterRestDay> = emptySet()): ValidationContext {
+    /**
+     * Builds the context without database reads; [droppedRest] are suggested rest days this generation replaces. With
+     * [openMonth] (automatic placement) a day of the draft month the nurse does not work counts as a possible OF for the
+     * consecutive-work limit; the run then records the OF days it needs ([ConsecutiveWorkRule.offDaysNeeded]).
+     */
+    private fun ValidationSource.context(
+        roster: DbRoster, droppedRest: Set<RosterRestDay> = emptySet(), openMonth: Boolean = false,
+    ): ValidationContext {
         val approved = absences.map { ApprovedAbsence(it.nurseId, ApprovedAbsenceKind.valueOf(it.kind), it.startsAt, it.endsAt) }
         val rests = rests.filter { it !in droppedRest }
         val annualLeave = absences.filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
@@ -969,7 +977,17 @@ class RosterService(
         }).filter { rest ->
             rest.date in covered && annualLeave[rest.nurseId]?.none { rest.conflictsWith(it, roster.zone) } != false
         }
-        val consecutiveWork = ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests)
+        val consecutiveWork = if (openMonth) {
+            val month = YearMonth.parse(roster.month)
+            val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
+            // Annual leave cannot hold an OF (REST_DAY_CONFLICT), so it never breaks a block.
+            val noRest = annualLeave.mapValues { (_, leave) ->
+                days.filter { day -> leave.any { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) } }.toSet()
+            }
+            ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests, month.atDay(1)..month.atEndOfMonth(), noRest)
+        } else {
+            ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests)
+        }
         val restConflicts = restLeaveConflicts(rests, absences, roster.zone) + restLeaveConflicts(adjacentRests, ownAbsences, roster.zone)
         return ValidationContext(existing, approved, consecutiveWork, restConflicts, ConfirmedOffRequestRule(confirmedOffDays), requestedOffs, crossTeam)
     }
@@ -1170,6 +1188,23 @@ class RosterService(
             RuleDiagnostic("SOF_NOT_SUGGESTED", "SOFT", "빈 날이 없어 간호사 ${failed.size}명에게 SOF 휴무를 넣지 못했습니다. 직접 넣어 주세요."),
         )
         return suggestions to diagnostics
+    }
+
+    /**
+     * The OF days the placement relied on: placement let a day of the month the nurse does not work end a run of work,
+     * so each block of work longer than the limit gets an OF on its latest such day. Recorded after the SOF days,
+     * which already break blocks, and marked suggested so the next run replaces them.
+     */
+    private fun suggestOff(roster: DbRoster, slots: List<DbSlot>, soft: SoftGoals): Pair<List<RosterRestDay>, List<RuleDiagnostic>> {
+        val context = loadValidationSource(roster, slots).context(roster, openMonth = true)
+        val offs = soft.nurses.sortedBy { it.id.toString() }.flatMap { nurse ->
+            context.consecutiveWork.offDaysNeeded(nurse.id, context.assignments).map { RosterRestDay(nurse.id, it, RestDayKind.OF, suggested = true) }
+        }
+        val diagnostics = if (offs.isEmpty()) emptyList() else listOf(
+            RuleDiagnostic("OF_SUGGESTED", "SOFT",
+                "연속 근무 ${repo.maxConsecutiveWorkDays(roster.wardId)}일 제한을 지키도록 간호사 ${offs.map { it.nurseId }.distinct().size}명에게 OF ${offs.size}일을 넣었습니다."),
+        )
+        return offs to diagnostics
     }
 
     /**

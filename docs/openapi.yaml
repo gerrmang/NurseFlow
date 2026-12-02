@@ -3333,7 +3333,9 @@ paths:
         근무·휴식일·승인 휴가/반차·확정 희망 오프가 없는 날 중 목표 일수에 드는 날, Night 다음 날, 이른 날 순으로 고르며
         휴식일 목록에서 suggested=true로 보인다. 다시 생성하면 이전 제안 SOF는 지우고 새로 제안하되, 남는 배정(고정 근무,
         인접 공개 월 근무)이 필수 규칙(연속근무 상한 등)을 지키는 데 필요한 제안 SOF는 남기고, 남긴 제안 SOF 수만큼 뺀 나머지 SOF 일수만 새로 제안한다. SOF 기준은 Night 배정 횟수로 센다(같은 날 Night 두 번은 2회).
-        진단에는 SOF_SUGGESTED(날짜별), SOF_NOT_SUGGESTED, 팀 하위 절반으로만 이뤄진 근무조가 있는 날의 CAREER_MIX_UNMET,
+        배치 중에는 그 달에서 근무하지 않고 승인 연차가 아닌 날이 연속근무를 끊을 수 있다고 보고, 배치와 SOF 제안 뒤 상한을 넘는 근무 묶음마다
+        가능한 가장 늦은 그런 날에 OF를 suggested=true로 넣는다(제안 SOF처럼 다음 생성 때 교체). 수동 배정·검증·확정은 기록된 OF·SOF만 휴식으로 센다.
+        진단에는 SOF_SUGGESTED(날짜별), SOF_NOT_SUGGESTED, OF를 넣었으면 OF_SUGGESTED(건수), 팀 하위 절반으로만 이뤄진 근무조가 있는 날의 CAREER_MIX_UNMET,
         월 최소 Night에 못 미친 Night 전담 간호사가 있으면 DEDICATED_NIGHT_SHORTFALL이 SOFT로 더해진다.
         2단계 국소 개선은 빈 칸마다 "이미 배치된 간호사 한 명을 빈 칸으로 옮기고 그가 비운 칸을 다른 간호사로 채우는" 교환을 찾아
         채운 칸 수가 늘 때만 적용한다. 그래서 1단계보다 적게 채우는 일은 없다. 모든 배치는 수동 배정과 같은 필수 규칙 판정을 거친다.
@@ -5930,7 +5932,7 @@ components:
             CROSS_TEAM_NOT_ALLOWED이며 모두 HARD이다.
             관리자가 확정한 희망 오프 날짜의 배치는 CONFIRMED_OFF_REQUEST(HARD)이다.
             자동배치가 직접 배정하면서 미확정 희망 오프를 지키지 못한 날짜는 날짜별 건수와 함께 OFF_REQUEST_NOT_HONORED(SOFT)로 알린다. 고정 배치는 제외한다.
-            A19b 자동배치는 SOF_SUGGESTED, SOF_NOT_SUGGESTED, CAREER_MIX_UNMET, DEDICATED_NIGHT_SHORTFALL(모두 SOFT)을 더한다.
+            A19b 자동배치는 SOF_SUGGESTED, SOF_NOT_SUGGESTED, OF_SUGGESTED, CAREER_MIX_UNMET, DEDICATED_NIGHT_SHORTFALL(모두 SOFT)을 더한다.
         severity:
           type: string
           enum: [HARD, SOFT]
