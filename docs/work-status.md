@@ -1,5 +1,11 @@
 # 공유 작업 현황
 
+## 월간 근무표 PR #101 게시·CI 확인 (2026-12-02, Codex)
+
+- 확정 희망 오프 수정 커밋 `2d2b608`을 `origin/codex/roster-settings-ux`에 푸시하고 [PR #101](https://github.com/gerrmang/NurseFlow/pull/101)을 일반 PR로 `dev` 대상으로 게시했다. 별도 읽기 전용 리뷰에서는 새 P1~P3 결함을 확인하지 못했다.
+- PR 생성 후 GitHub Actions 실행 `46894819875`: Backend tests, Android debug build, Web checks, Demo seed checks가 모두 통과했다. Vercel·Vercel Preview Comments 검사도 통과했다. 이 기록 커밋은 문서만 변경하며 푸시 후 새 HEAD의 CI를 별도로 확인한다.
+- 병합·운영 배포는 수행하지 않았다. 공개 배정일의 사후 희망 오프 확정 정책과 실제 환경 검증은 아래 남은 작업으로 이어간다. 실행 확인은 `codex/roster-settings-ux`에서 하며, `dev`에는 PR 병합 전까지 이번 변경이 없다.
+
 ## 월간 근무표 독립 리뷰·희망 오프 연속근무 수정 (2026-12-02, Codex)
 
 - `codex/roster-settings-ux`의 `475c5453`에서 이어서 작업했다. `origin/dev`의 최신 `b043e2a2`가 이 브랜치의 조상임을 확인했다. 루트 `dev`와 다른 작업 파일은 변경하지 않았다.
