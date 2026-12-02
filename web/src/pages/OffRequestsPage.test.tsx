@@ -66,8 +66,9 @@ it('links both roles from the ward card and renders own status/source/history', 
   expect(section).toHaveTextContent('신청됨 · 간호사 본인 입력')
   expect(screen.getByRole('region', { name: '마감과 한도' })).toHaveTextContent('본인 신청 1 / 4일')
   expect(screen.queryByRole('form', { name: '희망 오프 정책' })).not.toBeInTheDocument()
-  act(() => app.navigate('/wards'))
-  expect(await screen.findByRole('link', { name: '희망 오프' })).toHaveAttribute('href', path)
+  expect(within(screen.getByRole('navigation', { name: '병동 메뉴' })).getByRole('link', { name: '신청' })).toHaveAttribute('href', path)
+  act(() => app.navigate(path.replace('/off-requests', '')))
+  expect(await screen.findByRole('link', { name: '신청' })).toHaveAttribute('href', path)
 })
 it('submits a nurse request with only date and restores it after reentry', async () => {
   const app = setup({ empty: true }); await screen.findByRole('form', { name: '본인 신청' })
@@ -143,7 +144,7 @@ it.each(['NURSE_IDENTITY_REQUIRED', 'HTTP_503'])('shows %s without exposing stal
 it('erases the screen on logout and guards direct signed-out URLs', async () => {
   const app = setup(); await screen.findByRole('region', { name: '희망 오프 목록' }); await act(() => app.manager.logout())
   expect(screen.queryByRole('region', { name: '희망 오프 목록' })).not.toBeInTheDocument()
-  act(() => app.navigate(path)); expect(await screen.findByRole('button', { name: '카카오로 로그인' })).toBeInTheDocument()
+  act(() => app.navigate(path)); expect(await screen.findByRole('button', { name: '카카오로 시작하기' })).toBeInTheDocument()
 })
 
 it.each(['확정', '반려', '철회'])('preserves all filters after %s and reload', async action => {

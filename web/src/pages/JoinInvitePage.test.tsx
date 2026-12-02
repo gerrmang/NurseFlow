@@ -428,7 +428,7 @@ describe('signed out: login round trip', () => {
     const w = world()
     w.storage.items.set(LOGIN_RETURN_KEY, 'leftover')
     const app = setupApp('/login', { ...w })
-    await screen.findByRole('button', { name: '카카오로 로그인' })
+    await screen.findByRole('button', { name: '카카오로 시작하기' })
     app.store.sweepStaleEntry()
     expect(w.storage.items.size).toBe(0)
   })

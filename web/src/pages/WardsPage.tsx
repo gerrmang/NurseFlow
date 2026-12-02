@@ -2,10 +2,17 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { asApiError, ClientErrorCode } from '../api/http'
 import type { CurrentUser, WardMembership } from '../api/types'
+import { usePendingInvite } from '../invite/InviteContext'
 import { PasteInviteForm, PendingInviteBanner, RestoreNotice } from '../invite/InviteWidgets'
 import { errorMessage, roleLabel } from '../messages'
 import { useSessionManager } from '../session/SessionContext'
 import type { SessionUser } from '../session/SessionManager'
+
+/**
+ * Route state set by the entry points right after sign-in (`/`, `/login`, the Kakao callback).
+ * With exactly one ward and nothing else to finish here, the ward list opens that ward's home directly.
+ */
+export const AUTO_OPEN_WARD = { autoOpenWard: true } as const
 
 type LoadState =
   | { status: 'loading' }
@@ -18,8 +25,10 @@ export function WardsPage({ user }: { user: SessionUser }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [joined] = useState(() => location.state as { joinedWardId?: string; joinedWardName?: string } | null)
+  const [autoOpen] = useState(() => (location.state as { autoOpenWard?: boolean } | null)?.autoOpenWard === true)
+  const pendingInvite = usePendingInvite()
   useEffect(() => {
-    if (location.state?.joinedWardName) navigate(location.pathname, { replace: true, state: null })
+    if (location.state?.joinedWardName || location.state?.autoOpenWard) navigate(location.pathname, { replace: true, state: null })
   }, [location.state, location.pathname, navigate])
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -46,6 +55,11 @@ export function WardsPage({ user }: { user: SessionUser }) {
     setLoad({ status: 'loading' })
     setAttempt((value) => value + 1)
   }
+
+  const single = load.status === 'ready' && load.wards.length === 1 ? load.wards[0] : null
+  useEffect(() => {
+    if (autoOpen && single && !pendingInvite) navigate(`/wards/${encodeURIComponent(single.wardId)}`, { replace: true })
+  }, [autoOpen, single, pendingInvite, navigate])
 
   const name = load.status === 'ready' ? load.me.displayName : user.displayName
   // Set by the invitation screen after a successful join; non-sensitive (ward id and name only).
@@ -100,37 +114,16 @@ export function WardsPage({ user }: { user: SessionUser }) {
           {load.wards.map((ward) => (
             <li key={ward.wardId} className={`card${joined?.joinedWardId === ward.wardId ? ' highlight' : ''}`}>
               <div className="ward-card-title">
-                <Link className="ward-name" to={`/wards/${encodeURIComponent(ward.wardId)}/published-roster`}>{ward.wardName}<span className="ward-chevron" aria-hidden="true" /></Link>
+                <Link className="ward-name" to={`/wards/${encodeURIComponent(ward.wardId)}`}>{ward.wardName}<span className="ward-chevron" aria-hidden="true" /></Link>
                 {ward.hospitalName && <div className="notice">{ward.hospitalName}</div>}
               </div>
               <span className="roles">
-                <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/published-roster`}>공개 근무표</Link>
-                <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/off-requests`}>희망 오프</Link>
                 {ward.roles.map((role) => (
                   <span key={role} className="badge">
                     {roleLabel(role)}
                   </span>
                 ))}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/draft-roster`}>
-                    근무표 초안
-                  </Link>
-                )}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/schedule-settings`}>
-                    근무 설정
-                  </Link>
-                )}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/staff`}>
-                    팀·구성원 관리
-                  </Link>
-                )}
-                {ward.roles.includes('WARD_ADMIN') && (
-                  <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}/invitations`}>
-                    초대 관리
-                  </Link>
-                )}
+                <Link className="button secondary" to={`/wards/${encodeURIComponent(ward.wardId)}`}>병동 홈</Link>
               </span>
             </li>
           ))}
