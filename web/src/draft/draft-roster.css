@@ -124,3 +124,15 @@
 .draft-day-totals .draft-day-short { color: var(--danger, #b42318); font-weight: 600; }
 .draft-off-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
 .draft-off-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+/* Figma M1: month header in Korean, readiness on the left and "다음 할 일" with the one action on the right. */
+.draft-header .draft-month { margin: 0; }
+.draft-title h1 { margin: 0; }
+.draft-prepare { display: flex; flex-direction: column; gap: 16px; }
+.draft-next { padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.draft-next h3 { margin: 0 0 6px; font-size: var(--fs-section); }
+.draft-page .draft-next > button { width: 100%; margin-top: 12px; }
+@media (min-width: 1024px) {
+  .draft-prepare { display: grid; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; gap: 24px; }
+  .draft-next { position: sticky; top: 24px; }
+}
+.month-title-small { font-size: var(--fs-body); font-weight: 500; color: var(--muted); }
