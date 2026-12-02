@@ -94,6 +94,17 @@ object ApiFactory {
             .build().create(OffRequestApi::class.java)
     }
 
+    /** Read-only comparison requests stay bound to the session that opened the screen. */
+    fun revisionApi(baseUrl: String, session: SessionManager): RevisionApi {
+        val identity = session.credentials?.identity
+        val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
+        val client = nonRetryingClient(session).build()
+        return Retrofit.Builder().baseUrl(baseUrl)
+            .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
+            .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
+            .build().create(RevisionApi::class.java)
+    }
+
     fun scheduleSettingsApi(baseUrl: String, session: SessionManager): ScheduleSettingsApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)

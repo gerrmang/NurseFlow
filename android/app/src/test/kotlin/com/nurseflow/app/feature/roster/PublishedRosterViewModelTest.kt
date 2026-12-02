@@ -48,6 +48,18 @@ class PublishedRosterViewModelTest {
         assertEquals("07:00–15:00", days.single().timeLabel)
     }
 
+    @Test fun leavingCancelsAReadAndReentryLoadsAgain() {
+        val api = FakeApi(); val model = vm(api)
+        model.enter(1)
+        val first = api.mine.single().second
+        model.leave(); first.complete(personal("2026-11", "2026-11-10"))
+        assertEquals(RosterContent.Loading, model.state.value.content)
+        model.enter(2)
+        assertEquals(2, api.mine.size)
+        api.mine.last().second.complete(personal("2026-11"))
+        assertEquals(RosterContent.Mine(emptyList()), model.state.value.content)
+    }
+
     @Test fun emptyOwnAssignmentsIsDistinctFromNotPublished() {
         val api = FakeApi()
         val model = vm(api)
@@ -284,5 +296,22 @@ class PublishedRosterViewModelTest {
         offApi.rows = listOf(off("r1", "2026-11-05", "CONFIRMED"), off("r9", "2026-11-09", "SUBMITTED").copy(nurseId = "another-nurse"))
         model.retryOff()
         assertEquals(MyOffState.Hidden, model.state.value.myOff)
+    }
+
+    @Test fun comparisonAccessLossAlsoClearsTheOwnOffCard() {
+        val api = FakeApi()
+        val offApi = com.nurseflow.app.feature.offrequest.FakeOffApi()
+        offApi.rows = listOf(off("r1", "2026-11-05", "CONFIRMED"))
+        val revisionApi = object : RevisionApi {
+            override suspend fun history(wardId: String, month: String): RevisionHistoryDto = throw ApiException(403, "FORBIDDEN", "권한 없음")
+            override suspend fun mine(wardId: String, month: String): PersonalChangesDto = error("must not read after denial")
+            override suspend fun ward(wardId: String, month: String): WardChangesDto = error("must not read after denial")
+        }
+        val model = PublishedRosterViewModel(api, wardId, true, scope(), YearMonth.of(2026, 11), offApi, revisionApi)
+        assertTrue(model.state.value.myOff is MyOffState.Loaded)
+        api.mine.single().second.complete(personal("2026-11").copy(wardId = wardId, revision = 7))
+        assertEquals(RosterContent.Forbidden, model.state.value.content)
+        assertEquals(MyOffState.Hidden, model.state.value.myOff)
+        assertNull(model.revisions!!.state.value.content)
     }
 }
