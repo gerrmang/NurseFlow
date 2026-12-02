@@ -34,6 +34,34 @@ class RosterRuleValidatorTest {
 
     private fun nextDay(date: String): String = LocalDate.parse(date).plusDays(1).toString()
 
+    // ── 하루에 근무 한 개 ──
+
+    @Test
+    fun `SAME_DAY_SHIFT rejects back-to-back day and evening on one date`() {
+        val violations = validator.validate(evening("2026-11-01"), listOf(day("2026-11-01")), emptyList())
+        assertEquals("SAME_DAY_SHIFT", violations.single().code)
+        assertEquals(RuleSeverity.HARD, violations.single().severity)
+    }
+
+    @Test
+    fun `SAME_DAY_SHIFT rejects a night on a date that already has a day`() {
+        val violations = validator.validate(night("2026-11-01"), listOf(day("2026-11-01")), emptyList())
+        assertEquals(listOf("SAME_DAY_SHIFT"), violations.map { it.code })
+    }
+
+    @Test
+    fun `moving the same assignment within its date is not a same-day conflict`() {
+        val existing = day("2026-11-01")
+        val moved = evening("2026-11-01").copy(assignmentId = existing.assignmentId)
+        assertTrue(validator.validate(moved, listOf(existing), emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `another nurse on the same date is allowed`() {
+        val other = day("2026-11-01").copy(nurseId = otherNurse)
+        assertTrue(validator.validate(evening("2026-11-01"), listOf(other), emptyList()).isEmpty())
+    }
+
     // ── Night→Day 금지 ──
 
     @Test
@@ -104,14 +132,14 @@ class RosterRuleValidatorTest {
     }
 
     @Test
-    fun `adjacent shifts with no overlap are allowed`() {
+    fun `adjacent shifts do not overlap in time but still break one shift a date`() {
         val existing = listOf(day("2026-11-01"))
         val adjacent = ShiftAssignment(
             UUID.randomUUID(), nurse, LocalDate.parse("2026-11-01"), ShiftKind.OTHER,
             Instant.parse("2026-11-01T15:00:00Z"), Instant.parse("2026-11-01T23:00:00Z"),
         )
         val violations = validator.validate(adjacent, existing, emptyList())
-        assertTrue(violations.isEmpty())
+        assertEquals(listOf("SAME_DAY_SHIFT"), violations.map { it.code })
     }
 
     @Test
