@@ -62,7 +62,8 @@ it('confirms with the exact acknowledgements, If-Match and a key, then shows the
   expect(server.published).toBe(true)
   expect(review.getSnapshot().published).toEqual({ month: MONTH, revision: 2 })
   expect(store.getSnapshot()).toMatchObject({ noDraft: true, publishedExists: true, held: false })
-  expect(store.getSnapshot().notice).toContain('근무표를 공개했어요')
+  expect(store.getSnapshot().notice).toContain(`${Number(MONTH.slice(5, 7))}월 근무표를 공개했어요`)
+  expect(store.getSnapshot().notice).not.toContain(MONTH)
 })
 
 it('refuses to confirm while the server reports a blocking rule violation', async () => {

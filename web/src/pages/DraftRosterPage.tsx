@@ -178,7 +178,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
           <li className={unfilled ? 'draft-chip-warn' : ''}>빈 칸 <strong>{unfilled}</strong>{roster.staffing.seniorUnfilled ? ` (선임 ${roster.staffing.seniorUnfilled})` : ''}</li>
           <li>고정 <strong>{slots.filter(s => s.assignment?.locked).length}</strong></li>
         </ul>
-        {roster.needsRevalidation && <p role="status">근무 유형이 바뀌어 배치를 다시 확인해야 해요.</p>}
+        {roster.needsRevalidation && <p role="status">근무 설정·구성원·희망 오프가 바뀌어 배치를 다시 확인해야 해요.</p>}
         <div className="draft-primary-row">
           <label className="check"><input type="checkbox" checked={onlyProblems} onChange={e => setOnlyProblems(e.target.checked)} />문제 칸만 보기</label>
           <button type="button" disabled={confirmDisabled || running} onClick={onConfirm}>공개 전 확인</button>
