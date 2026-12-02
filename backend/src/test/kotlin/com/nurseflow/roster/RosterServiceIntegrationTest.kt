@@ -863,7 +863,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
-    fun `two Nights on one day both count toward the SOF threshold`() {
+    fun `a nurse takes one Night a date, so a second Night on that date goes unfilled and does not count toward SOF`() {
         jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
         val early = UUID.randomUUID()
         val late = UUID.randomUUID()
@@ -872,15 +872,17 @@ class RosterServiceIntegrationTest @Autowired constructor(
         jdbc.update("""INSERT INTO shift_types(shift_type_id,ward_id,code,display_name,kind,start_time,end_time,spans_midnight)
             VALUES(?,?,'N2','저녁 나이트','NIGHT','18:00:00','23:00:00',FALSE)""", late, wardId)
         val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
-        // Six Nights on five dates: the 11th has both.
+        // Six Night slots on five dates: the 11th has two, which one nurse may not both take.
         service.replaceRequirements(draft.rosterId, tag(draft), ReplaceRequirementsRequest(
             listOf(2, 4, 6, 9, 11).map { StaffingRequirement(LocalDate.of(2026, 11, it), late, 1, emptyList()) } +
                 StaffingRequirement(LocalDate.of(2026, 11, 11), early, 1, emptyList()),
         ), admin)
         val job = runGeneration(service.getRoster(draft.rosterId, admin))
-        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
-        assertEquals(1, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
-        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.count { it.suggested })
+        assertEquals("PARTIAL", job.status, job.diagnostics.toString())
+        val roster = service.getRoster(draft.rosterId, admin)
+        assertEquals(5, roster.slots.count { it.assignment != null })
+        assertTrue(roster.slots.filter { it.date == LocalDate.of(2026, 11, 11) }.count { it.assignment != null } == 1)
+        assertEquals(0, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
     }
 
     @Test

@@ -91,8 +91,8 @@ class CrossTeamSupportIntegrationTest @Autowired constructor(
 
         roster = assign(roster, a10, nurseB, locked = true)
         roster = assign(roster, a11, nurseA)
-        // The allowance relaxes only the team: the same nurse cannot also take an overlapping own-team shift.
-        assertEquals(listOf("SHIFT_TIME_OVERLAP"), codes(roster, b10, nurseB))
+        // The allowance relaxes only the team: the same nurse cannot also take an overlapping own-team shift that date.
+        assertEquals(listOf("SHIFT_TIME_OVERLAP", "SAME_DAY_SHIFT"), codes(roster, b10, nurseB))
         // Support counts toward the placement team's staffing, not the home team's.
         val placed = roster.slots.single { it.slotId == a10 }
         assertEquals(teamA, placed.teamId)

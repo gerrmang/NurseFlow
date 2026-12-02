@@ -78,6 +78,20 @@ class RosterRuleValidator {
                 )
             }
 
+        // One shift per nurse per date: back-to-back D·E·N do not overlap in time, but they make a 24-hour shift.
+        val sameDayShift = existingAssignments.any {
+            it.nurseId == candidate.nurseId && it.shiftDate == candidate.shiftDate &&
+                !(candidate.assignmentId != null && it.assignmentId == candidate.assignmentId)
+        }
+        if (sameDayShift) {
+            violations += RuleViolation(
+                code = "SAME_DAY_SHIFT",
+                severity = RuleSeverity.HARD,
+                message = "같은 날짜에 이미 다른 근무가 배정되어 있습니다. 하루에 한 근무만 배치할 수 있습니다.",
+                affectedDate = candidate.shiftDate,
+            )
+        }
+
         val nightToDayConflict = existingAssignments.any { existing ->
             existing.nurseId == candidate.nurseId &&
                 when (candidate.kind) {
