@@ -1,3 +1,6 @@
+import { useShellWard } from '../ui/WardNav'
+import { RosterSettingsPanel, SETTINGS_PANELS } from './RosterSettingsPanel'
+import { DemandEditor } from '../draft/DemandEditor'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { createDraftApi, type Diagnostic, type Slot } from '../draft/draftApi'
@@ -9,17 +12,21 @@ import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
 import { ConfirmDialog, DetailedChecks, PrepareCard, ProblemList, ReadinessList, blockingItems } from './DraftReviewPanel'
-import { RequirementTemplateCard } from './RequirementTemplateCard'
 import { PendingOffRequestsCard, UnmetOffRequestsCard, useDraftOffRequests, type DraftOffRequests } from './DraftOffRequests'
 import { createOffRequestApi } from '../api/offRequestApi'
 import { dayTotals } from '../draft/offRequests'
+import { datesOf } from '../draft/requirementTemplate'
 import '../offrequest/off-requests.css'
 import '../draft/draft-roster.css'
 
 export function DraftRosterPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
+  const shellWard = useShellWard()
   const [api] = useState(() => createDraftApi((path, init) => manager.authorizedFetch(path, init), wardId))
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
+  const panel = params.get('panel') ?? ''
+  const [demandOpen, setDemandOpen] = useState(false)
+  const openPanel = (name: string, view?: string | null) => setParams({ month: state.month, panel: name, ...(view ? {view} : {}) }, { replace: true })
   const [store] = useState(() => new DraftRosterStore(wardId, api, manager.api, { month: params.get('month') ?? undefined }))
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [review] = useState(() => new DraftReviewStore(api, store))
@@ -70,22 +77,28 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const badge = publishedHere && !state.roster ? '공개됨' : state.roster ? (state.publishedExists ? '수정 초안 작성 중' : '작성 중') : state.noDraft ? (state.publishedExists ? '공개됨' : '초안 없음') : null
   const month = Number(state.month.slice(5, 7))
 
-  return <main className="page off-page off-page-admin draft-page">
-    <div className="off-main draft-main">
+  return <main className="page off-page off-page-admin draft-page" onClickCapture={event => { const link = (event.target as HTMLElement).closest('a'); if (!link) return; const url = new URL(link.href); const target = url.pathname.split('/').pop() ?? ''; if (url.origin === window.location.origin && SETTINGS_PANELS.some(p => p === target)) { event.preventDefault(); openPanel(target,url.searchParams.get('view')) } }}>
+    {params.get('entry') === '1' && panel ? <>{shellWard?.roles.includes('WARD_ADMIN') ? <RosterSettingsPanel key={panel} panel={panel} wardId={wardId} month={state.month} onClose={()=>setParams({month:state.month},{replace:true})} /> : shellWard ? <p role="alert">관리 권한 또는 세션이 변경됐어요.</p> : <p role="status">설정 권한을 확인하고 있어요…</p>}</> : <div className="off-main draft-main">
       <header className="draft-header">
         <div className="draft-title">
-          <h1>{monthLabel(state.month)} 근무표 만들기</h1>
+          <h1>{monthLabel(state.month)} 월간 근무표 관리</h1>
           {badge && <span className={`draft-status draft-status-${badge === '공개됨' ? 'published' : badge === '초안 없음' ? 'none' : 'draft'}`}>{badge}</span>}
-          {state.ward && <p className="off-subtitle">{state.ward.hospitalName && `${state.ward.hospitalName} · `}{state.ward.wardName}</p>}
+          {state.ward && <p className="off-subtitle">{publishedHere || state.publishedExists ? '공개본은 간호사에게 그대로 보여요. 수정 초안은 다시 공개할 때까지 관리자에게만 보여요.' : '간호사에게는 공개하기 전까지 아무것도 보이지 않아요.'}</p>}
         </div>
-        <div className="actions draft-month">
-          <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
-          <label className="off-month-picker"><span className="sr-only">대상 월</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
-          <button type="button" className="secondary" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
-          <button type="button" className="secondary" disabled={state.busy || state.loading || running || offSettling} onClick={() => void refresh()}>새로고침</button>
+        <div className="roster-month draft-month">
+          <button type="button" className="month-arrow" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
+          <label className="month-picker"><span className="month-title month-title-small" aria-hidden="true">다른 달</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
+          <button type="button" className="month-arrow" disabled={monthLocked || !validMonth(moveMonth(state.month, 1))} onClick={() => store.selectMonth(moveMonth(state.month, 1))} aria-label="다음 달">›</button>
+          <button type="button" className="icon-button" aria-label="새로고침" title="새로고침" disabled={state.busy || state.loading || running || offSettling} onClick={() => void refresh()}><span aria-hidden="true">↻</span></button>
         </div>
       </header>
-      {state.ward && <Stepper step={step} />}
+      {state.ward && <><fieldset className="admin-fields" disabled={monthLocked}><legend className="sr-only">월간 근무표 설정 작업</legend><nav className="roster-setup-groups" aria-label="근무표 설정">
+        <section><h2>1 기본 설정</h2><button className="secondary" onClick={()=>openPanel('staff')}>구성원·팀</button><button className="secondary" onClick={()=>openPanel('schedule-settings')}>근무 유형</button><button className="secondary" onClick={()=>openPanel('rules')}>근무 규칙</button><button className="secondary" onClick={()=>setDemandOpen(v=>!v)} aria-expanded={demandOpen}>팀별 필요 인원</button></section>
+        <section><h2>2 이번 달 조정</h2><button className="secondary" onClick={()=>setDemandOpen(true)}>날짜별 인원</button><button className="secondary" onClick={()=>openPanel('schedule-settings')}>승인 휴가</button><button className="secondary" onClick={()=>openPanel('holiday-settings')}>휴일·목표시간</button><button className="secondary" onClick={()=>openPanel('off-requests')}>희망 오프</button><button className="secondary" onClick={()=>openPanel('night-settings')}>Night 전담</button><button className="secondary" onClick={()=>openPanel('rules')}>지원근무</button></section>
+        <section><h2>3 자동배치·검토</h2><a href="#roster-placement">월간 표에서 편성·공개</a></section>
+      </nav></fieldset><Stepper step={step} /></>}
+      {state.ward && demandOpen && <DemandEditor key={state.roster?.etag ?? state.month} wardId={wardId} month={state.month} roster={state.roster} teams={state.teams} disabled={locked || state.conflict} onSaved={refresh} />}
+      {state.ward && SETTINGS_PANELS.some(p=>p===panel) && <RosterSettingsPanel key={panel} panel={panel} wardId={wardId} month={state.month} onClose={()=>{ setParams({month:state.month},{replace:true});void refresh() }} />}
 
       {state.loading && <p role="status">근무표를 불러오고 있어요…</p>}
       {state.busy && <p role="status">처리하고 있어요. 잠시 기다려 주세요.</p>}
@@ -118,15 +131,14 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
       {showPrepare && !publishedHere && <PrepareCard state={reviewState} wardId={wardId} month={state.month} revising={state.publishedExists}
         disabled={locked || state.conflict || review.holding} onCreate={() => void store.createDraft()} />}
       {showPrepare && !publishedHere && <PendingOffRequestsCard off={off} wardId={wardId} month={state.month} disabled={locked} />}
-      {state.roster && state.roster.value.slots.length === 0 && <RequirementTemplateCard key={`template-${state.roster.value.rosterId}`} reloadTick={reloadTick} api={api} wardId={wardId} month={state.roster.value.month} teams={state.teams}
-        disabled={locked || state.conflict} onSave={items => void store.saveRequirements(items)} />}
+      {state.roster && state.roster.value.slots.length === 0 && !demandOpen && <DemandEditor key={state.roster.etag} wardId={wardId} month={state.month} roster={state.roster} teams={state.teams} disabled={locked || state.conflict} onSaved={refresh} />}
       {state.roster && state.roster.value.slots.length > 0 && <DraftContent key={`content-${state.roster.value.rosterId}`} wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
         off={off}
         onConfirm={() => setConfirmFor(state.roster!.value.rosterId)} confirmDisabled={(locked && !state.held) || state.conflict || reviewState.loading || !reviewState.check || reviewState.loadedFor !== `${state.roster.value.rosterId}:${state.roster.etag}`} month={month} />}
       {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks key={`details-${state.roster.value.rosterId}`} state={reviewState} wardId={wardId} month={state.month} />}
       {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)}
         onGoToSlot={slotId => { setConfirmFor(null); store.selectSlot(slotId) }} />}
-    </div>
+    </div>}
   </main>
 }
 
@@ -140,9 +152,9 @@ function Stepper({ step }: { step: number }) {
 }
 
 function Diagnostics({ title, intro, items }: { title: string; intro?: string; items: Diagnostic[] }) {
-  return <section className="card draft-diagnostics" aria-label={title}><h2>{title}</h2>{intro && <p>{intro}</p>}<ul>{items.map((d, i) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`} className={d.severity === 'HARD' ? 'draft-hard' : 'draft-soft'}>
+  return <section className="card draft-diagnostics" aria-label={title}><h2>{title}</h2>{intro && <p>{intro}</p>}<details open={items.length <= 5}><summary>진단 {items.length}건 보기</summary><ul>{items.map((d, i) => <li key={`${d.code}-${d.affectedDate ?? ''}-${i}`} className={d.severity === 'HARD' ? 'draft-hard' : 'draft-soft'}>
     <span className="draft-badge">{d.severity === 'HARD' ? '꼭 지킬 규칙' : '참고'}</span>{d.affectedDate && <time dateTime={d.affectedDate}>{dayLabel(d.affectedDate)}</time>}<span>{d.message}</span>
-  </li>)}</ul></section>
+  </li>)}</ul></details></section>
 }
 
 const slotLabel = (slot: Slot, team: string | null) =>
@@ -154,12 +166,17 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
 }) {
   const roster = state.roster!.value
   const [onlyProblems, setOnlyProblems] = useState(false)
+  const [filter, setFilter] = useState('all')
   const slots = useMemo(() => [...roster.slots].sort(slotOrder), [roster.slots])
   const placed = slots.some(s => s.assignment)
   const fresh = review.loadedFor === `${roster.rosterId}:${state.roster!.etag}`
   const problems = useMemo(() => fresh ? problemSlots(review.check, review.affected, slots) : [], [fresh, review.check, review.affected, slots])
   const problemIds = new Set(problems.map(p => p.slotId))
-  const visible = onlyProblems ? slots.filter(s => problemIds.has(s.slotId) || !s.assignment) : slots
+  const shortNurses = new Set(review.check?.hourShortfalls.items.map(n => n.nurseId))
+  const visible = slots.filter(s => filter === 'general' ? !s.assignment && !s.seniorRequired
+    : filter === 'senior' ? !s.assignment && s.seniorRequired
+    : filter === 'hours' ? !!s.assignment && shortNurses.has(s.assignment.nurseId)
+    : !onlyProblems || problemIds.has(s.slotId) || !s.assignment)
   const byDate = new Map<string, Slot[]>()
   for (const slot of visible) byDate.set(slot.date, [...(byDate.get(slot.date) ?? []), slot])
   const selected = slots.find(s => s.slotId === state.selectedSlotId) ?? null
@@ -178,7 +195,7 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
           <li className={unfilled ? 'draft-chip-warn' : ''}>빈 칸 <strong>{unfilled}</strong>{roster.staffing.seniorUnfilled ? ` (선임 ${roster.staffing.seniorUnfilled})` : ''}</li>
           <li>고정 <strong>{slots.filter(s => s.assignment?.locked).length}</strong></li>
         </ul>
-        {roster.needsRevalidation && <p role="status">근무 유형이 바뀌어 배치를 다시 확인해야 해요.</p>}
+        {roster.needsRevalidation && <p role="status">근무 설정·구성원·희망 오프가 바뀌어 배치를 다시 확인해야 해요.</p>}
         <div className="draft-primary-row">
           <label className="check"><input type="checkbox" checked={onlyProblems} onChange={e => setOnlyProblems(e.target.checked)} />문제 칸만 보기</label>
           <button type="button" disabled={confirmDisabled || running} onClick={onConfirm}>공개 전 확인</button>
@@ -186,16 +203,29 @@ function DraftContent({ wardId, state, store, review, locked, running, onConfirm
         {review.failed.includes('check') ? <p role="alert" className="error">공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요.</p>
           : <p className="notice">공개 전 확인에서 남은 빈 칸을 확인하고 {month}월 근무표를 공개해요.</p>}
       </section>
-      <div className="draft-workspace">
+      <div className="draft-filter-bar" aria-label="진단별 보기">
+        <button className="secondary" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>전체 보기</button>
+        <button className="secondary" aria-pressed={filter === 'general'} onClick={() => setFilter('general')}>일반 미충원 {review.check?.generalUnfilled.count ?? 0}</button>
+        <button className="secondary" aria-pressed={filter === 'senior'} onClick={() => setFilter('senior')}>선임 부족 {review.check?.seniorUnfilled.count ?? 0}</button>
+        <button className="secondary" aria-pressed={filter === 'hours'} onClick={() => setFilter('hours')}>목표시간 미달 {review.check?.hourShortfalls.count ?? 0}</button>
+      </div>
+      <div className="draft-workspace" id="roster-placement">
+        <div className="draft-month-table" tabIndex={0} aria-label="월간 편성표 가로 스크롤"><table>
+          <caption className="sr-only">간호사별 월간 편성표</caption>
+          <thead><tr><th>간호사</th>{datesOf(roster.month).map(d => <th key={d}>{Number(d.slice(-2))}</th>)}</tr></thead>
+          <tbody>{state.nurses.filter(n => n.eligible || slots.some(s => s.assignment?.nurseId === n.nurseId)).map(n => <tr key={n.nurseId}>
+            <th scope="row">{n.displayName}</th>{datesOf(roster.month).map(d => <td key={d}>{visible.filter(s => s.date === d && s.assignment?.nurseId === n.nurseId).map(s => <button className="link" key={s.slotId} disabled={running} aria-label={`${n.displayName} ${d} ${s.shiftCode} 수정`} onClick={() => store.selectSlot(s.slotId)}><ShiftChip code={s.shiftCode} /></button>)}</td>)}
+          </tr>)}<tr><th scope="row">미충원</th>{datesOf(roster.month).map(d => <td key={d}>{visible.some(s => s.date === d && !s.assignment) && <button className="link" disabled={running} aria-label={`${d} 미충원 수정`} onClick={() => store.selectSlot(visible.find(s => s.date === d && !s.assignment)!.slotId)}>{visible.filter(s => s.date === d && !s.assignment).length}</button>}</td>)}</tr></tbody>
+        </table></div>
         <div className="draft-calendar" aria-label={`${monthLabel(roster.month)} 초안 달력`}>
           {['일', '월', '화', '수', '목', '금', '토'].map(day => <span className="roster-weekday" key={day}>{day}</span>)}
           {monthDates(roster.month).map((date, i) => date === null ? <span key={`blank-${i}`} /> : <div className="draft-day" key={date}>
-            <span className="draft-day-number">{Number(date.slice(-2))}</span>
+            <span className="draft-day-number">{Number(date.slice(-2))}</span><DayTotals slots={slots} date={date} /><details open={(byDate.get(date) ?? []).some(s => s.slotId === state.selectedSlotId)}><summary>배치 {byDate.get(date)?.length ?? 0}칸</summary>
             {(byDate.get(date) ?? []).map(slot => <button type="button" key={slot.slotId} className={`draft-slot${slot.assignment ? '' : ' draft-slot-empty'}`} aria-pressed={slot.slotId === state.selectedSlotId}
               aria-label={slotLabel(slot, teamName(slot))} disabled={running} onClick={() => store.selectSlot(slot.slotId === state.selectedSlotId ? null : slot.slotId)}>
               <ShiftChip code={slot.shiftCode} />{teamName(slot) && <span className="draft-team">{teamName(slot)}</span>}<span>{slot.assignment ? slot.assignment.displayName : '빈 칸'}</span>{slot.assignment?.locked && <span aria-hidden="true">🔒</span>}{slot.seniorRequired && <span className="draft-senior" aria-hidden="true">선임</span>}
             </button>)}
-            <DayTotals slots={slots} date={date} />
+            </details>
           </div>)}
         </div>
         <aside className="draft-panel">

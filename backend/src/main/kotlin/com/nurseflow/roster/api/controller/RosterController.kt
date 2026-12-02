@@ -55,6 +55,13 @@ class RosterController(private val service: RosterService, private val generatio
         return ResponseEntity.ok().eTag(service.etag(result.rosterId, result.revision)).body(result.toResponse())
     }
 
+    @PutMapping("/rosters/{rosterId}/requirements/adjustments")
+    fun adjustRequirements(@PathVariable rosterId: UUID, @RequestHeader("If-Match") ifMatch: String,
+        @Valid @RequestBody request: AdjustRequirementsRequest, @CurrentSubject subject: String): ResponseEntity<RosterSummary> {
+        val result = service.replaceRequirements(rosterId, ifMatch, ReplaceRequirementsRequest(request.items).toCommand(), subject, true, request.releaseSlotIds)
+        return ResponseEntity.ok().eTag(service.etag(result.rosterId,result.revision)).body(result.toResponse())
+    }
+
     @GetMapping("/rosters/{rosterId}/absences")
     fun absences(@PathVariable rosterId: UUID, @CurrentSubject subject: String): Items<ApprovedAbsenceView> =
         Items(service.listAbsences(rosterId, subject).map { it.toResponse() })

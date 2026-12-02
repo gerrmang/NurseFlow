@@ -1,7 +1,7 @@
 import { SettingsNav } from '../ui/SettingsNav'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
-import { ReturnToDraft } from '../ui/ReturnToDraft'
+import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
 import { createNightSettingsApi, nightPolicyFields, type NightTerm } from '../api/nightSettingsApi'
 import { NightSettingsStore, termStatusLabel, type NightSettingsState } from '../night/NightSettingsStore'
 import { moveMonth } from '../roster/PublishedRosterStore'
@@ -62,7 +62,8 @@ function TermsCard({ s, store }: { s: NightSettingsState; store: NightSettingsSt
   const current = thisMonth()
   const eligible = s.nurses.filter(n => n.eligible)
   const [nurseId, setNurseId] = useState('')
-  const [start, setStart] = useState(moveMonth(current, 1))
+  const draftMonth = useDraftMonth()
+  const [start, setStart] = useState(draftMonth ?? moveMonth(current, 1))
   const [end, setEnd] = useState('')
   const locked = store.locked
   const byNurse = new Map<string, NightTerm[]>()

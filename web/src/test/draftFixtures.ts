@@ -1,3 +1,4 @@
+import { datesOf, offDays } from '../draft/requirementTemplate'
 import { json } from './fakeAuthServer'
 import { WARD_1 } from './fakeInvitationBackend'
 import type { OffRequest } from '../api/offRequestApi'
@@ -10,6 +11,8 @@ export const NURSES = [
   { nurseId: 'n-3', displayName: '가상 비활성', eligible: false, reason: 'STAFF_INACTIVE' },
 ]
 
+interface DemandRow {teamId:string|null;shiftTypeId:string;requiredCount:number;offdayCount:number|null}
+interface DemandPlan {rows:DemandRow[];overrides:{date:string;teamId:string|null;shiftTypeId:string;requiredCount:number}[]}
 export class FakeDraftServer {
   month: string
   roster: Roster | null = null
@@ -45,6 +48,8 @@ export class FakeDraftServer {
   wardHolidays: HolidayDay[] = []
   publicHolidays: HolidayDay[] = []
   teams = [{ teamId: 't-a', name: '가상 A팀', sortOrder: 0 }, { teamId: 't-b', name: '가상 B팀', sortOrder: 1 }]
+  demandTemplate = { revision: 0, rows: [] as {teamId:string|null;shiftTypeId:string;requiredCount:number;offdayCount:number|null}[] }
+  demandPlan: {rows: DemandRow[];overrides:{date:string;teamId:string|null;shiftTypeId:string;requiredCount:number}[]} = {rows:[],overrides:[]}
   savedRequirements: Requirement[] | null = null
   /** While true, the shift-type list fails, to exercise retries. */
   shiftTypesDown = false
@@ -73,7 +78,7 @@ export class FakeDraftServer {
 
   handle = async (input: string, init: RequestInit = {}): Promise<Response | null> => {
     const url = new URL(input, 'http://local'), path = url.pathname.replace('/api/v1', ''), method = init.method ?? 'GET'
-    if (!/\/rosters|\/generation-jobs|\/roster-eligibility|\/off-requests|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
+    if (!/\/demand-template|\/rosters|\/generation-jobs|\/roster-eligibility|\/off-requests|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
     this.requests.push({ method, path, headers, body, month: url.searchParams.get('month') })
@@ -81,6 +86,15 @@ export class FakeDraftServer {
     if (failure >= 0) { const [f] = this.failures.splice(failure, 1); return json(f!.status, f!.body) }
     if (!this.admin) return json(403, { code: 'WARD_ADMIN_REQUIRED' })
     const stale = () => headers['if-match'] !== this.etag() ? json(412, { code: 'STALE_ROSTER_REVISION', currentRevision: this.roster!.revision }) : null
+    if(path.endsWith('/demand-template')) { if(method==='PUT') this.demandTemplate={...(body as {revision:number;rows:DemandRow[]}),revision:this.demandTemplate.revision+1}; return json(200,this.demandTemplate) }
+    if(path.endsWith('/demand-plan')) {
+      if(method==='GET')return json(200,this.demandPlan)
+      const conflict=stale();if(conflict)return conflict
+      this.demandPlan=(body as {plan:DemandPlan}).plan
+      const off=offDays(this.month,this.wardHolidays,this.publicHolidays)
+      const items=datesOf(this.month).flatMap(date=>this.demandPlan.rows.map(r=>({date,teamId:r.teamId,shiftTypeId:r.shiftTypeId,requiredQualifications:[],requiredCount:this.demandPlan.overrides.find(o=>o.date===date&&o.teamId===r.teamId&&o.shiftTypeId===r.shiftTypeId)?.requiredCount??(off.has(date)?r.offdayCount??r.requiredCount:r.requiredCount)}))).filter(r=>r.requiredCount>0)
+      return this.handle('/api/v1/rosters/'+this.roster!.rosterId+'/requirements',{method:'PUT',headers:init.headers,body:JSON.stringify({items})})
+    }
     if (path.endsWith('/teams')) return json(200, { items: this.teams })
     if (path.endsWith('/shift-types')) return this.shiftTypesDown ? json(500, { code: 'INTERNAL_ERROR' }) : json(200, { items: this.shiftTypes })
     if (path.endsWith('/holiday-calendar')) return json(200, { wardId: WARD_1.wardId, month: url.searchParams.get('month'), days: this.wardHolidays, publicHolidays: this.publicHolidays })

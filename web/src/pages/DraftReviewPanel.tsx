@@ -59,18 +59,24 @@ export function PrepareCard({ state, wardId, month, revising, disabled, onCreate
   const readiness = state.readiness
   const must = readiness ? blockingItems(readiness.items, ['REQUIREMENTS']) : []
   const label = `${Number(month.slice(5, 7))}월 ${revising ? '수정 초안' : '초안'} 만들기`
-  return <section className="card draft-step-card" aria-label="준비 확인">
-    <h2>{revising ? '공개된 근무표를 고치려면 수정 초안을 만들어요' : '먼저 병동 설정을 확인해요'}</h2>
-    <p className="draft-lead">{revising
-      ? `${monthLabel(month)} 공개본은 수정 초안을 다시 공개할 때까지 간호사에게 그대로 보여요.`
-      : '초안은 관리자에게만 보여요. 공개하기 전까지 간호사 달력에는 나타나지 않아요.'}</p>
-    {state.failed.includes('readiness') && <p role="alert" className="error">설정 상태를 불러오지 못했어요. 새로고침해 주세요.</p>}
-    {state.loading && !readiness && <p role="status">설정 상태를 확인하고 있어요…</p>}
-    {readiness && <div aria-label="설정 준비 상태" role="region">
-      <p>{must.length > 0 ? `설정 ${must.length}개를 마치면 초안을 만들 수 있어요.` : '초안을 만들 준비가 됐어요.'}</p>
-      <ReadinessList items={readiness.items} wardId={wardId} month={month} ignore={['REQUIREMENTS']} />
-    </div>}
-    <div className="draft-primary-row"><button type="button" disabled={disabled || must.length > 0} onClick={onCreate}>{label}</button></div>
+  return <section className="card draft-step-card draft-prepare" aria-label="준비 확인">
+    <div className="draft-prepare-main">
+      <h2>{revising ? '공개된 근무표를 고치려면 수정 초안을 만들어요' : '준비 확인'}</h2>
+      <p className="draft-lead">{revising
+        ? `${monthLabel(month)} 공개본은 수정 초안을 다시 공개할 때까지 간호사에게 그대로 보여요.`
+        : '필수 설정이 모두 있어야 초안을 만들 수 있어요. 참고 항목은 초안을 만든 뒤에도 고칠 수 있어요.'}</p>
+      {state.failed.includes('readiness') && <p role="alert" className="error">설정 상태를 불러오지 못했어요. 새로고침해 주세요.</p>}
+      {state.loading && !readiness && <p role="status">설정 상태를 확인하고 있어요…</p>}
+      {readiness && <div aria-label="설정 준비 상태" role="region">
+        <p>{must.length > 0 ? `설정 ${must.length}개를 마치면 초안을 만들 수 있어요.` : '초안을 만들 준비가 됐어요.'}</p>
+        <ReadinessList items={readiness.items} wardId={wardId} month={month} ignore={['REQUIREMENTS']} />
+      </div>}
+    </div>
+    <aside className="draft-next" aria-label="다음 할 일">
+      <h3>다음 할 일</h3>
+      <p className="notice">초안을 만들면 필요 인원 채우기, 자동배치로 이어져요. 초안은 공개 전까지 관리자에게만 보여요.</p>
+      <button type="button" disabled={disabled || must.length > 0} onClick={onCreate}>{label}</button>
+    </aside>
   </section>
 }
 
@@ -162,7 +168,7 @@ export function ProblemList({ problems, violations, teams, selectedSlotId, disab
     {empty.length > 0 && <>
       <h2>문제 칸 {empty.length}개</h2>
       <p className="notice">{senior > 0 ? `선임이 필요한 빈 칸 ${senior}개를 먼저 채워 주세요.` : '빈 칸을 채우거나, 비워 둔 채 공개할 수도 있어요.'}</p>
-      <ol className="draft-problem-list" aria-label="빈 칸">{empty.map(row)}</ol>
+      <details open={empty.length <= 5}><summary>미충원 목록 {empty.length}개</summary><ol className="draft-problem-list" aria-label="빈 칸">{empty.map(row)}</ol></details>
     </>}
   </section>
 }
@@ -207,10 +213,10 @@ export function ConfirmDialog({ roster, review, state, teams, editLocked, onClos
         {check.hourShortfalls.count > 0 && <fieldset className="draft-ack-group">
           <legend>목표 시간보다 적은 간호사 {check.hourShortfalls.count}명 · 합계 {hours(check.hourShortfalls.totalShortfallMinutes)}</legend>
           <GroupToggle checked={check.hourShortfalls.items.every(i => state.ackedHours.includes(hourKey(i.nurseId, i.shortfallMinutes)))} disabled={disabled} onChange={on => review.setGroup('hours', on)} label="목표 시간 부족 모두 확인" />
-          <ul>{check.hourShortfalls.items.map(i => <li key={i.nurseId}><label className="check">
+          <details open={check.hourShortfalls.count <= 5}><summary>간호사별 부족 시간 {check.hourShortfalls.count}명</summary><ul>{check.hourShortfalls.items.map(i => <li key={i.nurseId}><label className="check">
             <input type="checkbox" disabled={disabled} checked={state.ackedHours.includes(hourKey(i.nurseId, i.shortfallMinutes))} onChange={() => review.toggleHour(i.nurseId, i.shortfallMinutes)} />
             <span><strong>{i.displayName}</strong> 목표 {hours(i.targetMinutes)} · 환산 {hours(i.creditMinutes)} · {hours(i.shortfallMinutes)} 부족</span>
-          </label></li>)}</ul>
+          </label></li>)}</ul></details>
         </fieldset>}
         {nothingToAck && check.blockingViolations.length === 0 && <p>확인할 빈 칸이나 목표 시간 부족이 없어요.</p>}
         {!fresh && <p role="alert" className="error">확인 항목이 최신 근무표와 달라요. 새로고침해 주세요.</p>}
@@ -241,9 +247,9 @@ function SlotGroup({ title, group, items, review, state, teams, disabled }: {
   return <fieldset className="draft-ack-group">
     <legend>{title} {items.length}개</legend>
     <GroupToggle checked={items.every(i => state.ackedSlots.includes(i.slotId))} disabled={disabled} onChange={on => review.setGroup(group, on)} label={`${title} 모두 확인`} />
-    <ul>{items.map(i => <li key={i.slotId}><label className="check">
+    <details open={items.length <= 5}><summary>확인 대상 {items.length}개</summary><ul>{items.map(i => <li key={i.slotId}><label className="check">
       <input type="checkbox" disabled={disabled} checked={state.ackedSlots.includes(i.slotId)} onChange={() => review.toggleSlot(i.slotId)} />
       <span><time dateTime={i.date}>{dayLabel(i.date)}</time> {i.teamId ? `${teams[i.teamId] ?? '삭제된 팀'} ` : ''}{i.shiftCode} · {i.message}</span>
-    </label></li>)}</ul>
+    </label></li>)}</ul></details>
   </fieldset>
 }

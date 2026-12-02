@@ -183,7 +183,7 @@ export class DraftReviewStore {
     try {
       const { value } = await this.api.confirm(request.rosterId, request.acknowledgements, request.etag, request.key)
       if (this.disposed) return false
-      const notice = `${value.month} 근무표를 공개했어요. 간호사 달력에 바로 보여요.`
+      const notice = `${Number(value.month.slice(5, 7))}월 근무표를 공개했어요. 간호사 달력에 바로 보여요.`
       this.patch({ confirming: false, pendingConfirm: null, published: { month: value.month, revision: value.revision }, check: null, affected: null, precheck: null, night: null, loadedFor: null, loadedRevision: null, ackedSlots: [], ackedHours: [] })
       this.host.hold(false)
       await this.host.published(notice)

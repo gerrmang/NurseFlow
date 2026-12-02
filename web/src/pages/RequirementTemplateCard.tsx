@@ -51,7 +51,7 @@ export function RequirementTemplateCard({ api, wardId, month, teams, disabled, o
 
   return <section className="card draft-step-card" aria-label="필요 인원">
     <h2>근무마다 몇 명이 필요한지 정해 주세요</h2>
-    <p className="draft-lead">평일과 주말·공휴일 기준만 정하면 {monthLabel(month)} {days.length}일에 모두 적용돼요. 특정 날짜는 근무 설정에서 따로 고칠 수 있어요.</p>
+    <p className="draft-lead">평일과 주말·공휴일 기준만 정하면 {monthLabel(month)} 한 달({days.length}일) 모두에 적용돼요. 특정 날짜는 근무 설정에서 따로 고칠 수 있어요.</p>
     {failed && <div role="alert" className="error"><p>근무 유형과 휴일 달력을 불러오지 못했어요. 입력한 숫자는 그대로 두고 다시 불러올게요.</p><button type="button" className="secondary" onClick={() => setAttempt(a => a + 1)}>다시 불러오기</button></div>}
     {!current && !failed && <p role="status">근무 유형과 휴일 달력을 {loaded ? '다시 ' : ''}불러오고 있어요…</p>}
     {loaded && missingKinds.length === KINDS.length && <p role="alert" className="error">사용 중인 데이·이브닝·나이트 근무 유형이 없어요. <Link to={settings} state={fromDraft(month)}>근무 유형 설정하기</Link></p>}

@@ -22,74 +22,43 @@ function setup(options: { admin?: boolean; draft?: boolean } = {}) {
   return { ...app, draft }
 }
 
+function emptySetup() { const app=setup({draft:false}); app.draft.draft(0); return app }
+
 it('links admins to the draft page from the ward more menu', async () => {
   const app = setup(); act(() => app.navigate(path.replace('/draft-roster', '/more')))
   expect(await screen.findByRole('link', { name: '근무표 만들기' })).toHaveAttribute('href', path)
 })
 
-it('walks an empty month from preparation to saved requirements', async () => {
-  const app = setup({ draft: false }); const user = userEvent.setup()
-  const m = Number(app.draft.month.slice(5, 7))
-  expect(await screen.findByRole('list', { name: '근무표 만들기 단계' })).toHaveTextContent('대상 월')
-  expect(screen.getByText('초안 없음')).toBeInTheDocument()
-  await user.click(await screen.findByRole('button', { name: `${m}월 초안 만들기` }))
-  const card = await screen.findByRole('region', { name: '필요 인원' })
-  expect(screen.getByText('작성 중')).toBeInTheDocument()
-  expect(within(card).getByRole('button', { name: '필요 인원 저장' })).toBeDisabled()
-  await user.clear(within(card).getByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' }))
-  await user.type(within(card).getByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' }), '2')
-  await user.click(within(card).getByRole('button', { name: '주말·공휴일도 평일과 같게' }))
-  const days = new Date(Date.UTC(Number(app.draft.month.slice(0, 4)), m, 0)).getUTCDate()
-  expect(within(card).getByRole('status', { name: '필요 인원 합계' })).toHaveTextContent(`모두 ${days * 2}칸`)
-  await user.click(within(card).getByRole('button', { name: '필요 인원 저장' }))
-  expect(await screen.findByRole('region', { name: '자동배치' })).toHaveTextContent(`필요 인원 ${days * 2}칸을 자동으로 채워요`)
-  expect(app.draft.savedRequirements).toHaveLength(days)
-  expect(app.draft.savedRequirements!.every(r => r.teamId === 't-a' && r.shiftTypeId === 't-d' && r.requiredCount === 2)).toBe(true)
-  // Like the server, the first slot of each team demand needs a senior nurse.
-  expect(app.draft.roster!.slots.filter(x => x.seniorRequired)).toHaveLength(days)
-  expect(document.querySelector('[aria-current=step]')).toHaveTextContent('자동배치')
+it('applies one daily baseline to the entire month after preview', async()=>{
+ const app=setup({draft:false}),user=userEvent.setup()
+ await user.click(await screen.findByRole('button',{name:Number(app.draft.month.slice(5,7))+'월 초안 만들기'}))
+ const input=await screen.findByRole('spinbutton',{name:'가상 A팀 D 기본 인원'})
+ await waitFor(()=>expect(input).toBeEnabled())
+ fireEvent.change(input,{target:{value:'2'}})
+ await user.click(screen.getByRole('button',{name:'이번 달 적용 미리보기'}))
+ await user.click(screen.getByRole('button',{name:'확인하고 이번 달 적용'}))
+ expect(await screen.findByRole('region',{name:'자동배치'})).toBeInTheDocument()
+ expect(app.draft.savedRequirements).toHaveLength(new Date(Number(app.draft.month.slice(0,4)),Number(app.draft.month.slice(5,7)),0).getDate())
+ expect(app.draft.savedRequirements!.every(r=>r.requiredCount===2&&r.teamId==='t-a')).toBe(true)
 })
 
-it('blocks saving a template larger than the server accepts and says why', async () => {
-  const app = setup({ draft: false }); const user = userEvent.setup()
-  // 12 teams × D/E/N on every date is over 1,000 entries in any month.
-  app.draft.teams = Array.from({ length: 12 }, (_, i) => ({ teamId: `t-${i}`, name: `가상 ${i + 1}팀`, sortOrder: i }))
-  await user.click(await screen.findByRole('button', { name: /초안 만들기$/ }))
-  const card = await screen.findByRole('region', { name: '필요 인원' })
-  for (let i = 1; i <= 12; i++) for (const kind of ['데이', '이브닝', '나이트']) {
-    fireEvent.change(within(card).getByRole('spinbutton', { name: `가상 ${i}팀 평일 ${kind} 필요 인원` }), { target: { value: '1' } })
-  }
-  await user.click(within(card).getByRole('button', { name: '주말·공휴일도 평일과 같게' }))
-  expect(within(card).getByRole('alert')).toHaveTextContent('1,000개까지')
-  expect(within(card).getByRole('button', { name: '필요 인원 저장' })).toBeDisabled()
-  // Leaving four teams on day shifts only (28 entries a date) brings it back under the limit.
-  for (let i = 9; i <= 12; i++) for (const type of ['평일', '주말·공휴일']) for (const kind of ['이브닝', '나이트']) {
-    fireEvent.change(within(card).getByRole('spinbutton', { name: `가상 ${i}팀 ${type} ${kind} 필요 인원` }), { target: { value: '0' } })
-  }
-  expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
-  await user.click(within(card).getByRole('button', { name: '필요 인원 저장' }))
-  await screen.findByRole('region', { name: '자동배치' })
-  expect(app.draft.savedRequirements!.length).toBeLessThanOrEqual(1000)
-  // 72 inputs and a month of expansion on each change: slower CI runners need more than the default 5s.
-}, 20_000)
+it('blocks baseline counts outside the server range',async()=>{
+ const app=emptySetup(),input=await screen.findByRole('spinbutton',{name:'가상 A팀 D 기본 인원'})
+ await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:'101'}})
+ expect(await screen.findByRole('alert')).toHaveTextContent('0~100명')
+ expect(screen.getByRole('button',{name:'이번 달 적용 미리보기'})).toBeDisabled()
+ expect(app.draft.savedRequirements).toBeNull()
+})
 
-it('uses weekend counts on weekends and ward rest days but not on ward workdays', async () => {
-  const app = setup({ draft: false }); const user = userEvent.setup()
-  app.draft.teams = []
-  const month = app.draft.month
-  const dates = Array.from({ length: 28 }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
-  const weekday = dates.find(d => ![0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()))!
-  const saturday = dates.find(d => new Date(`${d}T00:00:00Z`).getUTCDay() === 6)!
-  app.draft.wardHolidays = [{ date: weekday, kind: 'WARD_REST_DAY' }, { date: saturday, kind: 'WARD_WORKDAY' }]
-  await user.click(await screen.findByRole('button', { name: /초안 만들기$/ }))
-  const card = await screen.findByRole('region', { name: '필요 인원' })
-  await user.type(within(card).getByRole('spinbutton', { name: '병동 전체 주말·공휴일 나이트 필요 인원' }), '1')
-  await user.click(within(card).getByRole('button', { name: '필요 인원 저장' }))
-  await screen.findByRole('region', { name: '자동배치' })
-  const saved = app.draft.savedRequirements!.map(r => r.date)
-  expect(saved).toContain(weekday)
-  expect(saved).not.toContain(saturday)
-  expect(app.draft.savedRequirements!.every(r => r.teamId === null && r.shiftTypeId === 't-n')).toBe(true)
+it('keeps a date exception when applying the baseline',async()=>{
+ const app=emptySetup(),user=userEvent.setup(),input=await screen.findByRole('spinbutton',{name:'가상 A팀 D 기본 인원'})
+ await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:'2'}})
+ await user.click(screen.getByText(/날짜별 예외 ·/))
+ fireEvent.change(screen.getByLabelText('가상 A팀 D'),{target:{value:'4'}})
+ await user.click(screen.getByRole('button',{name:'이번 달 적용 미리보기'}));await user.click(screen.getByRole('button',{name:'확인하고 이번 달 적용'}))
+ await screen.findByRole('region',{name:'자동배치'})
+ expect(app.draft.savedRequirements!.find(r=>r.date===app.draft.month+'-01')?.requiredCount).toBe(4)
+ expect(app.draft.savedRequirements!.find(r=>r.date===app.draft.month+'-02')?.requiredCount).toBe(2)
 })
 
 it('shows candidate reasons and assigns from the calendar', async () => {
@@ -216,48 +185,21 @@ it('keeps the calendar after an auto placement that fills nobody', async () => {
   expect(screen.getByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} D 빈 칸` })).toBeEnabled()
 }, 10000)
 
-it('loads the requirement template again after a failure, keeping the numbers already entered', async () => {
-  const app = setup({ draft: false }); const user = userEvent.setup()
-  app.draft.shiftTypesDown = true
-  await user.click(await screen.findByRole('button', { name: /초안 만들기$/ }))
-  const card = await screen.findByRole('region', { name: '필요 인원' })
-  expect(await within(card).findByRole('alert')).toHaveTextContent('근무 유형과 휴일 달력을 불러오지 못했어요')
-  app.draft.shiftTypesDown = false
-  await user.click(within(card).getByRole('button', { name: '다시 불러오기' }))
-  await user.type(await within(card).findByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' }), '3')
-  // The page refresh loads it again too, and what was typed stays.
-  const before = app.draft.requests.filter(r => r.path.endsWith('/shift-types')).length
-  await user.click(screen.getByRole('button', { name: '새로고침' }))
-  await waitFor(() => expect(app.draft.requests.filter(r => r.path.endsWith('/shift-types')).length).toBeGreaterThan(before))
-  expect(within(screen.getByRole('region', { name: '필요 인원' })).getByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' })).toHaveValue(3)
+it('saves next month defaults without changing the current draft',async()=>{
+ const app=emptySetup(),user=userEvent.setup(),input=await screen.findByRole('spinbutton',{name:'가상 A팀 D 기본 인원'})
+ await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:'3'}})
+ await user.click(screen.getByRole('button',{name:'다음 달 기본값 저장'}))
+ expect(await screen.findByText('다음 달부터 사용할 기본값을 저장했어요.')).toBeInTheDocument()
+ expect(app.draft.demandTemplate.rows.find(r=>r.shiftTypeId==='t-d')?.requiredCount).toBe(3)
+ expect(app.draft.savedRequirements).toBeNull()
 })
 
-it('locks saving after a failed reload so stale holidays never shape the demand, and keeps the numbers', async () => {
-  const app = setup({ draft: false }); const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: /초안 만들기$/ }))
-  const card = await screen.findByRole('region', { name: '필요 인원' })
-  await user.type(await within(card).findByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' }), '3')
-  const save = within(card).getByRole('button', { name: '필요 인원 저장' })
-  expect(save).toBeEnabled()
-  // A weekday becomes a ward holiday, then the refresh fails: the old calendar would count it as a weekday.
-  app.draft.wardHolidays = [{ date: `${app.draft.month}-04`, kind: 'WARD_REST_DAY', name: '가상 병동 휴무' }]
-  app.draft.shiftTypesDown = true
-  await user.click(screen.getByRole('button', { name: '새로고침' }))
-  expect(await within(card).findByRole('alert')).toHaveTextContent('근무 유형과 휴일 달력을 불러오지 못했어요')
-  expect(within(card).getByRole('button', { name: '필요 인원 저장' })).toBeDisabled()
-  expect(card).toHaveTextContent('최신 근무 유형과 휴일 달력을 불러온 뒤에 저장할 수 있어요.')
-  expect(within(card).getByRole('spinbutton', { name: '가상 A팀 평일 데이 필요 인원' })).toHaveValue(3)
-  // After a successful reload the new holiday is used.
-  app.draft.shiftTypesDown = false
-  await user.click(within(card).getByRole('button', { name: '다시 불러오기' }))
-  await waitFor(() => expect(within(card).getByRole('button', { name: '필요 인원 저장' })).toBeEnabled())
-  await user.click(within(card).getByRole('button', { name: '필요 인원 저장' }))
-  await waitFor(() => expect(app.draft.savedRequirements).not.toBeNull())
-  expect(app.draft.savedRequirements!.some(i => i.date === `${app.draft.month}-04` && i.requiredCount === 3)).toBe(false)
+it('does not allow writes before shift and holiday settings load',async()=>{
+ const app=emptySetup();app.draft.shiftTypesDown=true
+ expect(await screen.findByText('필요 인원 설정을 불러오지 못했어요.')).toBeInTheDocument()
+ expect(screen.getByRole('button',{name:'다음 달 기본값 저장'})).toBeDisabled()
+ expect(app.draft.savedRequirements).toBeNull()
 })
-
-const offRequest = (requestId: string, nurseId: string, date: string, status: 'SUBMITTED' | 'CONFIRMED' = 'SUBMITTED') =>
-  ({ requestId, nurseId, date, status, source: 'NURSE' as const, submittedAt: '2026-11-01T00:00:00Z', afterDeadline: false, decidedAt: null })
 
 it('settles undecided preferred days off in the readiness step before placing', async () => {
   const app = setup(); const user = userEvent.setup()
@@ -352,3 +294,5 @@ it('shows placed and required counts per shift under each day', async () => {
   expect(await screen.findByLabelText(`${dayLabel(`${app.draft.month}-02`)} 인원 D 1/1`)).toBeInTheDocument()
   expect(screen.getByLabelText(`${dayLabel(`${app.draft.month}-01`)} 인원 D 0/1`)).toBeInTheDocument()
 })
+
+const offRequest = (requestId: string, nurseId: string, date: string, status: 'SUBMITTED' | 'CONFIRMED' = 'SUBMITTED') => ({ requestId, nurseId, date, status, source: 'NURSE' as const, submittedAt: '2026-11-01T00:00:00Z', afterDeadline: false, decidedAt: null })

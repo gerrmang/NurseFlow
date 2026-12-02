@@ -54,6 +54,28 @@ class StaffService(
         return pattern
     }
 
+    @Transactional
+    fun saveDetail(wardId: UUID, nurseId: UUID, request: com.nurseflow.staff.api.dto.request.StaffDetailRequest, actor: String): StaffResult {
+        wards.lockAsAdmin(wardId, actor)
+        val nurse = repo.lockStaff(wardId, nurseId) ?: throw BusinessException(ErrorCode.NURSE_NOT_FOUND)
+        val expected = com.nurseflow.staff.api.dto.request.StaffDetailState(
+            nurse.displayName, nurse.qualifications, nurse.teamId,
+            nurse.careerStartedOn?.let { com.nurseflow.staff.api.dto.request.CareerProfileRequest(it, nurse.rank ?: "") },
+            nurse.seniorEligible, nurse.stageOverride, repo.workPattern(wardId, nurseId)!!.name,
+        )
+        if (expected != request.expected) throw BusinessException(ErrorCode.STAFF_EDIT_STALE)
+        val value = request.value
+        if (value.profile == null && nurse.careerStartedOn != null) throw BusinessException(ErrorCode.INVALID_REQUEST)
+        if (value.stageOverride != null && value.stageOverride !in 1..3) throw BusinessException(ErrorCode.INVALID_REQUEST)
+        updateStaff(wardId, nurseId, StaffInputCommand(value.displayName, value.qualifications, nurse.active, value.teamId), actor)
+        assignTeam(wardId, nurseId, value.teamId, actor)
+        value.profile?.let { if (!it.careerStartedOn.matches(Regex("^[0-9]{4}-(0[1-9]|1[0-2])$"))) throw BusinessException(ErrorCode.INVALID_CAREER_START) }
+        value.profile?.let { setProfileAsAdmin(wardId, nurseId, ProfileInput(YearMonth.parse(it.careerStartedOn), it.rank), actor) }
+        updateRosterSettings(wardId, nurseId, RosterSettingsInput(value.seniorEligible, value.stageOverride), actor)
+        setWorkPattern(wardId, nurseId, WorkPattern.valueOf(value.workPattern), actor)
+        return requireStaff(wardId, nurseId).toResult(context(wardId))
+    }
+
     // ── Teams ──
 
     @Transactional(readOnly = true)
@@ -117,6 +139,7 @@ class StaffService(
         val cleanRanks = ranks.map { it.trim() }
         if (!CareerPolicy.isValid(thresholds, cleanRanks)) throw BusinessException(ErrorCode.INVALID_CAREER_POLICY)
         repo.saveCareerPolicy(wardId, thresholds, cleanRanks, actor, Instant.now())
+        repo.invalidateTeamDrafts(wardId)
         audit.record(wardId, actor, "CAREER_POLICY_UPDATED")
         return CareerPolicyResult(thresholds, cleanRanks, isDefault = false)
     }
@@ -260,7 +283,7 @@ class StaffService(
             adjust(wardId, nurseId, "STAGE_OVERRIDE", nurse.stageOverride?.toString(), input.stageOverride?.toString(), actor)
         }
         repo.updateRosterSettings(nurseId, input.seniorEligible, input.stageOverride)
-        if (nurse.seniorEligible != input.seniorEligible) repo.invalidateTeamDrafts(wardId)
+        if (nurse.seniorEligible != input.seniorEligible || nurse.stageOverride != input.stageOverride) repo.invalidateTeamDrafts(wardId)
         return requireStaff(wardId, nurseId).toResult(context)
     }
 

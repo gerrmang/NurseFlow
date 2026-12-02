@@ -9,7 +9,7 @@ import { useSessionManager } from '../session/SessionContext'
 import { OffCalendar, OffRequestGrid } from '../offrequest/OffRequestViews'
 import '../offrequest/off-requests.css'
 
-export const offStatus = { SUBMITTED: '신청됨', CONFIRMED: '확정됨', REJECTED: '반려됨', WITHDRAWN: '철회됨' }
+export const offStatus = { SUBMITTED: '검토 중', CONFIRMED: '확정됨', REJECTED: '반려됨', WITHDRAWN: '철회됨' }
 const actionLabel = { confirm: '확정', reject: '반려', withdraw: '철회' }
 // A12 returns instants but no ward zone. Explicit browser zone avoids guessing the ward's local date.
 function timestamp(value: string) {
@@ -36,12 +36,12 @@ export function OffRequestsPage({ wardId }: { wardId: string }) {
   return <main className={`page off-page${admin ? ' off-page-admin' : ''}`}>
     <div className="off-main">
     <ReturnToDraft wardId={wardId} />
-    <header className="off-header"><h1>{admin ? '희망 오프 취합' : '신청'}</h1>{admin && state.data && <p className="off-subtitle">{state.data.ward.hospitalName && `${state.data.ward.hospitalName} · `}{state.data.ward.wardName}</p>}</header>
+    <header className="off-header"><div><h1>{admin ? '희망 오프 취합' : '신청'}</h1>{admin && state.data && <p className="off-subtitle">마감 {deadlineText(state.data.list.deadline)} · 간호사 본인 신청 한도 월 {state.data.list.monthlyLimit}일</p>}</div>
+      {admin && state.data && <a className="button secondary off-proxy-link" href="#off-entry">대리 입력</a>}</header>
     {state.data && !admin && <div className="segmented off-tabs" role="group" aria-label="신청 화면">
       <button type="button" aria-pressed={tab === 'entry'} onClick={() => setTab('entry')}>희망 오프</button>
       <button type="button" aria-pressed={tab === 'history'} onClick={() => setTab('history')}>내 신청 내역</button>
     </div>}
-    {admin && <p className="notice off-intro">희망 오프는 승인 연차·반차와 별도예요. 신청만으로 휴무가 보장되지 않으며 관리자가 확정해야 해당 근무 시작일의 배치가 금지됩니다.</p>}
     <div className="roster-month off-month">
       <button type="button" className="month-arrow" disabled={monthLocked || !validMonth(moveMonth(state.month, -1))} onClick={() => store.selectMonth(moveMonth(state.month, -1))} aria-label="이전 달">‹</button>
       <label className="month-picker"><span className="month-title" aria-hidden="true">{koreanMonth(state.month)}</span><input aria-label="대상 월" type="month" min="0001-01" max="9999-12" value={state.month} disabled={monthLocked} onChange={e => store.selectMonth(e.target.value)} /></label>
@@ -135,13 +135,14 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
     </>
   }
   const requestsPanel = <section className="card off-requests" id="off-history" aria-label="희망 오프 목록">
-      <div className="off-section-heading"><h2>병동 요청 취합</h2><a className="off-entry-link" href="#off-entry">대리 입력</a></div>
-      <div className="off-status-summary" aria-label="신청 상태 요약">{Object.entries(offStatus).map(([status, label]) => <span className={`off-badge off-status-${status.toLowerCase()}`} key={status}>{label} {data.list.items.filter(item => item.status === status).length}</span>)}<span className="off-badge off-exception">예외 {data.list.items.filter(item => item.afterDeadline).length}</span></div>
-      <div className="staff-grid">
-        <label className="field">간호사 필터<select value={filterNurse} onChange={e => store.updateDraft({ filterNurse: e.target.value })}><option value="">전체</option>{[...new Set(data.list.items.map(item => item.nurseId))].map(id => <option key={id} value={id}>{name(id)}</option>)}</select></label>
-        <label className="field">상태 필터<select value={filterStatus} onChange={e => store.updateDraft({ filterStatus: e.target.value })}><option value="">전체</option>{Object.entries(offStatus).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <h2 className="sr-only">병동 요청 취합</h2>
+      {/* Figma L4W-1: status chips filter the grid and the list; pressing the pressed one shows all again. */}
+      <div className="off-filter-row">
+        <div className="off-chips" role="group" aria-label="상태 필터">{(['SUBMITTED', 'CONFIRMED', 'REJECTED', 'WITHDRAWN'] as const).map(status => <button type="button" key={status} className={`off-chip off-status-${status.toLowerCase()}`} aria-pressed={filterStatus === status} onClick={() => store.updateDraft({ filterStatus: filterStatus === status ? '' : status })}>{offStatus[status]} {data.list.items.filter(item => item.status === status).length}</button>)}
+          <button type="button" className="off-chip off-exception" aria-pressed={exceptions} onClick={() => store.updateDraft({ exceptions: !exceptions })}>마감 후 예외 {data.list.items.filter(item => item.afterDeadline).length}</button>
+        </div>
+        <label className="off-nurse-filter"><span className="sr-only">간호사 필터</span><select aria-label="간호사 필터" value={filterNurse} onChange={e => store.updateDraft({ filterNurse: e.target.value })}><option value="">간호사 전체</option>{[...new Set(data.list.items.map(item => item.nurseId))].map(id => <option key={id} value={id}>{name(id)}</option>)}</select></label>
       </div>
-      <label className="check"><input type="checkbox" checked={exceptions} onChange={e => store.updateDraft({ exceptions: e.target.checked })} />마감 후 예외만 보기</label>
       {list.length === 0 && <p role="status">표시할 요청이 없어요.</p>}
       <OffRequestGrid month={month} items={list} name={name} />
       <ul className="history-list off-request-list">{list.map(item => <li id={`off-request-${item.requestId}`} key={item.requestId}>
@@ -167,24 +168,19 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
         <button disabled={locked || !dateReady || !nurses.some(item => item.nurseId === nurseId && item.eligible)}>{late ? '예외 대리 접수' : '대리 입력'}</button>
       </fieldset>
     </form>
-    <form className="card off-policy" aria-label="희망 오프 정책" onSubmit={event => { event.preventDefault(); if (limitValid && dayValid) void store.savePolicy({ monthlyLimit: Number(limit), deadlineDay: Number(day) }) }}>
-      <h2>신청 한도·마감일 설정</h2>
+    <details className="card off-policy-wrap"><summary>신청 한도·마감일 설정</summary>
+    <form className="off-policy" aria-label="희망 오프 정책" onSubmit={event => { event.preventDefault(); if (limitValid && dayValid) void store.savePolicy({ monthlyLimit: Number(limit), deadlineDay: Number(day) }) }}>
       <fieldset className="admin-fields" disabled={locked}>
         <label className="field">월 한도 (0~31일)<input type="number" required min="0" max="31" step="1" value={limit} onChange={e => setLimit(e.target.value)} /></label>
         <label className="field">전달 마감일 (1~28일)<input type="number" required min="1" max="28" step="1" value={day} onChange={e => setDay(e.target.value)} /></label>
-        <p className="notice">마감일이 끝나는 병동 현지 자정부터 예외 접수입니다. 변경은 이후 신청·철회에 적용되며 기존 요청과 초안은 변경하지 않아요.</p>
+        <p className="notice">마감일이 끝나는 병동 현지 자정부터 예외 접수예요. 간호사가 직접 낸 신청·확정만 한도에 들어가고 대리 입력은 빠져요. 변경은 이후 신청·철회에 적용되며 기존 요청과 초안은 바꾸지 않아요.</p>
         <button disabled={locked || !limitValid || !dayValid}>정책 저장</button>
       </fieldset>
     </form>
+    </details>
     </aside>
   return <>
-    <section className={`card off-deadline${late ? ' off-deadline-late' : ''}`} aria-label="마감과 한도">
-      <div className="off-section-heading"><h2>{Number(month.slice(5))}월 희망 오프</h2><span className="off-badge">{late ? '예외 접수 중' : '신청 접수 중'}</span></div>
-      <p>일반 신청 마감: <time dateTime={data.list.deadline}>{timestamp(data.list.deadline)}</time>부터 예외 접수</p>
-      <p>간호사 본인 신청 한도: 월 {data.list.monthlyLimit}일</p>
-      <p className="notice">본인이 입력한 신청·확정 건만 한도에 포함되며 관리자 대리 입력은 제외됩니다. 시각은 표시된 기기 시간대 기준이며 실제 마감·지난 날짜·한도는 서버가 판단해요.</p>
-      {late && <p role="status">마감됐어요. 새 신청은 예외 요청이며 간호사 본인 철회는 할 수 없어요. 간호사 예외 요청은 관리자 확정 전에는 편성 선호에도 반영되지 않아요.</p>}
-    </section>
+    {late && <p role="status" className="draft-banner off-late-banner">마감이 지나 예외 접수 중이에요. 간호사 예외 요청은 확정하기 전에는 편성 선호에도 반영되지 않고, 간호사는 직접 철회할 수 없어요.</p>}
     <div className="off-workspace">{requestsPanel}{entryPanel}</div>
   </>
 }

@@ -394,7 +394,7 @@ export interface paths {
         };
         /**
          * 경력 단계 기준과 직급 목록 (소속 구성원 조회 가능)
-         * @description 저장된 값이 없으면 기본값 [12,36,72,120]개월, [팀장, 과장, 신규]와 isDefault=true.
+         * @description 저장된 값이 없으면 기본값 [12,72]개월, [팀장, 과장, 신규]와 isDefault=true.
          */
         get: operations["getCareerPolicy"];
         /** 경력 단계 기준·직급 목록 변경 (관리자, 즉시 적용) */
@@ -1875,10 +1875,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wards/{wardId}/staff/{nurseId}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** saveStaffDetail */
+        put: operations["saveStaffDetail"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wards/{wardId}/demand-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getDemandTemplate */
+        get: operations["getDemandTemplate"];
+        /** saveDemandTemplate */
+        put: operations["saveDemandTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rosters/{rosterId}/demand-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getDemandPlan */
+        get: operations["getDemandPlan"];
+        /** saveDemandPlan */
+        put: operations["saveDemandPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rosters/{rosterId}/requirements/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** adjustRequirements */
+        put: operations["adjustRequirements"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        StaffDetailState: {
+            displayName: string;
+            qualifications: string[];
+            /** Format: uuid */
+            teamId: string | null;
+            profile: components["schemas"]["CareerProfileInput"] | null;
+            seniorEligible: boolean;
+            stageOverride: number | null;
+            /** @enum {string} */
+            workPattern: "GENERAL" | "DAY_EVENING_ONLY" | "NIGHT_ONLY";
+        };
+        StaffDetailRequest: {
+            expected: components["schemas"]["StaffDetailState"];
+            value: components["schemas"]["StaffDetailState"];
+        };
+        DemandRow: {
+            /** Format: uuid */
+            teamId: string | null;
+            /** Format: uuid */
+            shiftTypeId: string;
+            requiredCount: number;
+            offdayCount?: number | null;
+        };
+        DemandOverride: {
+            /** Format: date */
+            date: string;
+            /** Format: uuid */
+            teamId: string | null;
+            /** Format: uuid */
+            shiftTypeId: string;
+            requiredCount: number;
+        };
+        DemandTemplate: {
+            revision: number;
+            rows: components["schemas"]["DemandRow"][];
+        };
+        DemandPlan: {
+            rows: components["schemas"]["DemandRow"][];
+            overrides: components["schemas"]["DemandOverride"][];
+        };
+        SaveDemandPlan: {
+            plan: components["schemas"]["DemandPlan"];
+            releaseSlotIds?: string[];
+        };
+        AdjustRequirementsRequest: {
+            items: components["schemas"]["StaffingRequirement"][];
+            releaseSlotIds?: string[];
+        };
         InvitationTokenRequest: {
             token: string;
         };
@@ -2111,7 +2229,7 @@ export interface components {
             teamId: string | null;
         };
         CareerPolicy: {
-            /** @description 2~5단계의 하한(개월). [12,36,72,120] = 1년 미만 1, 1~3년 2, 3~6년 3, 6~10년 4, 10년 이상 5 */
+            /** @description 2~3단계의 하한(개월). [12,72] = 1년 미만 1, 1~6년 2, 6년 이상 3 */
             stageThresholdMonths: number[];
             /** @description 직급 이름 목록. 현재 단계 계산에는 쓰지 않는다. */
             ranks: string[];
@@ -7220,6 +7338,159 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    saveStaffDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: string;
+                nurseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffDetailRequest"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+        };
+    };
+    getDemandTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandTemplate"];
+                };
+            };
+        };
+    };
+    saveDemandTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemandTemplate"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandTemplate"];
+                };
+            };
+        };
+    };
+    getDemandPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandPlan"];
+                };
+            };
+        };
+    };
+    saveDemandPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDemandPlan"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterSummary"];
+                };
+            };
+        };
+    };
+    adjustRequirements: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustRequirementsRequest"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterSummary"];
+                };
+            };
         };
     };
 }

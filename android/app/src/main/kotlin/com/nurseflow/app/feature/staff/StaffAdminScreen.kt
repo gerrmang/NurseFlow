@@ -230,7 +230,7 @@ private fun ColumnScope.StaffDetail(nurse: AdminStaff, data: StaffAdminData, sta
             Text("단계 조정: ${stage ?: "계산값 사용"} · 현재 편성 단계: ${nurse.rosterStage ?: "없음"}")
             Row {
                 TextButton(onClick = { stage = null }, enabled = state.editable) { Text("자동") }
-                (1..5).forEach { n -> TextButton(onClick = { stage = n }, enabled = state.editable, contentPadding = PaddingValues(2.dp), modifier = Modifier.widthIn(min = 32.dp)) { Text("$n") } }
+                (1..3).forEach { n -> TextButton(onClick = { stage = n }, enabled = state.editable, contentPadding = PaddingValues(2.dp), modifier = Modifier.widthIn(min = 32.dp)) { Text("$n") } }
             }
             Button(onClick = { model.saveSettings(nurse.nurseId, senior, stage) }, enabled = state.editable) { Text("선임·단계 저장") }
         }
