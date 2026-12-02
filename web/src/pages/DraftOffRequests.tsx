@@ -69,7 +69,7 @@ export function PendingOffRequestsCard({ off, wardId, month, disabled }: {
     <h2>검토할 희망 오프 {pending.length}건</h2>
     <p className="notice">확정한 날은 배치하지 않고, 확정하지 않은 희망은 가능한 만큼만 지켜요. 자동배치 전에 정해 두면 결과가 더 정확해요.</p>
     {off.error && <p role="alert" className="error">{off.error}</p>}
-    <ul className="draft-off-list">{pending.map(r => {
+    <details open={pending.length <= 5}><summary>희망 오프 목록 {pending.length}건</summary><ul className="draft-off-list">{pending.map(r => {
       const label = `${nameOf(off.names, r.nurseId)} ${dayLabel(r.date)}`
       return <li key={r.requestId}>
         <span>{nameOf(off.names, r.nurseId)} · {dayLabel(r.date)}{r.afterDeadline ? ' · 마감 뒤 요청' : ''}</span>
@@ -78,7 +78,7 @@ export function PendingOffRequestsCard({ off, wardId, month, disabled }: {
           <button type="button" className="secondary" disabled={disabled || off.busy !== null} aria-label={`${label} 희망 오프 반려`} onClick={() => void act(r.requestId, 'reject')}>반려</button>
         </span>
       </li>
-    })}</ul>
+    })}</ul></details>
     <Link to={`/wards/${encodeURIComponent(wardId)}/off-requests`} state={fromDraft(month)}>희망 오프 화면에서 자세히 보기</Link>
   </section>
 }

@@ -47,7 +47,7 @@ it('assigns a dedicated term and lists only eligible nurses', async () => {
   await user.selectOptions(select, 'n-1')
   await user.click(within(card).getByRole('button', { name: '전담 지정' }))
   const list = await within(card).findByRole('list', { name: '전담 기록' })
-  const start = moveMonth(thisMonth(), 1)
+  const start = thisMonth()
   expect(list).toHaveTextContent(`가상 간호사 하나${start}~${moveMonth(start, 2)}`)
   expect(app.night.terms).toHaveLength(1)
 })

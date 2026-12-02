@@ -51,7 +51,7 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
 
 it('offers published roster entry from the ward home tab bar', async () => {
   const app = setup(); act(() => app.navigate(path.replace('/published-roster', '')))
-  expect(await screen.findByRole('link', { name: '근무표' })).toHaveAttribute('href', path)
+  expect(await screen.findByRole('link', { name: '내 근무표' })).toHaveAttribute('href', path)
 })
 it('renders own night shift with ward timezone, selected date details and no inferred off', async () => {
   setup()

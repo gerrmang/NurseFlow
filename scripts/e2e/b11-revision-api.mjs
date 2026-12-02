@@ -10,7 +10,7 @@ const runtime = await startRuntime({ jar, port: Number(process.env.NURSEFLOW_B11
 let stage = '가상 데이터 준비';
 try {
   const admin = await runtime.login('admin'), member = await runtime.login('member'), outsider = await runtime.login('outsider');
-  const { wardId } = await seed(admin);
+  const { wardId } = await seed(admin, subject => runtime.login(subject));
   const root = `/api/v1/wards/${wardId}`;
   const staff = (await admin('GET', `${root}/staff`)).data.items;
   const first = staff.find(n => n.seniorEligible);

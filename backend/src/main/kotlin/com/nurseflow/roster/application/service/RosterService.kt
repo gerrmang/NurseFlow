@@ -63,6 +63,7 @@ data class RosterRestDays(val items: List<RosterRestDay>, val revision: Int)
 class RosterService(
     private val repo: RosterJdbcRepository,
     private val mapper: JsonMapper,
+    private val demandPlans: com.nurseflow.roster.persistence.repository.DemandPlanRepository,
     private val replays: MutationReplayRepository,
     private val supportAllowances: SupportAllowanceJdbcRepository,
     private val setupReadiness: SetupReadinessService,
@@ -122,8 +123,30 @@ class RosterService(
         publishedAbsences.forEach { absence ->
             repo.insertAbsence(UUID.randomUUID(), id, absence.nurseId, absence.kind, absence.startsAt, absence.endsAt)
         }
-        published?.let { repo.copyRestDays(it.id, id) }
+        published?.let { repo.copyRestDays(it.id, id); demandPlans.copyPlan(it.id,id) }
+        if (published == null) {
+            val template = demandPlans.template(wardId)
+            if (template.rows.isNotEmpty()) {
+                val plan = com.nurseflow.roster.persistence.repository.DemandPlan(template.rows)
+                replaceRequirements(id, "\"" + etag(id,1) + "\"", ReplaceRequirementsRequest(demandPlans.expand(wardId,request.month,plan)),subject)
+                demandPlans.savePlan(id,plan)
+            }
+        }
         return view(repo.findRoster(id)!!).also { recordReplay(idempotencyKey, action, request, it) }
+    }
+
+    @Transactional(readOnly = true)
+    fun demandPlan(id: UUID, subject: String): com.nurseflow.roster.persistence.repository.DemandPlan {
+        visibleToAdmin(id,subject)
+        return demandPlans.plan(id) ?: com.nurseflow.roster.persistence.repository.DemandPlan()
+    }
+
+    @Transactional
+    fun saveDemandPlan(id: UUID, ifMatch: String, plan: com.nurseflow.roster.persistence.repository.DemandPlan, release: Set<UUID>, subject: String): RosterSummary {
+        val roster = lockedDraft(id,ifMatch,subject)
+        val result = replaceRequirements(id,ifMatch,ReplaceRequirementsRequest(demandPlans.expand(roster.wardId,roster.month,plan)),subject,true,release)
+        demandPlans.savePlan(id,plan)
+        return result
     }
 
     @Transactional(readOnly = true)
@@ -135,6 +158,7 @@ class RosterService(
     @Transactional
     fun replaceRequirements(
         rosterId: UUID, ifMatch: String, request: ReplaceRequirementsRequest, subject: String,
+        preserveAssignments: Boolean = false, releaseSlotIds: Set<UUID> = emptySet(),
     ): RosterSummary {
         val roster = lockedDraft(rosterId, ifMatch, subject)
         if (request.items.size > 1000 || request.items.any {
@@ -149,7 +173,7 @@ class RosterService(
         if (request.items.sumOf { it.requiredCount } > MAX_ROSTER_SLOTS) {
             throw BusinessException(ErrorCode.TOO_MANY_SLOTS)
         }
-        if (repo.slots(roster.id).any { it.nurseId != null }) {
+        if (!preserveAssignments && repo.slots(roster.id).any { it.nurseId != null }) {
             throw BusinessException(ErrorCode.ASSIGNMENTS_EXIST)
         }
         val month = parseMonth(roster.month)
@@ -175,8 +199,30 @@ class RosterService(
                     qualifications, teamId, teamId != null && index == 0)
             }
         }
-        repo.deleteSlots(roster.id)
-        newSlots.forEach { repo.insertSlot(roster.id, it) }
+        if (!preserveAssignments) {
+            repo.deleteSlots(roster.id)
+            newSlots.forEach { repo.insertSlot(roster.id, it) }
+        } else {
+            val old = repo.slots(roster.id)
+            if (releaseSlotIds.any { id -> old.none { it.id == id && !it.locked && it.nurseId != null } }) throw BusinessException(ErrorCode.INVALID_REQUIREMENTS)
+            val groups = newSlots.groupBy { Triple(it.date,it.shiftTypeId,it.teamId) }
+            val oldGroups = old.groupBy { Triple(it.date,it.shiftTypeId,it.teamId) }
+            (groups.keys + oldGroups.keys).forEach { key ->
+                val desired = groups[key].orEmpty()
+                val existing = oldGroups[key].orEmpty()
+                val retained = existing.filter { it.id !in releaseSlotIds }.sortedWith(compareByDescending<DbSlot> { it.nurseId != null }.thenByDescending { it.seniorRequired }).take(desired.size)
+                if (existing.count { it.id in releaseSlotIds } > (existing.size-desired.size).coerceAtLeast(0)) throw BusinessException(ErrorCode.INVALID_REQUIREMENTS)
+                val removed = existing.filter { it !in retained }
+                if (removed.any { it.locked || (it.nurseId != null && it.id !in releaseSlotIds) }) throw BusinessException(ErrorCode.ASSIGNMENTS_EXIST)
+                if (retained.any { desired.first().requiredQualifications.isNotEmpty() && it.requiredQualifications != desired.first().requiredQualifications.toSet() }) throw BusinessException(ErrorCode.INVALID_REQUIREMENTS)
+                removed.forEach { repo.deleteSlot(roster.id,it.id) }
+                val senior = retained.firstOrNull { it.seniorRequired } ?: retained.firstOrNull { it.nurseId == null }
+                if (desired.firstOrNull()?.seniorRequired == true && retained.isNotEmpty() && retained.size == desired.size && senior == null) throw BusinessException(ErrorCode.ASSIGNMENTS_EXIST)
+                retained.forEach { repo.setSeniorRequired(roster.id,it.id,desired.first().seniorRequired && it.id == senior?.id) }
+                desired.drop(retained.size).forEachIndexed { index, slot -> repo.insertSlot(roster.id,slot.copy(seniorRequired=slot.teamId != null && senior == null && index == 0,requiredQualifications=slot.requiredQualifications.ifEmpty { existing.firstOrNull()?.requiredQualifications?.toList().orEmpty() })) }
+            }
+        }
+        demandPlans.clearPlan(roster.id)
         repo.increment(roster.id)
         return summary(repo.findRoster(roster.id)!!)
     }
@@ -884,7 +930,7 @@ class RosterService(
         val rests: List<RosterRestDay>,
         val adjacentRests: List<RosterRestDay>,
         val maxConsecutiveWorkDays: Int,
-        val confirmedOffs: ConfirmedOffRequestRule,
+        val confirmedOffDays: Set<Pair<UUID, LocalDate>>,
         val requestedOffs: Set<Pair<UUID, LocalDate>>,
         val crossTeam: CrossTeamSupportRule,
     )
@@ -903,10 +949,11 @@ class RosterService(
         while (last.plusMonths(1) in available) last = last.plusMonths(1)
         val covered = first.atDay(1)..last.atEndOfMonth()
         val policy = repo.maxConsecutiveWorkDays(roster.wardId) ?: throw BusinessException(ErrorCode.WARD_NOT_FOUND)
+        val confirmedOffDays = repo.confirmedOffDays(roster.wardId, covered.start, covered.endInclusive)
         return ValidationSource(
             existing, ownAbsences + adjacentAbsences, ownAbsences, covered,
             repo.restDays(roster.id), repo.adjacentPublishedRestDays(roster.wardId, roster.month), policy,
-            ConfirmedOffRequestRule(repo.offRequestDays(roster.wardId, month, "CONFIRMED")),
+            confirmedOffDays,
             repo.offRequestDays(roster.wardId, month, "SUBMITTED", onTimeOnly = true).toSet(),
             CrossTeamSupportRule(supportAllowances.activeOverlapping(roster.wardId, month.atDay(1), month.atEndOfMonth())),
         )
@@ -917,12 +964,14 @@ class RosterService(
         val approved = absences.map { ApprovedAbsence(it.nurseId, ApprovedAbsenceKind.valueOf(it.kind), it.startsAt, it.endsAt) }
         val rests = rests.filter { it !in droppedRest }
         val annualLeave = absences.filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
-        val effectiveRests = (rests + adjacentRests).filter { rest ->
+        val effectiveRests = (rests + adjacentRests + confirmedOffDays.map { (nurseId, date) ->
+            RosterRestDay(nurseId, date, RestDayKind.OF)
+        }).filter { rest ->
             rest.date in covered && annualLeave[rest.nurseId]?.none { rest.conflictsWith(it, roster.zone) } != false
         }
         val consecutiveWork = ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests)
         val restConflicts = restLeaveConflicts(rests, absences, roster.zone) + restLeaveConflicts(adjacentRests, ownAbsences, roster.zone)
-        return ValidationContext(existing, approved, consecutiveWork, restConflicts, confirmedOffs, requestedOffs, crossTeam)
+        return ValidationContext(existing, approved, consecutiveWork, restConflicts, ConfirmedOffRequestRule(confirmedOffDays), requestedOffs, crossTeam)
     }
 
     /** True when the suggested [rest] overlaps approved annual leave: it can never stay, whatever else is kept. */

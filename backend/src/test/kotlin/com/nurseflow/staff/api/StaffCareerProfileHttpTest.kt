@@ -80,19 +80,19 @@ class StaffCareerProfileHttpTest : ApiTestBase() {
     fun `career policy defaults and admin changes`() {
         val (_, nurse) = joinedNurse("가상 간호사")
         val defaults = http.get("${base()}/career-policy", nurse).json!!
-        assertEquals(listOf(12, 36, 72, 120), defaults.get("stageThresholdMonths").values().map { it.asInt() })
+        assertEquals(listOf(12, 72), defaults.get("stageThresholdMonths").values().map { it.asInt() })
         assertEquals(listOf("팀장", "과장", "신규"), defaults.get("ranks").values().map { it.asString() })
         assertTrue(defaults.get("isDefault").asBoolean())
 
         val bad = http.put("${base()}/career-policy", mapOf("stageThresholdMonths" to listOf(12, 6, 72, 120), "ranks" to listOf("신규")), admin)
-        val short = http.put("${base()}/career-policy", mapOf("stageThresholdMonths" to listOf(12, 36), "ranks" to listOf("신규")), admin)
-        val member = http.put("${base()}/career-policy", mapOf("stageThresholdMonths" to listOf(12, 36, 72, 120), "ranks" to listOf("신규")), nurse)
+        val short = http.put("${base()}/career-policy", mapOf("stageThresholdMonths" to listOf(12), "ranks" to listOf("신규")), admin)
+        val member = http.put("${base()}/career-policy", mapOf("stageThresholdMonths" to listOf(12, 72), "ranks" to listOf("신규")), nurse)
         assertEquals("INVALID_CAREER_POLICY", bad.code)
         assertEquals("INVALID_CAREER_POLICY", short.code)
         assertEquals("WARD_ADMIN_REQUIRED", member.code)
 
         val saved = http.put("${base()}/career-policy",
-            mapOf("stageThresholdMonths" to listOf(6, 24, 60, 120), "ranks" to listOf("수간호사", "책임", "일반")), admin)
+            mapOf("stageThresholdMonths" to listOf(6, 60), "ranks" to listOf("수간호사", "책임", "일반")), admin)
         assertEquals(200, saved.status, saved.body)
         assertEquals(false, http.get("${base()}/career-policy", nurse).json!!.get("isDefault").asBoolean())
     }
@@ -115,7 +115,7 @@ class StaffCareerProfileHttpTest : ApiTestBase() {
         assertEquals("CONFIRMED", actualCareer.get("status").asString())
         assertEquals(actualCareerStart.toString(), actualCareer.get("careerStartedOn").asString())
         assertEquals(hospitalJoinedOn.toString(), actualCareer.get("hospitalJoinedOn").asString())
-        assertEquals(3, actualCareer.get("scoringStage").asInt())
+        assertEquals(2, actualCareer.get("scoringStage").asInt())
 
         val correctedHospitalMonth = today.minusMonths(1)
         val updated = http.put("${base()}/my-profile", mapOf("hospitalJoinedOn" to correctedHospitalMonth.toString()), nurse)
@@ -123,7 +123,7 @@ class StaffCareerProfileHttpTest : ApiTestBase() {
         assertEquals(correctedHospitalMonth.toString(), updated.get("hospitalJoinedOn").asString())
         assertEquals(actualCareerStart.toString(), updated.get("careerStartedOn").asString())
         assertEquals("CONFIRMED", updated.get("status").asString())
-        assertEquals(3, updated.get("scoringStage").asInt())
+        assertEquals(2, updated.get("scoringStage").asInt())
     }
 
     @Test
@@ -158,7 +158,7 @@ class StaffCareerProfileHttpTest : ApiTestBase() {
         jdbc.update("UPDATE nurses SET career_started_on=?, rank_name=?, profile_submitted_at=? WHERE nurse_id=?",
             "2020-03", "과장", Instant.now().toString(), UUID.fromString(nurseId))
         assertEquals(200, http.put("${base()}/career-policy", mapOf(
-            "stageThresholdMonths" to listOf(12, 36, 72, 120), "ranks" to listOf("신규"),
+            "stageThresholdMonths" to listOf(12, 72), "ranks" to listOf("신규"),
         ), admin).status)
 
         assertEquals("RANK_NOT_IN_POLICY", http.post("${base()}/staff/$nurseId/profile/confirm", null, admin).code)
@@ -216,7 +216,7 @@ class StaffCareerProfileHttpTest : ApiTestBase() {
 
         val all = staffList()
         assertEquals(listOf("A-고참", "A-중간", "A-신규", "B-고참", "B-중간", "무소속"), all.map { it.get("displayName").asString() })
-        assertEquals(listOf(5, 3, 1, 4, 3, 5), all.map { it.get("profile").get("scoringStage").asInt() })
+        assertEquals(listOf(3, 2, 1, 3, 2, 3), all.map { it.get("profile").get("scoringStage").asInt() })
         assertEquals(listOf("B-고참", "B-중간"), staffList("?teamId=$b").map { it.get("displayName").asString() })
     }
 
@@ -229,7 +229,7 @@ class StaffCareerProfileHttpTest : ApiTestBase() {
 
         val set = http.put("${base()}/staff/$nurseId/profile", mapOf("careerStartedOn" to today.minusMonths(80).toString(), "rank" to "과장"), admin)
         assertEquals("CONFIRMED", set.json!!.get("profile").get("status").asString())
-        assertEquals(4, set.json!!.get("profile").get("scoringStage").asInt())
+        assertEquals(3, set.json!!.get("profile").get("scoringStage").asInt())
 
         http.put("${base()}/staff/$nurseId", mapOf("displayName" to "가상 간호사 Z", "active" to false), admin)
         assertTrue(staffList().none { it.get("nurseId").asString() == nurseId })

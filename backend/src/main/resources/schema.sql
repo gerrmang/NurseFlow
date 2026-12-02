@@ -444,3 +444,17 @@ CREATE TABLE IF NOT EXISTS night_dedicated_terms (
     CHECK (start_month <= planned_end_month)
 );
 CREATE INDEX IF NOT EXISTS ix_night_dedicated_terms_ward ON night_dedicated_terms(ward_id, nurse_id);
+
+-- Idempotent career policy transition, with a recovery snapshot.
+CREATE TABLE IF NOT EXISTS career_stage_migration (
+ migration_key VARCHAR(64) PRIMARY KEY, completed BOOLEAN NOT NULL
+);
+CREATE TABLE IF NOT EXISTS career_policy_v1_backup (ward_id UUID PRIMARY KEY, thresholds VARCHAR(200) NOT NULL);
+CREATE TABLE IF NOT EXISTS career_override_v1_backup (nurse_id UUID PRIMARY KEY, stage_override INT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS ward_demand_templates (
+ ward_id UUID PRIMARY KEY REFERENCES wards(ward_id), revision INT NOT NULL, rows_json CLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS roster_demand_plans (
+ roster_id UUID PRIMARY KEY REFERENCES rosters(roster_id), plan_json CLOB NOT NULL
+);

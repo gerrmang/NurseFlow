@@ -106,7 +106,7 @@
 .draft-problem-senior .draft-problem-kind { color: var(--warning); }
 .draft-details-toggle { font-weight: 700; }
 .draft-details .draft-review { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-.draft-dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(24, 33, 43, .45); }
+.draft-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(24, 33, 43, .45); }
 .draft-page .draft-dialog { width: 100%; max-width: 560px; max-height: calc(100svh - 32px); margin: 0; overflow-y: auto; }
 .draft-dialog h2 { font-size: 18px; line-height: 26px; }
 .draft-dialog h2:focus { outline: none; }

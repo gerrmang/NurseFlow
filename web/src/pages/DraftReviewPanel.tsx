@@ -168,7 +168,7 @@ export function ProblemList({ problems, violations, teams, selectedSlotId, disab
     {empty.length > 0 && <>
       <h2>문제 칸 {empty.length}개</h2>
       <p className="notice">{senior > 0 ? `선임이 필요한 빈 칸 ${senior}개를 먼저 채워 주세요.` : '빈 칸을 채우거나, 비워 둔 채 공개할 수도 있어요.'}</p>
-      <ol className="draft-problem-list" aria-label="빈 칸">{empty.map(row)}</ol>
+      <details open={empty.length <= 5}><summary>미충원 목록 {empty.length}개</summary><ol className="draft-problem-list" aria-label="빈 칸">{empty.map(row)}</ol></details>
     </>}
   </section>
 }
@@ -213,10 +213,10 @@ export function ConfirmDialog({ roster, review, state, teams, editLocked, onClos
         {check.hourShortfalls.count > 0 && <fieldset className="draft-ack-group">
           <legend>목표 시간보다 적은 간호사 {check.hourShortfalls.count}명 · 합계 {hours(check.hourShortfalls.totalShortfallMinutes)}</legend>
           <GroupToggle checked={check.hourShortfalls.items.every(i => state.ackedHours.includes(hourKey(i.nurseId, i.shortfallMinutes)))} disabled={disabled} onChange={on => review.setGroup('hours', on)} label="목표 시간 부족 모두 확인" />
-          <ul>{check.hourShortfalls.items.map(i => <li key={i.nurseId}><label className="check">
+          <details open={check.hourShortfalls.count <= 5}><summary>간호사별 부족 시간 {check.hourShortfalls.count}명</summary><ul>{check.hourShortfalls.items.map(i => <li key={i.nurseId}><label className="check">
             <input type="checkbox" disabled={disabled} checked={state.ackedHours.includes(hourKey(i.nurseId, i.shortfallMinutes))} onChange={() => review.toggleHour(i.nurseId, i.shortfallMinutes)} />
             <span><strong>{i.displayName}</strong> 목표 {hours(i.targetMinutes)} · 환산 {hours(i.creditMinutes)} · {hours(i.shortfallMinutes)} 부족</span>
-          </label></li>)}</ul>
+          </label></li>)}</ul></details>
         </fieldset>}
         {nothingToAck && check.blockingViolations.length === 0 && <p>확인할 빈 칸이나 목표 시간 부족이 없어요.</p>}
         {!fresh && <p role="alert" className="error">확인 항목이 최신 근무표와 달라요. 새로고침해 주세요.</p>}
@@ -247,9 +247,9 @@ function SlotGroup({ title, group, items, review, state, teams, disabled }: {
   return <fieldset className="draft-ack-group">
     <legend>{title} {items.length}개</legend>
     <GroupToggle checked={items.every(i => state.ackedSlots.includes(i.slotId))} disabled={disabled} onChange={on => review.setGroup(group, on)} label={`${title} 모두 확인`} />
-    <ul>{items.map(i => <li key={i.slotId}><label className="check">
+    <details open={items.length <= 5}><summary>확인 대상 {items.length}개</summary><ul>{items.map(i => <li key={i.slotId}><label className="check">
       <input type="checkbox" disabled={disabled} checked={state.ackedSlots.includes(i.slotId)} onChange={() => review.toggleSlot(i.slotId)} />
       <span><time dateTime={i.date}>{dayLabel(i.date)}</time> {i.teamId ? `${teams[i.teamId] ?? '삭제된 팀'} ` : ''}{i.shiftCode} · {i.message}</span>
-    </label></li>)}</ul>
+    </label></li>)}</ul></details>
   </fieldset>
 }

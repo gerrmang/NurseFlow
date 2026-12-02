@@ -87,3 +87,8 @@ data class StartGenerationRequest(
 const val MAX_ROSTER_SLOTS = 10_000
 
 const val MONTH_PATTERN = "^\\d{4}-(0[1-9]|1[0-2])$"
+
+data class AdjustRequirementsRequest(
+    @field:Size(max = 1000) @field:Valid val items: List<StaffingRequirement>,
+    @field:Size(max = 10000) val releaseSlotIds: Set<UUID> = emptySet(),
+)

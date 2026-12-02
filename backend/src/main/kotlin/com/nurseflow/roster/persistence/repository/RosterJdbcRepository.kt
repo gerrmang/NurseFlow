@@ -161,6 +161,13 @@ class RosterJdbcRepository(
         wardId, status, java.sql.Date.valueOf(month.atDay(1)), java.sql.Date.valueOf(month.atEndOfMonth()),
     )
 
+    /** Confirmed days across the current month and contiguous published months used by the work-run rule. */
+    fun confirmedOffDays(wardId: UUID, from: java.time.LocalDate, to: java.time.LocalDate): Set<Pair<UUID, java.time.LocalDate>> = jdbc.query(
+        "SELECT nurse_id,off_date FROM off_requests WHERE ward_id=? AND status='CONFIRMED' AND off_date BETWEEN ? AND ?",
+        { rs, _ -> uuid(rs, "nurse_id") to rs.getDate("off_date").toLocalDate() },
+        wardId, java.sql.Date.valueOf(from), java.sql.Date.valueOf(to),
+    ).toSet()
+
     fun wardNurseIds(wardId: UUID): Set<UUID> = jdbc.query(
         "SELECT nurse_id FROM nurses WHERE ward_id=?", { rs, _ -> uuid(rs, "nurse_id") }, wardId,
     ).toSet()
@@ -224,6 +231,9 @@ class RosterJdbcRepository(
         "SELECT team_id FROM ward_teams WHERE ward_id=? AND active=TRUE",
         { rs, _ -> uuid(rs, "team_id") }, wardId,
     ).toSet()
+
+    fun deleteSlot(rosterId: UUID, slotId: UUID) { jdbc.update("DELETE FROM roster_slots WHERE roster_id=? AND slot_id=?", rosterId,slotId) }
+    fun setSeniorRequired(rosterId: UUID, slotId: UUID, required: Boolean) { jdbc.update("UPDATE roster_slots SET senior_required=? WHERE roster_id=? AND slot_id=?",required,rosterId,slotId) }
 
     fun deleteSlots(rosterId: UUID) {
         jdbc.update("DELETE FROM roster_slots WHERE roster_id=?", rosterId)

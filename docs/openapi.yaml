@@ -826,7 +826,7 @@ paths:
       tags: [Staff]
       operationId: getCareerPolicy
       summary: 경력 단계 기준과 직급 목록 (소속 구성원 조회 가능)
-      description: 저장된 값이 없으면 기본값 [12,36,72,120]개월, [팀장, 과장, 신규]와 isDefault=true.
+      description: 저장된 값이 없으면 기본값 [12,72]개월, [팀장, 과장, 신규]와 isDefault=true.
       responses:
         '200':
           description: 현재 정책
@@ -3718,6 +3718,142 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /wards/{wardId}/staff/{nurseId}/detail:
+    put:
+      operationId: saveStaffDetail
+      summary: saveStaffDetail
+      parameters:
+        - in: path
+          name: wardId
+          required: true
+          schema: {type: string, format: uuid}
+        - in: path
+          name: nurseId
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffDetailRequest'
+      responses:
+        '200':
+          description: 관리자 조회 또는 저장 결과
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffMember'
+
+  /wards/{wardId}/demand-template:
+    get:
+      operationId: getDemandTemplate
+      summary: getDemandTemplate
+      parameters:
+        - in: path
+          name: wardId
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 관리자 조회 또는 저장 결과
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandTemplate'
+
+    put:
+      operationId: saveDemandTemplate
+      summary: saveDemandTemplate
+      parameters:
+        - in: path
+          name: wardId
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandTemplate'
+      responses:
+        '200':
+          description: 관리자 조회 또는 저장 결과
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandTemplate'
+
+  /rosters/{rosterId}/demand-plan:
+    get:
+      operationId: getDemandPlan
+      summary: getDemandPlan
+      parameters:
+        - in: path
+          name: rosterId
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 관리자 조회 또는 저장 결과
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemandPlan'
+
+    put:
+      operationId: saveDemandPlan
+      summary: saveDemandPlan
+      parameters:
+        - in: path
+          name: rosterId
+          required: true
+          schema: {type: string, format: uuid}
+        - in: header
+          name: If-Match
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveDemandPlan'
+      responses:
+        '200':
+          description: 관리자 조회 또는 저장 결과
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RosterSummary'
+
+  /rosters/{rosterId}/requirements/adjustments:
+    put:
+      operationId: adjustRequirements
+      summary: adjustRequirements
+      parameters:
+        - in: path
+          name: rosterId
+          required: true
+          schema: {type: string, format: uuid}
+        - in: header
+          name: If-Match
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjustRequirementsRequest'
+      responses:
+        '200':
+          description: 관리자 조회 또는 저장 결과
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RosterSummary'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3919,6 +4055,90 @@ components:
           schema:
             $ref: '#/components/schemas/ApiProblem'
   schemas:
+    StaffDetailState:
+      type: object
+      additionalProperties: false
+      required: [displayName, qualifications, teamId, profile, seniorEligible, stageOverride, workPattern]
+      properties:
+        displayName: {type: string, minLength: 1, maxLength: 100}
+        qualifications:
+          type: array
+          maxItems: 50
+          items: {type: string, minLength: 1, maxLength: 64}
+        teamId: {type: [string, 'null'], format: uuid}
+        profile:
+          oneOf:
+            - $ref: '#/components/schemas/CareerProfileInput'
+            - type: 'null'
+        seniorEligible: {type: boolean}
+        stageOverride: {type: [integer, 'null'], minimum: 1, maximum: 3}
+        workPattern: {type: string, enum: [GENERAL, DAY_EVENING_ONLY, NIGHT_ONLY]}
+    StaffDetailRequest:
+      type: object
+      required: [expected, value]
+      properties:
+        expected: {$ref: '#/components/schemas/StaffDetailState'}
+        value: {$ref: '#/components/schemas/StaffDetailState'}
+    DemandRow:
+      type: object
+      required: [teamId, shiftTypeId, requiredCount]
+      properties:
+        teamId: {type: [string, 'null'], format: uuid}
+        shiftTypeId: {type: string, format: uuid}
+        requiredCount: {type: integer, minimum: 0, maximum: 100}
+        offdayCount: {type: [integer, 'null'], minimum: 0, maximum: 100}
+    DemandOverride:
+      type: object
+      required: [date, teamId, shiftTypeId, requiredCount]
+      properties:
+        date: {type: string, format: date}
+        teamId: {type: [string, 'null'], format: uuid}
+        shiftTypeId: {type: string, format: uuid}
+        requiredCount: {type: integer, minimum: 0, maximum: 100}
+    DemandTemplate:
+      type: object
+      required: [revision, rows]
+      properties:
+        revision: {type: integer, minimum: 0}
+        rows:
+          type: array
+          maxItems: 200
+          items: {$ref: '#/components/schemas/DemandRow'}
+    DemandPlan:
+      type: object
+      required: [rows, overrides]
+      properties:
+        rows:
+          type: array
+          maxItems: 200
+          items: {$ref: '#/components/schemas/DemandRow'}
+        overrides:
+          type: array
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/DemandOverride'}
+    SaveDemandPlan:
+      type: object
+      required: [plan]
+      properties:
+        plan: {$ref: '#/components/schemas/DemandPlan'}
+        releaseSlotIds:
+          type: array
+          maxItems: 10000
+          uniqueItems: true
+          items: {type: string, format: uuid}
+    AdjustRequirementsRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/StaffingRequirement'}
+        releaseSlotIds:
+          type: array
+          maxItems: 10000
+          uniqueItems: true
+          items: {type: string, format: uuid}
     InvitationTokenRequest:
       type: object
       additionalProperties: false
@@ -4357,11 +4577,11 @@ components:
       properties:
         stageThresholdMonths:
           type: array
-          minItems: 4
-          maxItems: 4
+          minItems: 2
+          maxItems: 2
           items:
             type: integer
-          description: 2~5단계의 하한(개월). [12,36,72,120] = 1년 미만 1, 1~3년 2, 3~6년 3, 6~10년 4, 10년 이상 5
+          description: 2~3단계의 하한(개월). [12,72] = 1년 미만 1, 1~6년 2, 6년 이상 3
         ranks:
           type: array
           items:
@@ -4376,8 +4596,8 @@ components:
       properties:
         stageThresholdMonths:
           type: array
-          minItems: 4
-          maxItems: 4
+          minItems: 2
+          maxItems: 2
           items:
             type: integer
             minimum: 1
@@ -4447,12 +4667,12 @@ components:
         submittedStage:
           type: [integer, 'null']
           minimum: 1
-          maximum: 5
+          maximum: 3
           description: 입력값 기준 단계(관리자 확인용, 점수에 사용 안 함)
         scoringStage:
           type: [integer, 'null']
           minimum: 1
-          maximum: 5
+          maximum: 3
           description: CONFIRMED일 때만 값이 있으며 팀 경력 구성 점수에 사용
     StaffMember:
       type: object
@@ -4490,12 +4710,12 @@ components:
         stageOverride:
           type: [integer, 'null']
           minimum: 1
-          maximum: 5
+          maximum: 3
           description: 관리자가 정한 편성 단계. null이면 확정 경력으로 계산
         rosterStage:
           type: [integer, 'null']
           minimum: 1
-          maximum: 5
+          maximum: 3
           description: 편성에 쓰는 단계 = stageOverride, 없으면 profile.scoringStage. 둘 다 없으면 null
     MyStaffProfile:
       type: object
@@ -4545,7 +4765,7 @@ components:
         stageOverride:
           type: [integer, 'null']
           minimum: 1
-          maximum: 5
+          maximum: 3
           description: null이면 계산 단계 사용
     StaffAdjustment:
       type: object

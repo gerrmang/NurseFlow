@@ -41,7 +41,7 @@ interface Item { section: WardSection; label: string; to: string; desktopOnly?: 
 export function wardMenu(wardId: string, admin: boolean): Item[] {
   return [
     { section: 'home', label: '홈', to: wardPath(wardId, 'home') },
-    { section: 'roster', label: '근무표', to: wardPath(wardId, admin ? 'draft-roster' : 'published-roster') },
+    { section: 'roster', label: admin ? '월간 근무표 관리' : '내 근무표', to: wardPath(wardId, admin ? 'draft-roster' : 'published-roster') },
     { section: 'requests', label: '신청', to: wardPath(wardId, 'off-requests') },
     ...(admin ? [
       { section: 'members' as const, label: '구성원', to: wardPath(wardId, 'staff') },

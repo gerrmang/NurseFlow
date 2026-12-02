@@ -110,11 +110,11 @@ class StaffRosterSettingsHttpTest : ApiTestBase() {
         val computed = staff().single().get("profile").get("scoringStage").asInt()
         assertEquals(computed, staff().single().get("rosterStage").asInt())
 
-        val updated = http.put("${base()}/staff/$n/roster-settings", mapOf("seniorEligible" to true, "stageOverride" to 4), admin).json!!
+        val updated = http.put("${base()}/staff/$n/roster-settings", mapOf("seniorEligible" to true, "stageOverride" to 3), admin).json!!
 
         assertTrue(updated.get("seniorEligible").asBoolean())
-        assertEquals(4, updated.get("stageOverride").asInt())
-        assertEquals(4, updated.get("rosterStage").asInt())
+        assertEquals(3, updated.get("stageOverride").asInt())
+        assertEquals(3, updated.get("rosterStage").asInt())
         val cleared = http.put("${base()}/staff/$n/roster-settings", mapOf("seniorEligible" to false, "stageOverride" to null), admin).json!!
         assertFalse(cleared.get("seniorEligible").asBoolean())
         assertTrue(cleared.get("stageOverride").isNull)

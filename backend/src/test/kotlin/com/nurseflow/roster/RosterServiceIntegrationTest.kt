@@ -584,6 +584,65 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `confirmed off resets consecutive work before a later assignment`() {
+        val days = (1..5).map { LocalDate.of(2026, 11, it) } + LocalDate.of(2026, 11, 7)
+        var draft = newRoster("2026-11", days, dayTypeId)
+        for (date in days.take(5)) {
+            val slot = draft.slots.single { it.date == date }
+            draft = service.assign(draft.rosterId, slot.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        }
+        val later = draft.slots.single { it.date == days.last() }
+        assertTrue(service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(later.slotId, nurseId), admin)
+            .hardViolations.any { it.code == "CONSECUTIVE_WORK_LIMIT" })
+
+        val off = offRequests.submit(wardId, nurseId, LocalDate.of(2026, 11, 6), admin)
+        offRequests.confirm(wardId, off.id, admin)
+        draft = service.getRoster(draft.rosterId, admin)
+        assertTrue(service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(later.slotId, nurseId), admin).allowed)
+        val assigned = service.assign(draft.rosterId, later.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        assertEquals(nurseId, assigned.slots.single { it.slotId == later.slotId }.assignment?.nurseId)
+    }
+
+    @Test
+    fun `confirmed off in a published preceding month resets the run at the boundary`() {
+        val octoberDays = (26..30).map { LocalDate.of(2026, 10, it) }
+        var october = newRoster("2026-10", octoberDays, dayTypeId)
+        for (date in octoberDays) {
+            val slot = october.slots.single { it.date == date }
+            october = service.assign(october.rosterId, slot.slotId, tag(october), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        }
+        service.confirm(october.rosterId, tag(october), UUID.randomUUID(), acknowledgeAll(october.rosterId), admin)
+        val november = newRoster("2026-11", LocalDate.of(2026, 11, 1), dayTypeId)
+        val slot = november.slots.single()
+        assertTrue(service.validate(november.rosterId, tag(november), ValidateAssignmentRequest(slot.slotId, nurseId), admin)
+            .hardViolations.any { it.code == "CONSECUTIVE_WORK_LIMIT" })
+
+        val off = offRequests.submit(wardId, nurseId, LocalDate.of(2026, 10, 31), admin)
+        offRequests.confirm(wardId, off.id, admin)
+        assertTrue(service.validate(november.rosterId, tag(november), ValidateAssignmentRequest(slot.slotId, nurseId), admin).allowed)
+    }
+
+    @Test
+    fun `approved leave overlapping confirmed off does not reset consecutive work`() {
+        val days = (1..5).map { LocalDate.of(2026, 11, it) } + LocalDate.of(2026, 11, 7)
+        var draft = newRoster("2026-11", days, dayTypeId)
+        for (date in days.take(5)) {
+            val slot = draft.slots.single { it.date == date }
+            draft = service.assign(draft.rosterId, slot.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        }
+        val off = offRequests.submit(wardId, nurseId, LocalDate.of(2026, 11, 6), admin)
+        offRequests.confirm(wardId, off.id, admin)
+        draft = service.getRoster(draft.rosterId, admin)
+        service.addAbsence(draft.rosterId, tag(draft), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-11-05T15:00:00Z"),
+                Instant.parse("2026-11-06T15:00:00Z")), admin)
+        draft = service.getRoster(draft.rosterId, admin)
+        val later = draft.slots.single { it.date == days.last() }
+        assertTrue(service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(later.slotId, nurseId), admin)
+            .hardViolations.any { it.code == "CONSECUTIVE_WORK_LIMIT" })
+    }
+
+    @Test
     fun `generation tries to keep submitted off requests free and reports the ones it could not keep`() {
         val date = LocalDate.parse("2026-11-02")
         val other = UUID.randomUUID()
