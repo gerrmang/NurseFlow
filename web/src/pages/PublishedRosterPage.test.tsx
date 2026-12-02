@@ -59,6 +59,8 @@ it('renders own night shift with ward timezone, selected date details and no inf
   expect(section).not.toHaveTextContent('Asia/Seoul')
   expect(section).not.toHaveTextContent('revision')
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  // Today is selected first when it falls in the month, so pick the fixture day explicitly.
+  await userEvent.setup().click(screen.getByRole('button', { name: `${month}-01 보기` }))
   expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByText(`22:00 → ${month}-02 07:00`)).toBeInTheDocument()
   expect(section).toHaveTextContent('근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.')
 })
@@ -66,8 +68,9 @@ it('renders full roster for admin including unfilled slots and supports date sel
   const app = setup({ admin: true }); const user = userEvent.setup()
   const section = await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
   expect(section).toHaveTextContent('필요 2 · 배치 1 · 빈 칸 1')
-  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('가상 간호사')
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  await user.click(screen.getByRole('button', { name: `${month}-01 보기` }))
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('가상 간호사')
   await user.click(screen.getByRole('button', { name: `${month}-02 보기` }))
   expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('표시할 근무가 없습니다.')
   expect(app.requests.every(request => !request.includes('/mine?'))).toBe(true)
