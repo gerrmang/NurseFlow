@@ -25,7 +25,7 @@ const SCREENS: [string, string, string][] = [
   ['invitations', '초대 관리', '간호사·관리자 초대 링크'],
 ]
 
-type Load = { status: 'loading' } | { status: 'ready'; value: WardSetupReadiness } | { status: 'error'; message: string }
+type Load = { status: 'loading' } | { status: 'ready'; value: WardSetupReadiness } | { status: 'error'; message: string } | { status: 'forbidden' }
 
 /**
  * Ward settings home (Figma L3-1): how ready the ward is to make a roster, each item with its state and the
@@ -40,7 +40,7 @@ export function WardSettingsPage({ wardId }: { wardId: string }) {
     let active = true
     api.readiness().then(value => { if (active) setLoad({ status: 'ready', value }) }, (error: unknown) => {
       const problem = asApiError(error)
-      if (active) setLoad({ status: 'error', message: problem.status === 403 ? '병동 관리자만 설정을 볼 수 있어요.' : errorMessage(problem.code, problem.status) })
+      if (active) setLoad(problem.status === 403 ? { status: 'forbidden' } : { status: 'error', message: errorMessage(problem.code, problem.status) })
     })
     return () => { active = false }
   }, [api, attempt])
@@ -51,6 +51,9 @@ export function WardSettingsPage({ wardId }: { wardId: string }) {
     {load.status === 'loading' && <p role="status">준비 상태를 확인하고 있어요…</p>}
     {load.status === 'error' && <section className="card"><p role="alert" className="error">{load.message}</p>
       <div className="actions"><button type="button" className="secondary" onClick={() => { setLoad({ status: 'loading' }); setAttempt(n => n + 1) }}>다시 시도</button></div></section>}
+    {/* A nurse who opens this address gets no admin screens to try: only the way back to the ward. */}
+    {load.status === 'forbidden' && <section className="card"><p role="alert" className="error">병동 관리자만 설정을 볼 수 있어요.</p>
+      <div className="actions"><Link className="button secondary" to={wardPath(wardId, 'home')}>병동 홈으로</Link></div></section>}
     {ready && <>
       <section className={`card settings-progress${ready.ready ? '' : ' settings-progress-blocked'}`} aria-label="근무표 만들 준비">
         <div className="settings-progress-head"><h2>근무표 만들 준비</h2><strong>{ready.totalCount}개 중 {ready.completedCount}개 완료</strong></div>
@@ -64,11 +67,11 @@ export function WardSettingsPage({ wardId }: { wardId: string }) {
         </Link>
       </li>)}</ul>
     </>}
-    <section className="card" aria-label="설정 화면">
+    {load.status !== 'forbidden' && <section className="card" aria-label="설정 화면">
       <h2>설정 화면</h2>
       <ul className="more-list settings-screens">{SCREENS.map(([section, label, hint]) => <li key={section}>
         <Link to={wardPath(wardId, section)}><span className="settings-row-copy"><span>{label}</span><span className="notice">{hint}</span></span>{chevron}</Link>
       </li>)}</ul>
-    </section>
+    </section>}
   </main>
 }

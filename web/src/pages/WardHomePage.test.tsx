@@ -2,7 +2,7 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { setupApp } from '../test/harness'
 import { json, USER_A } from '../test/fakeAuthServer'
 import { WARD_1 } from '../test/fakeInvitationBackend'
-import { localDate } from '../roster/calendar'
+import { deadlineText, localDate } from '../roster/calendar'
 import { moveMonth } from '../roster/PublishedRosterStore'
 import { weekOf } from './WardHomePage'
 
@@ -69,6 +69,8 @@ it('shows an admin the month cards, to-dos and today’s headcount with links in
   const nextCard = screen.getByRole('region', { name: `${Number(next.slice(5))}월 근무표` })
   expect(nextCard).toHaveTextContent('시작 전')
   expect(nextCard).toHaveTextContent('제출 1/2명')
+  // Same last-minute wording as the off-request screen ("… 23:59"), not the deadline instant itself.
+  expect(nextCard).toHaveTextContent(`희망 오프 마감 ${deadlineText(`${next}-20T00:00:00Z`)}`)
   expect(within(nextCard).getByRole('link', { name: '근무표 만들기' })).toHaveAttribute('href', `${home}/draft-roster?month=${next}`)
   const todo = screen.getByRole('region', { name: '할 일' })
   expect(within(todo).getByRole('link', { name: /대기 중인 초대\s*1/ })).toHaveAttribute('href', `${home}/invitations`)
