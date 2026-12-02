@@ -24,7 +24,7 @@ const ICONS: Record<WardSection, string> = {
 export function sectionOf(pathname: string): WardSection {
   const rest = pathname.split('/').slice(3)[0] ?? ''
   if (rest === '') return 'home'
-  if (rest === 'published-roster' || rest === 'draft-roster') return 'roster'
+  if (rest === 'published-roster' || rest === 'draft-roster' || rest === 'roster-check') return 'roster'
   if (rest === 'off-requests') return 'requests'
   if (rest === 'staff' || rest === 'invitations') return 'members'
   if (rest.endsWith('-settings') || rest === 'settings') return 'settings'

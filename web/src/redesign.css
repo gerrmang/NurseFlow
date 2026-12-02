@@ -216,3 +216,41 @@ button.staff-row:hover:not(:disabled) { background: #f7f8ff; }
   .desktop-ward-grid tbody tr:hover { background: #f3f4ff; }
   .desktop-ward-grid .shift-chip { min-width: 22px; min-height: 22px; font-size: 11px; }
 }
+
+/* 휴식일·근무시간 점검 */
+.check-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.check-header .page-subtitle { margin-top: 4px; }
+.check-month { flex-wrap: nowrap; }
+.check-tabs { max-width: 360px; margin: 0 0 16px; }
+.check-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.check-card-head h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.check-grid-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+.check-grid { border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+.check-grid th, .check-grid td { border-bottom: 1px solid #eef0f6; text-align: center; padding: 2px; }
+.check-grid thead th { position: sticky; top: 0; background: #f8f9fd; color: var(--muted); padding: 6px 2px; min-width: 30px; }
+.check-grid thead th span { display: block; color: var(--text); font-weight: 700; }
+.check-grid thead th small { font-size: 10px; }
+.check-grid th[scope='row'] { position: sticky; left: 0; z-index: 1; background: #fff; text-align: left; padding: 6px 12px; min-width: 130px; }
+.check-grid th[scope='row'] span { display: block; font-weight: 700; }
+.check-grid th[scope='row'] small { color: var(--muted); font-weight: 400; }
+.check-grid .wd-0, .check-grid .wd-6 { background: #fbfbff; }
+.check-grid thead .wd-0 small { color: var(--error); } .check-grid thead .wd-6 small { color: var(--info); }
+.check-grid td.dirty { background: #fff7e0; }
+button.check-cell { min-height: 30px; min-width: 28px; width: 100%; padding: 2px; border: 0; border-radius: 6px; background: transparent; color: var(--border-strong); box-shadow: none; font-size: 12px; }
+button.check-cell:hover:not(:disabled) { background: var(--brand-soft); }
+button.check-cell:disabled { background: transparent; color: var(--border-strong); }
+.check-total { font-weight: 700; padding: 0 10px !important; }
+.check-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 4px; }
+.check-stats .card { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.check-stats span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.check-stats strong { font-size: 24px; line-height: 32px; }
+.check-stats small { color: var(--muted); }
+.stat-warn { color: #b45309; } .stat-info { color: var(--brand); }
+.hour-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.hour-table th, .hour-table td { padding: 10px 12px; border-bottom: 1px solid #eef0f6; text-align: left; white-space: nowrap; }
+.hour-table thead th { background: #f8f9fd; color: var(--muted); font-size: 12px; }
+.hour-table tbody tr:hover { background: #fafaff; }
+.hour-bar { display: inline-block; width: 64px; height: 6px; margin-right: 8px; border-radius: 999px; background: #eceef5; vertical-align: middle; overflow: hidden; }
+.hour-bar > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #6366f1, #8b5cf6); }
+.badge.hour-shortfall { background: #fff4db; color: #9a5b00; } .badge.hour-met { background: #e7f8ef; color: #0f7a46; } .badge.hour-over { background: var(--brand-soft); color: var(--brand-deep); }
+.ward-shell .ward-more { max-width: 760px; }

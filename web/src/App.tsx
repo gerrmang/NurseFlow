@@ -13,6 +13,7 @@ import { StaffAdminPage } from './pages/StaffAdminPage'
 import { OffRequestsPage } from './pages/OffRequestsPage'
 import { WardSettingsPage } from './pages/WardSettingsPage'
 import { DraftRosterPage } from './pages/DraftRosterPage'
+import { RosterCheckPage } from './pages/RosterCheckPage'
 import { INVITE_PATH } from './invite/inviteLink'
 import { useSessionState } from './session/SessionContext'
 import { CALLBACK_PATH, type SessionUser } from './session/SessionManager'
@@ -46,6 +47,7 @@ export function AppRoutes() {
         <Route path="/wards/:wardId/night-settings" element={<NightSettingsRoute />} />
         <Route path="/wards/:wardId/draft-roster" element={<DraftRosterRoute />} />
         <Route path="/wards/:wardId/published-roster" element={<PublishedRosterRoute />} />
+        <Route path="/wards/:wardId/roster-check" element={<RosterCheckRoute />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </>
@@ -71,6 +73,11 @@ function NightSettingsRoute() { return <SettingsEntry panel="night-settings" /> 
 function DraftRosterRoute() {
   const { wardId = '' } = useParams()
   return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><DraftRosterPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
+}
+
+function RosterCheckRoute() {
+  const { wardId = '' } = useParams()
+  return <RequireSession>{(user, epoch) => <WardShell wardId={wardId}><RosterCheckPage key={`${user.userId}:${epoch}:${wardId}`} wardId={wardId} /></WardShell>}</RequireSession>
 }
 
 function PublishedRosterRoute() {

@@ -137,6 +137,7 @@ function HomeHero({ wardId, ward, admin, today }: { wardId: string; ward: WardMe
       {admin ? <>
         <Link className="button" to={`${wardPath(wardId, 'draft-roster')}?${new URLSearchParams({ month: nextMonth })}`}>{monthNumber(nextMonth)}월 근무표 만들기</Link>
         <Link className="button ghost" to={wardPath(wardId, 'off-requests')}>희망 오프 취합</Link>
+        <Link className="button ghost" to={`${wardPath(wardId, 'roster-check')}?${new URLSearchParams({ month: today.slice(0, 7) })}`}>휴식일·근무시간 점검</Link>
         <Link className="button ghost" to={wardPath(wardId, 'staff')}>구성원 관리</Link>
       </> : <>
         <Link className="button" to={wardPath(wardId, 'published-roster')}>내 근무표 보기</Link>
