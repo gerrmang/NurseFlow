@@ -13,7 +13,9 @@ export const nurses = teams.flatMap((team, teamIndex) => teamStages.map((stage, 
   const letter = 'ABC'[teamIndex];
   return {
     displayName: `가상 간호사 ${letter}${index + 1}`,
-    team, stage, teamOrder: index + 1, seniorEligible: index < 5, rank: rankForStage(stage),
+    // Four seniors a team: a senior slot on every D·E·N of a 31-day month is 93 senior days, more than three
+    // seniors can work under the five-day consecutive limit (26 days each).
+    team, stage, teamOrder: index + 1, seniorEligible: index < 4, rank: rankForStage(stage),
     // Dates are fixed fictional history; explicit stageOverride keeps the demo stable over time.
     careerStartedOn: `${2025 - stage * 2}-${String(index + 1).padStart(2, '0')}`,
   };
