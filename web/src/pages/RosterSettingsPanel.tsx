@@ -42,7 +42,7 @@ export function RosterSettingsPanel({ panel, wardId, month, onClose, onNavigate,
     'holiday-settings': <HolidaySettingsPage wardId={wardId} />, 'night-settings': <NightSettingsPage wardId={wardId} />, 'off-requests': <OffRequestsPage wardId={wardId} />,
   }
   const title = PANEL_TITLES[panel as SettingsPanel] ?? '근무표 설정'
-  return <dialog className="roster-settings-panel" ref={ref} aria-label={`${title} 설정`} onCancel={e => { e.preventDefault(); onClose() }}>
+  return <dialog className="roster-settings-panel" ref={ref} aria-label={`${title} 설정`} onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
     <header className="panel-toolbar">
       <div className="panel-toolbar-title"><span className="panel-eyebrow">{`${month.slice(0, 4)}년 ${Number(month.slice(5, 7))}월 근무표 설정`}</span><strong>{title}</strong></div>
       <button type="button" className="panel-close" onClick={onClose} aria-label="설정 닫기">닫기</button>
