@@ -10,7 +10,7 @@ import { koreanDay, localDate, nextShift, shiftTime } from '../roster/calendar'
 import { moveMonth } from '../roster/PublishedRosterStore'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftChip } from '../ui/ShiftChip'
-import { WardNav, wardPath } from '../ui/WardNav'
+import { wardPath } from '../ui/WardNav'
 
 /** Settled value of one home card; a failed card never hides the others. */
 type Part<T> = { ok: true; value: T } | { ok: false; code: string }
@@ -99,7 +99,7 @@ export function WardHomePage({ wardId }: { wardId: string }) {
   const today = localDate(now)
 
   return (
-    <div className="ward-shell">
+    <>
       <main className="page ward-home">
         <header className="ward-home-header">
           <Link to="/wards" className="ward-switch" aria-label="병동 바꾸기">
@@ -122,8 +122,7 @@ export function WardHomePage({ wardId }: { wardId: string }) {
         {state.status === 'ready' && state.nurse && <NurseCards wardId={wardId} calendar={state.nurse.calendar} today={today} now={now} />}
         {state.status === 'ready' && state.admin && <AdminCards wardId={wardId} home={state.admin} today={today} />}
       </main>
-      <WardNav wardId={wardId} current="home" />
-    </div>
+    </>
   )
 }
 

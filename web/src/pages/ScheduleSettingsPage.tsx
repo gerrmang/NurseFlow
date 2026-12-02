@@ -1,3 +1,4 @@
+import { SettingsNav } from '../ui/SettingsNav'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 import { ReturnToDraft } from '../ui/ReturnToDraft'
@@ -7,7 +8,6 @@ import { ScheduleSettingsStore, type SettingsData } from '../schedule/ScheduleSe
 import { compareInstants, localTime, toInstant } from '../schedule/timeZone'
 import { useSessionManager } from '../session/SessionContext'
 import { monthDates } from '../roster/calendar'
-import { Brand } from '../ui/Brand'
 import { ShiftCatalog, DemandSummary } from '../schedule/ScheduleViews'
 import { autoRecognized, defaultFor, durationMinutes, hoursLabel, missingDefaults, spansMidnight } from '../schedule/shiftDefaults'
 import '../schedule/schedule-settings.css'
@@ -36,8 +36,8 @@ export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
   const data = state.data
   const locked = state.loading || state.busy || state.stale || state.uncertain || state.forbidden || confirmation !== null
   return <main className="page settings-page">
-    <aside className="settings-sidebar" aria-label="병동 메뉴"><Brand /><Link className="settings-ward" to="/wards"><strong>{data?.wardName ?? '내 병동'}</strong><span>병동 선택 ▾</span></Link><span className="settings-current">설정</span></aside>
     <div className="settings-main">
+      <SettingsNav wardId={wardId} />
     <ReturnToDraft wardId={wardId} />
     <header className="toolbar"><div><h1>근무 설정</h1><p className="settings-subtitle">{data?.wardName ?? '병동'} · 근무 유형과 편성 기준</p></div><div className="actions"><Link to="/wards">내 병동</Link><button className="secondary" disabled={state.loading || state.busy || confirmation !== null} onClick={() => void store.reload()}>새로고침</button></div></header>
     <p className="notice">입력한 설정은 서버가 검증해요. 변경 후 초안 재검증이 필요할 수 있고, 공개본은 재확정 전까지 유지돼요.</p>

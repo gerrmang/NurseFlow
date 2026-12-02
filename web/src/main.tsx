@@ -10,6 +10,7 @@ import { SessionProvider } from './session/SessionContext'
 import { CALLBACK_PATH, SessionManager } from './session/SessionManager'
 import { createSessionLock } from './session/sessionLock'
 import { createLogoutChannel } from './session/logoutChannel'
+import '@fontsource-variable/noto-sans-kr'
 import './styles.css'
 
 const manager = new SessionManager({
