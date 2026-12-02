@@ -4,6 +4,7 @@ import type { WardMembership } from '../api/types'
 import { useSessionManager, useSessionState } from '../session/SessionContext'
 import { rememberWard } from './lastWard'
 import { Brand } from './Brand'
+import { DEMO_WRITE_BLOCKED_EVENT, demoRole } from '../demo/demoMode'
 
 export type WardSection = 'home' | 'roster' | 'requests' | 'members' | 'settings' | 'more'
 
@@ -87,6 +88,17 @@ export function WardShell({ wardId, children }: { wardId: string; children: Reac
     }, () => undefined)
     return () => { active = false }
   }, [manager, wardId, userId])
+  const [writeBlocked, setWriteBlocked] = useState(false)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const show = () => {
+      setWriteBlocked(true)
+      clearTimeout(timer)
+      timer = setTimeout(() => setWriteBlocked(false), 4000)
+    }
+    window.addEventListener(DEMO_WRITE_BLOCKED_EVENT, show)
+    return () => { window.removeEventListener(DEMO_WRITE_BLOCKED_EVENT, show); clearTimeout(timer) }
+  }, [])
   const current = sectionOf(pathname)
   const admin = ward?.roles.includes('WARD_ADMIN') ?? false
   const items = wardMenu(wardId, admin)
@@ -125,12 +137,14 @@ export function WardShell({ wardId, children }: { wardId: string; children: Reac
             <strong>{SECTION_TITLES[current]}</strong>
           </div>
           <div className="shell-topbar-tools">
+            {demoRole() && <span className="shell-demo" title="서버 없이 가상 병동 자료로 보여 주는 화면이에요">데모 모드 · 저장되지 않아요</span>}
             <span className="shell-today">{todayLabel(now)}</span>
             <span className={`shell-role${admin ? ' shell-role-admin' : ''}`}>{admin ? '관리자' : '간호사'}</span>
             <span className="shell-avatar shell-avatar-sm" aria-hidden="true">{initial}</span>
           </div>
         </header>
         <div className="shell-content">{children}</div>
+        {writeBlocked && <p role="status" className="shell-demo-toast">데모 모드라 저장되지 않았어요. 실제 병동 계정으로 로그인하면 저장할 수 있어요.</p>}
       </div>
     </WardContext.Provider>
   )

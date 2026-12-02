@@ -22,6 +22,10 @@ export function errorMessage(code: string, status = 0): string {
       return '웹 로그인 설정이 아직 완료되지 않았어요. 운영자에게 문의해 주세요.'
     case 'WEB_CLIENT_REQUIRED':
       return '접속 주소 설정이 올바르지 않아요. 운영자에게 웹 주소와 프록시 설정 확인을 요청해 주세요.'
+    case 'DEMO_READ_ONLY':
+      return '데모 모드에서는 바꾼 내용이 저장되지 않아요. 실제 병동 계정으로 로그인하면 저장할 수 있어요.'
+    case 'DEMO_NOT_RECORDED':
+      return '데모 모드에서는 이 화면의 자료가 준비되어 있지 않아요.'
     case 'PASSWORD_LOGIN_UNAVAILABLE':
       return '아이디 로그인은 시연 서버에서만 쓸 수 있어요. 지금은 카카오로 로그인해 주세요.'
     case 'UNKNOWN_DEMO_ACCOUNT':

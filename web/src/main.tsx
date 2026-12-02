@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { createAuthApi } from './api/authApi'
-import { browserFetch } from './api/http'
+import { appFetch } from './demo/demoMode'
 import { AppRoutes } from './App'
 import { InviteProvider } from './invite/InviteContext'
 import { PendingInviteStore } from './invite/pendingInvite'
@@ -15,9 +15,9 @@ import './styles.css'
 import './redesign.css'
 
 const manager = new SessionManager({
-  auth: createAuthApi(browserFetch),
+  auth: createAuthApi(appFetch),
   lock: createSessionLock(typeof navigator !== 'undefined' ? navigator.locks : undefined),
-  fetch: browserFetch,
+  fetch: appFetch,
   origin: window.location.origin,
   redirect: (url) => window.location.assign(url),
   logoutChannel: createLogoutChannel(),

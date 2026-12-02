@@ -156,6 +156,10 @@ React + TypeScript + Vite로 만든 SPA입니다. 현재 범위는 Kakao 로그�
    - 포트는 `strictPort`로 고정했습니다. 5173이 이미 쓰이고 있으면 다른 포트로 바꾸지 않고 실패합니다. Redirect URI가 포트까지 정확히 같아야 하기 때문입니다.
    - 백엔드 주소를 바꿔야 할 때만 `.env.example`을 참고해 `VITE_DEV_API_TARGET`을 지정합니다.
 
+### 서버 없이 둘러보기 (데모 모드)
+
+백엔드 없이 `npm run dev`만 띄워도 로그인 화면이 뜹니다. 시작할 때 세션 복원 요청이 서버 없이 실패하면(프록시 502, 정적 호스팅의 404 등 JSON이 아닌 응답이나 연결 실패) 로그아웃 상태로 보고 로그인 화면을 보여 줍니다. 서버가 JSON으로 답한 오류는 그대로 보여 줍니다. 로그인 화면의 **시연 계정으로 바로 둘러보기**는 `src/demo/`의 녹화 자료로 응답하는 데모 모드를 켭니다(탭의 sessionStorage `nurseflow.demo-role`). 쓰기 요청은 모두 거절하고, 로그아웃하면 데모 모드가 꺼집니다. 녹화 방법은 `scripts/demo/README.md`를 봅니다. 저장소 루트의 `vercel.json`이 Vercel에서 `web/`을 빌드하고 화면 경로를 `index.html`로 돌립니다.
+
 ### 검사 명령 (CI의 `Web checks`와 같음)
 
 ```bash

@@ -24,7 +24,13 @@ macOS/Linux에서는 JDK 21로 `backend/gradlew bootJar`를 실행한 뒤 다음
 node scripts/demo/local.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar
 ```
 
-## 웹에서 관리자·간호사 화면 보기
+## 서버 없이 웹만으로 둘러보기 (데모 모드)
+
+`cd web && npm run dev`만 실행하고 `http://localhost:5173` 로그인 화면의 **시연 계정으로 바로 둘러보기**에서 `병동 관리자` 또는 `간호사 A2`를 누르면 된다(아이디 `admin`·`a2`와 아무 비밀번호도 같다). Vercel 미리보기에서도 같다. 화면은 `web/src/demo/demo-data.json`에 녹화해 둔 이 시연 런타임의 응답(가상 병동 B6, 2026년 12월 공개 근무표, 2027년 1월 자동배치 초안·희망 오프)으로 그려지고, 상단에 `데모 모드 · 저장되지 않아요`가 보인다. 저장·자동배치·확정 같은 쓰기는 모두 막히고 "저장되지 않았어요" 안내가 뜬다. 녹화한 달이 고정이라 다른 달은 빈 화면이나 "자료가 준비되어 있지 않아요"로 보인다.
+
+자료를 다시 녹화하려면 백엔드 jar를 만든 뒤 저장소 루트에서 `node scripts/demo/record-web-demo.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar`를 실행한다(Playwright 필요). 이번 달을 공개하고 다음 달을 자동배치 초안으로 만든 다음, 관리자·간호사 A2로 화면을 돌며 GET 응답만 저장한다. 토큰은 저장하지 않는다.
+
+## 웹에서 관리자·간호사 화면 보기 (시연 서버 연결)
 
 시연 서버를 켠 채로 다른 터미널에서:
 
@@ -34,7 +40,7 @@ VITE_DEV_API_TARGET=http://127.0.0.1:18096 npm run dev
 # PowerShell: $env:VITE_DEV_API_TARGET="http://127.0.0.1:18096"; npm run dev
 ```
 
-`http://localhost:5173` 로그인 화면에서 **아이디 `admin`(관리자) 또는 `nurse-a2`·`nurse-b2`·`nurse-c2`(간호사)와 아무 비밀번호**로 바로 들어갈 수 있다. 아이디 로그인은 이 가상 공급자에서만 동작하고 실제 Kakao 설정에서는 안내 문구만 보인다. `카카오로 시작하기`를 누르면 Kakao 대신 **NurseFlow 가상 로그인** 페이지가 열린다. `가상 병동 관리자`를 고르면 관리자 화면, `가상 간호사 A2`·`B2`·`C2`를 고르면 그 간호사의 화면으로 들어간다. 웹은 실제 로그인과 같은 경로(서버의 state·nonce·브라우저 결속 쿠키, 콜백 코드 교환)를 그대로 쓰며, 시연 런타임이 Kakao의 authorize·token 주소만 루프백 가상 공급자로 바꾼다. 서버 인증 우회 코드는 없다. 이 가상 로그인은 이 로컬 런타임 안에서만 동작하고 Android 앱·실제 Kakao 계정과는 무관하다.
+`http://localhost:5173` 로그인 화면에서 `카카오로 시작하기`를 누르면 Kakao 대신 **NurseFlow 가상 로그인** 페이지가 열린다. `가상 병동 관리자`를 고르면 관리자 화면, `가상 간호사 A2`·`B2`·`C2`를 고르면 그 간호사의 화면으로 들어간다. 웹은 실제 로그인과 같은 경로(서버의 state·nonce·브라우저 결속 쿠키, 콜백 코드 교환)를 그대로 쓰며, 시연 런타임이 Kakao의 authorize·token 주소만 루프백 가상 공급자로 바꾼다. 서버 인증 우회 코드는 없다. 이 가상 로그인은 이 로컬 런타임 안에서만 동작하고 Android 앱·실제 Kakao 계정과는 무관하다.
 
 ## 생성 결과
 

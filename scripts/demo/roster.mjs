@@ -22,11 +22,12 @@ function daysOf(month) {
  * enforces every hard rule; unfilled slots are acknowledged the same way an admin does on screen.
  * Already published months are left alone, so a rerun only reads.
  */
-export async function publishDemoRoster(api, wardId, month = currentMonth()) {
+export async function publishDemoRoster(api, wardId, month = currentMonth(), { publish = true } = {}) {
   const get = async path => api('GET', `/api/v1${path}`);
   const root = `/wards/${wardId}`;
   const existing = (await get(`${root}/rosters?month=${month}`)).data.items;
   if (existing.some(r => r.status === 'PUBLISHED')) return { month, published: true, created: false };
+  if (!publish && existing.some(r => r.status === 'DRAFT')) return { month, published: false, created: false };
   let rosterId = existing.find(r => r.status === 'DRAFT')?.rosterId;
   if (!rosterId) {
     rosterId = (await api('POST', `/api/v1${root}/rosters`, { month }, { 'Idempotency-Key': randomUUID() })).data.rosterId;
@@ -58,6 +59,7 @@ export async function publishDemoRoster(api, wardId, month = currentMonth()) {
     job = (await get(`/generation-jobs/${job.jobId}`)).data;
   }
   requireDemo(job.status === 'COMPLETED' || job.status === 'PARTIAL', `자동 배치가 끝나지 않았습니다 (${job.status}).`);
+  if (!publish) return { month, published: false, created: true };
   const check = (await get(`/rosters/${rosterId}/confirmation-check`)).data;
   requireDemo(check.confirmable, '자동 배치 결과에 필수 규칙 위반이 있어 시연 근무표를 공개하지 못했습니다.');
   roster = await get(`/rosters/${rosterId}`);
