@@ -32,7 +32,16 @@ it('shows how ready the ward is and links every item to the screen that sets it'
 })
 
 it('still lists the settings screens when readiness cannot be read', async () => {
+  setup(() => json(503, { code: 'SERVICE_UNAVAILABLE' }))
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+  expect(within(screen.getByRole('region', { name: '설정 화면' })).getByRole('link', { name: /Night 설정/ })).toHaveAttribute('href', `${home}/night-settings`)
+})
+
+it('shows a nurse no admin screens, only the way back to the ward', async () => {
   setup(() => json(403, { code: 'WARD_ADMIN_REQUIRED' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('병동 관리자만')
-  expect(within(screen.getByRole('region', { name: '설정 화면' })).getByRole('link', { name: /Night 설정/ })).toHaveAttribute('href', `${home}/night-settings`)
+  expect(screen.getByRole('link', { name: '병동 홈으로' })).toHaveAttribute('href', home)
+  expect(screen.queryByRole('region', { name: '설정 화면' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
 })
