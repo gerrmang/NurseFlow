@@ -46,11 +46,13 @@ function absenceDates(absence: GridAbsence, timeZone: string): string[] {
  * server, which decides whether it is allowed. Coverage rows on top count placed / required per shift and date.
  * `base` is the published roster: cells that differ from it are marked, so the admin sees what re-confirming changes.
  */
-export function RosterGrid({ slots, base, nurses, teams, absences, timeZone, month, editable, busy, onSetCell, onOpenSlot, editHint }: {
+export function RosterGrid({ slots, base, nurses, teams, nurseTeams = {}, absences, timeZone, month, editable, busy, onSetCell, onOpenSlot, editHint }: {
   slots: readonly Slot[]
   base: readonly Slot[] | null
   nurses: readonly GridNurse[]
   teams: Record<string, string>
+  /** nurseId → own team from the staff list; falls back to the team they work for this month. */
+  nurseTeams?: Record<string, string | null>
   absences: readonly GridAbsence[]
   timeZone: string
   month: string
@@ -97,7 +99,7 @@ export function RosterGrid({ slots, base, nurses, teams, absences, timeZone, mon
   }, [slots])
   const shortDates = useMemo(() => new Set(dates.filter(d => codes.some(c => { const v = coverage.get(`${c}|${d}`); return !!v && v.assigned < v.required }))), [dates, codes, coverage])
   const shortCount = useMemo(() => [...coverage.values()].reduce((n, c) => n + c.required - c.assigned, 0), [coverage])
-  const nurseTeam = useMemo(() => new Map(nurses.map(n => [n.nurseId, homeTeam(slots, n.nurseId) ?? (base ? homeTeam(base, n.nurseId) : null)])), [nurses, slots, base])
+  const nurseTeam = useMemo(() => new Map(nurses.map(n => [n.nurseId, n.nurseId in nurseTeams ? nurseTeams[n.nurseId]! : homeTeam(slots, n.nurseId) ?? (base ? homeTeam(base, n.nurseId) : null)])), [nurses, slots, base, nurseTeams])
   const teamIds = useMemo(() => [...new Set([...nurseTeam.values()].filter((t): t is string => !!t))].sort((a, b) => (teams[a] ?? '').localeCompare(teams[b] ?? '', 'ko')), [nurseTeam, teams])
 
   const rows = nurses.filter(n => (n.eligible || slots.some(s => s.assignment?.nurseId === n.nurseId))

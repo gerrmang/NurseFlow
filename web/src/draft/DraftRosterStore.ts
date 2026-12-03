@@ -20,6 +20,8 @@ export interface DraftState {
   nurses: Eligibility['items']
   /** teamId → name, for telling apart same-time slots of different teams. */
   teams: Record<string, string>
+  /** nurseId → the nurse's own team from the staff list (null: no team); empty when the list could not be read. */
+  nurseTeams: Record<string, string | null>
   pendingStart: PendingStart | null
   demoMode: boolean
   job: GenerationJob | null
@@ -121,7 +123,7 @@ export class DraftRosterStore {
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
       month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false, publishedRosterId: null,
-      nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
+      nurses: [], teams: {}, nurseTeams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
     }
   }
@@ -189,7 +191,7 @@ export class DraftRosterStore {
       const ward = items.find(item => item.wardId === this.wardId)
       if (!ward) throw new ApiError(404, 'WARD_NOT_FOUND')
       if (!ward.roles.includes('WARD_ADMIN')) throw new ApiError(403, 'WARD_ADMIN_REQUIRED')
-      const [summaries, eligibility, teams] = await Promise.all([this.api.rosters(month), this.api.eligibility(), this.api.teams()])
+      const [summaries, eligibility, teams, nurseTeams] = await Promise.all([this.api.rosters(month), this.api.eligibility(), this.api.teams(), this.api.staffTeams().catch(() => ({}))])
       if (!this.current(ticket)) return false
       const draft = summaries.find(item => item.status === 'DRAFT' && item.month === month)
       const roster = draft ? await this.api.roster(draft.rosterId) : null
@@ -198,7 +200,7 @@ export class DraftRosterStore {
       const selected = roster?.value.slots.some(s => s.slotId === this.state.selectedSlotId) ? this.state.selectedSlotId : null
       this.patch({
         ward, roster, noDraft: !roster, publishedExists: summaries.some(item => item.status === 'PUBLISHED'), publishedRosterId: summaries.find(item => item.status === 'PUBLISHED')?.rosterId ?? null,
-        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), demoMode: eligibility.demoMode, loading: false, selectedSlotId: selected, candidates: null,
+        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), nurseTeams, demoMode: eligibility.demoMode, loading: false, selectedSlotId: selected, candidates: null,
       })
       if (selected) void this.loadCandidates(selected)
       return true
@@ -436,22 +438,16 @@ export class DraftRosterStore {
     } else if (!(this.state.noDraft && this.state.publishedExists)) return Promise.resolve(false)
     const name = this.state.nurses.find(n => n.nurseId === nurseId)?.displayName ?? '간호사'
     return this.write(`cell:${nurseId}:${date}:${code ?? 'OFF'}:${roster?.etag ?? 'new'}`, '근무 변경', async key => {
-      let working = roster ?? await this.api.createRoster(this.state.month, key)
+      const working = roster ?? await this.api.createRoster(this.state.month, key)
       const current = nurseSlot(working.value)
       if ((current?.shiftCode ?? null) === code) return `${name}의 근무는 이미 ${code ?? 'OFF'}예요.`
-      const target = code === null ? null : pickOpenSlot(working.value.slots, date, code, current?.teamId ?? homeTeam(working.value.slots, nurseId))
+      // The nurse's own team from the staff list; only without one, the team they work for this month.
+      const team = nurseId in this.state.nurseTeams ? this.state.nurseTeams[nurseId]! : current?.teamId ?? homeTeam(working.value.slots, nurseId)
+      const target = code === null ? null : pickOpenSlot(working.value.slots, date, code, team)
       if (code !== null && !target) throw new ApiError(409, 'NO_OPEN_SLOT')
-      let etag = working.etag
-      if (current) etag = await this.api.unassign(working.value.rosterId, current.slotId, etag)
-      if (target) {
-        try {
-          working = await this.api.assign(working.value.rosterId, target.slotId, nurseId, true, etag, roster ? key : this.key())
-        } catch (error) {
-          // Refused by a rule: put the nurse back where they were, then report why.
-          if (current?.assignment) await this.api.assign(working.value.rosterId, current.slotId, nurseId, current.assignment.locked, etag, this.key()).catch(() => undefined)
-          throw error
-        }
-      }
+      // A move releases the old slot and places in one server transaction: a refused move keeps the old shift.
+      if (target) await this.api.assign(working.value.rosterId, target.slotId, nurseId, true, working.etag, roster ? key : this.key(), current?.slotId)
+      else if (current) await this.api.unassign(working.value.rosterId, current.slotId, working.etag)
       return `${name} ${Number(date.slice(8, 10))}일을 ${code ?? 'OFF'}(으)로 바꿨어요. 다시 확정하기 전까지 간호사에게는 공개본이 보여요.`
     })
   }

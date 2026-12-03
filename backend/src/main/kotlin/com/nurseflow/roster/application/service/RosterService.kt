@@ -350,8 +350,17 @@ class RosterService(
         replayView(idempotencyKey, action, payload)?.let { return it }
         checkRevision(roster, ifMatch)
         ensureDraft(roster)
-        val slot = repo.slots(roster.id).firstOrNull { it.id == slotId }
+        val slots = repo.slots(roster.id)
+        val slot = slots.firstOrNull { it.id == slotId }
             ?: throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
+        // A move: the nurse's own slot that day is released in this transaction, so a refused placement keeps it.
+        input.moveFromSlotId?.let { fromId ->
+            val from = slots.firstOrNull { it.id == fromId }
+            if (from == null || fromId == slotId || from.nurseId != input.nurseId || from.date != slot.date) {
+                throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
+            }
+            repo.unassignSlot(fromId, roster.id)
+        }
         val violations = candidateViolations(roster, slot, input.nurseId)
         if (violations.isNotEmpty()) {
             throw BusinessException(ErrorCode.RULE_VIOLATION, ruleViolations = violations)

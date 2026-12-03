@@ -157,7 +157,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
       {showPrepare && !publishedHere && !state.publishedExists && <PrepareCard state={reviewState} wardId={wardId} month={state.month} revising={false}
         disabled={locked || state.conflict || review.holding} onCreate={() => void store.createDraft()} />}
       {showPrepare && !publishedHere && !state.publishedExists && <PendingOffRequestsCard off={off} wardId={wardId} month={state.month} disabled={locked} />}
-      {publishedOnly && published.value && <RosterGrid key={`published-${state.month}`} slots={published.value.slots} base={null} nurses={state.nurses} teams={state.teams} absences={absences}
+      {publishedOnly && published.value && <RosterGrid key={`published-${state.month}`} slots={published.value.slots} base={null} nurses={state.nurses} teams={state.teams} nurseTeams={state.nurseTeams} absences={absences}
         timeZone={published.value.timeZone} month={state.month} editable={!locked && !state.conflict} busy={locked}
         onSetCell={setCell} onOpenSlot={() => undefined} editHint="칸을 고치면 수정 초안이 만들어지고, 다시 확정하기 전까지 간호사에게는 지금 공개본이 보여요" />}
       {publishedOnly && published.error && <p role="alert" className="error">공개 근무표를 불러오지 못했어요. 새로고침해 주세요.</p>}
@@ -307,7 +307,7 @@ function DraftContent({ wardId, state, store, review, locked, running, off, base
     {state.review.length > 0 && <Diagnostics title="자동배치 결과에서 확인할 내용" intro="배치는 끝났어요. 공개하기 전에 아래 날짜를 한 번 살펴봐 주세요." items={state.review} />}
     {review.failed.includes('check') && <p role="alert" className="error draft-banner">공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요.</p>}
     {roster.needsRevalidation && <p role="status" className="notice draft-banner">근무 설정·구성원·희망 오프가 바뀌어 배치를 다시 확인해야 해요.</p>}
-    <RosterGrid slots={slots} base={base} nurses={state.nurses} teams={state.teams} absences={absences} timeZone={roster.timeZone} month={roster.month}
+    <RosterGrid slots={slots} base={base} nurses={state.nurses} teams={state.teams} nurseTeams={state.nurseTeams} absences={absences} timeZone={roster.timeZone} month={roster.month}
       editable={!locked} busy={locked || running} onSetCell={onSetCell} onOpenSlot={id => store.selectSlot(id)} />
     {(selected || placed || problems.length > 0) && <div className="draft-workspace grid-below" id="roster-placement">
       <div className="draft-panel">

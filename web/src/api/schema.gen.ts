@@ -2546,6 +2546,13 @@ export interface components {
             nurseId: string;
             /** @default false */
             locked: boolean;
+            /**
+             * Format: uuid
+             * @description 근무표 그리드 편집(같은 날 D→E 등)용. 같은 간호사가 같은 날짜에 배정된 다른 슬롯 ID를 주면,
+             *     그 배정 해제와 이 슬롯 배정을 한 트랜잭션으로 처리한다. 새 배정이 규칙에 거절되면 기존 배정은 그대로 남는다.
+             *     슬롯이 없거나 다른 간호사·다른 날짜면 SLOT_NOT_FOUND.
+             */
+            moveFromSlotId?: string | null;
         };
         ConsecutiveWorkPolicyInput: {
             /** @example 5 */

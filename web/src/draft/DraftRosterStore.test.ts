@@ -308,8 +308,9 @@ describe('grid editing', () => {
     eSlot(server, `${MONTH}-01`, 's-e1'); place(server, 0, 'n-1')
     await store.reload()
     expect(await store.setCell('n-1', `${MONTH}-01`, 'E')).toBe(true)
-    expect(writes().map(w => `${w.method} ${w.path.replace(/^.*\/slots\//, '')}`)).toEqual(['DELETE s-1/assignment', 'PUT s-e1/assignment'])
-    expect(writes()[1]!.body).toEqual({ nurseId: 'n-1', locked: true })
+    // One request: the server releases s-1 and places on s-e1 together.
+    expect(writes().map(w => `${w.method} ${w.path.replace(/^.*\/slots\//, '')}`)).toEqual(['PUT s-e1/assignment'])
+    expect(writes()[0]!.body).toEqual({ nurseId: 'n-1', locked: true, moveFromSlotId: 's-1' })
     const slots = store.getSnapshot().roster!.value.slots
     expect(slots.find(s => s.slotId === 's-e1')!.assignment?.nurseId).toBe('n-1')
     expect(slots.find(s => s.slotId === 's-1')!.assignment).toBeNull()
@@ -329,15 +330,29 @@ describe('grid editing', () => {
     expect(writes().map(w => w.method)).toEqual(['DELETE'])
   })
 
-  it('puts the nurse back when the server refuses the new shift', async () => {
-    const { server, store } = setup()
+  it('keeps the old shift when the server refuses the new one', async () => {
+    const { server, store, writes } = setup()
     eSlot(server, `${MONTH}-01`, 's-e1'); place(server, 0, 'n-1')
     await store.reload()
     server.blocked['n-1'] = [{ code: 'NIGHT_REST', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.' }]
     expect(await store.setCell('n-1', `${MONTH}-01`, 'E')).toBe(false)
     expect(store.getSnapshot().violations[0]?.message).toContain('휴식')
-    // The PUT back is refused here too (same nurse is blocked), so only check the attempt order.
-    expect(server.requests.filter(r => r.method === 'PUT').map(r => r.path.replace(/^.*\/slots\//, ''))).toEqual(['s-e1/assignment', 's-1/assignment'])
+    // Nothing was released: no DELETE, and the reloaded draft still has the nurse on D.
+    expect(writes().map(w => w.method)).toEqual(['PUT'])
+    expect(store.getSnapshot().roster!.value.slots.find(s => s.slotId === 's-1')!.assignment?.nurseId).toBe('n-1')
+  })
+
+  it('picks an empty slot of the nurse\'s own team from the staff list, even with no shift yet this month', async () => {
+    const { server, store, writes } = setup()
+    eSlot(server, `${MONTH}-01`, 's-eb'); eSlot(server, `${MONTH}-01`, 's-ea')
+    server.roster!.slots.find(s => s.slotId === 's-eb')!.teamId = 't-b'
+    server.roster!.slots.find(s => s.slotId === 's-ea')!.teamId = 't-a'
+    server.bump()
+    server.staffTeams = { 'n-1': 't-a' }
+    await store.reload()
+    expect(store.getSnapshot().nurseTeams).toEqual({ 'n-1': 't-a' })
+    expect(await store.setCell('n-1', `${MONTH}-01`, 'E')).toBe(true)
+    expect(writes()[0]!.path).toMatch(/\/slots\/s-ea\/assignment$/)
   })
 
   it('opens a revision draft on the first edit of a published month, and drops it on discard', async () => {

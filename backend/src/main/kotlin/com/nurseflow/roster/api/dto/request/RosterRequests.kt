@@ -52,7 +52,8 @@ data class ApprovedAbsenceInput(
 
 data class ValidateAssignmentRequest(val slotId: UUID, val nurseId: UUID)
 
-data class AssignNurseRequest(val nurseId: UUID, val locked: Boolean = false)
+/** [moveFromSlotId]: the same nurse's slot on the same date, released in the same transaction (grid edit D→E). */
+data class AssignNurseRequest(val nurseId: UUID, val locked: Boolean = false, val moveFromSlotId: UUID? = null)
 
 /** A16: echo every diagnostic of the confirmation check. An empty body confirms only a roster with none. */
 data class ConfirmRosterRequest(

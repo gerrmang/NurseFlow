@@ -214,8 +214,16 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     if (!slot) return fail(404, 'SLOT_NOT_FOUND')
     const nurseId = String(input?.nurseId ?? '')
     if (!nurses().has(nurseId)) return fail(404, 'NURSE_NOT_FOUND')
+    // A grid move releases the nurse's own slot that day only if the new placement is allowed (one transaction).
+    const from = input?.moveFromSlotId ? slots.find(s => s.slotId === input.moveFromSlotId) : undefined
+    if (input?.moveFromSlotId && (!from || from.assignment?.nurseId !== nurseId || from.date !== slot.date || from === slot)) return fail(404, 'SLOT_NOT_FOUND')
+    const held = from?.assignment ?? null
+    if (from) { from.assignment = null; from.status = 'UNFILLED' }
     const violations = validate(ctx(), slot, nurseId, workMap(slots, slot.slotId))
-    if (violations.length) return fail(422, 'RULE_VIOLATION', { ruleViolations: violations })
+    if (violations.length) {
+      if (from) { from.assignment = held; from.status = 'FILLED' }
+      return fail(422, 'RULE_VIOLATION', { ruleViolations: violations })
+    }
     restDays = restDays.filter(r => !(r.nurseId === nurseId && r.date === slot.date && autoRests.has(restKey(r))))
     slot.assignment = { nurseId, displayName: nameOf(nurseId), locked: !!input?.locked }
     slot.status = 'FILLED'

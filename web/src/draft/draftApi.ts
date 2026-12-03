@@ -137,8 +137,12 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
     cancel: async (jobId: string, key: string) => checked<GenerationJob>(await fetch(`${job$(jobId)}/cancel`, init('POST', undefined, undefined, key)), job),
     validate: async (id: string, slotId: string, nurseId: string, etag: string) =>
       checked<Validation>(await fetch(`${roster$(id)}/assignments/validate`, init('POST', { slotId, nurseId }, etag)), validation),
-    assign: async (id: string, slotId: string, nurseId: string, locked: boolean, etag: string, key: string) =>
-      tagged<Roster>(await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('PUT', { nurseId, locked }, etag, key)), roster),
+    /** With moveFromSlotId (the same nurse's slot that day), the server releases it and places in one transaction. */
+    assign: async (id: string, slotId: string, nurseId: string, locked: boolean, etag: string, key: string, moveFromSlotId?: string) =>
+      tagged<Roster>(await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('PUT', { nurseId, locked, ...(moveFromSlotId ? { moveFromSlotId } : {}) }, etag, key)), roster),
+    /** Each nurse's team from the ward's staff list, to pick an empty slot of the nurse's own team first. */
+    staffTeams: async () => Object.fromEntries((await checked<{ items: S['StaffMember'][] }>(await fetch(`${ward}/staff?includeInactive=true`), v => object(v) && Array.isArray(v.items) && v.items.every(i => object(i) && text(i.nurseId, 64))))
+      .items.map(i => [i.nurseId, i.team?.teamId ?? null])) as Record<string, string | null>,
     /** Active and inactive shift types; the requirement template uses the active D/E/N ones. */
     shiftTypes: async () => (await checked<{ items: ShiftType[] }>(await fetch(`${ward}/shift-types`), v => object(v) && Array.isArray(v.items) && v.items.every(shiftType))).items,
     /** The month's ward and public holidays, to tell weekday from weekend/holiday demand. */
