@@ -19,7 +19,6 @@ export interface DraftState {
   /** teamId → name, for telling apart same-time slots of different teams. */
   teams: Record<string, string>
   pendingStart: PendingStart | null
-  demoMode: boolean
   job: GenerationJob | null
   selectedSlotId: string | null
   candidates: CandidateList | null
@@ -118,7 +117,7 @@ export class DraftRosterStore {
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
       month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
-      nurses: [], teams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
+      nurses: [], teams: {}, pendingStart: null, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
     }
   }
@@ -195,7 +194,7 @@ export class DraftRosterStore {
       const selected = roster?.value.slots.some(s => s.slotId === this.state.selectedSlotId) ? this.state.selectedSlotId : null
       this.patch({
         ward, roster, noDraft: !roster, publishedExists: summaries.some(item => item.status === 'PUBLISHED'),
-        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), demoMode: eligibility.demoMode, loading: false, selectedSlotId: selected, candidates: null,
+        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), loading: false, selectedSlotId: selected, candidates: null,
       })
       if (selected) void this.loadCandidates(selected)
       return true

@@ -7,7 +7,7 @@ import { ADMIN, MEMBER, NURSE_A, NURSE_B, POLICY, TEAM_A, TEAM_B, WARD_1 } from 
 
 function open(roles: ('WARD_ADMIN' | 'WARD_MEMBER')[] = ['WARD_ADMIN']) {
   const app = setupApp(`/wards/${WARD_1.wardId}/staff`, { configure: ({ server, backend }) => { server.signInAs(USER_A); backend.addMember(WARD_1.wardId, USER_A.userId, roles) } })
-  const data = { staff: structuredClone([NURSE_A, NURSE_B]), teams: [TEAM_A, TEAM_B], members: [ADMIN, MEMBER], demoMode: false, eligibilityFails: false }
+  const data = { staff: structuredClone([NURSE_A, NURSE_B]), teams: [TEAM_A, TEAM_B], members: [ADMIN, MEMBER], eligibilityFails: false }
   const writes = vi.fn().mockImplementation(async () => json(200, NURSE_A))
   const base = app.backend.fetch
   vi.spyOn(app.backend, 'fetch').mockImplementation(async (url, init) => {
@@ -18,7 +18,7 @@ function open(roles: ('WARD_ADMIN' | 'WARD_MEMBER')[] = ['WARD_ADMIN']) {
       if (path === '/staff?includeInactive=true') return json(200, { items: data.staff })
       if (path === '/members') return json(200, { items: data.members })
       if (path === '/career-policy') return json(200, POLICY)
-      if (path === '/roster-eligibility') return data.eligibilityFails ? json(503, { code: 'UNAVAILABLE' }) : json(200, { demoMode: data.demoMode, policyRevision: 0, items: [] })
+      if (path === '/roster-eligibility') return data.eligibilityFails ? json(503, { code: 'UNAVAILABLE' }) : json(200, { demoMode: false, policyRevision: 0, items: data.staff.map(item => ({ nurseId: item.nurseId, displayName: item.displayName, eligible: item.active, reason: item.active ? 'ELIGIBLE' : 'STAFF_INACTIVE' })) })
       if (path.endsWith('/work-pattern')) return json(200, { workPattern: 'GENERAL' })
       if (path.endsWith('/adjustments')) return json(200, { items: [{ adjustmentId: 'fictional-change', kind: 'STAGE_OVERRIDE', before: '2', after: '4', actorName: '가상 관리자', actorUserId: USER_A.userId, at: '2026-11-16T03:00:00Z' }] })
     }
@@ -34,36 +34,35 @@ it('describes team, order, stage, senior eligibility and account connection on s
   expect(row).toHaveAccessibleDescription(/가상 A팀 · 팀 안 순서 1 ·\s*편성 3단계\s*· 기록 활성\s*· 선임 자격 있음 계정 연결됨/)
   expect(screen.getByRole('button', { name: NURSE_B.displayName })).toHaveAccessibleDescription(/계정 미연결/)
 })
-it('labels server demo mode and replaces it after a successful refresh', async () => {
+it('counts every active nurse as a 자동배치 target, with or without an account, and says how to leave one out', async () => {
   const app = open()
-  app.data.demoMode = true
-  expect(await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
-  app.data.demoMode = false
+  // NURSE_B has no linked account; the server still places it.
+  expect(await screen.findByText(/자동배치 대상 2명 · 직접 등록한 간호사도 초대 수락 여부와 관계없이 배치돼요/)).toHaveTextContent(/간호사 기록을 비활성화/)
+  app.data.staff[1]!.active = false
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
-  expect(await screen.findByText(/일반 모드 · 초대를 수락한/)).toBeInTheDocument()
-  expect(screen.queryByText(/테스트 모드 · 계정이 연결되지 않은/)).not.toBeInTheDocument()
+  expect(await screen.findByText(/자동배치 대상 1명/)).toBeInTheDocument()
+  expect(screen.queryByText(/테스트 모드/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /테스트 모드/ })).not.toBeInTheDocument()
 })
-it('does not label a failed mode refresh as normal mode', async () => {
+it('does not guess the 자동배치 targets when the lookup fails, and recovers on refresh', async () => {
   const app = open()
-  app.data.demoMode = true
-  await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)
+  await screen.findByText(/자동배치 대상 2명/)
   app.data.eligibilityFails = true
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
-  await screen.findByText(/테스트 모드 확인 불가/)
-  expect(screen.queryByText(/일반 모드 · 초대를 수락한/)).not.toBeInTheDocument()
+  await screen.findByText(/자동배치 대상 확인 불가/)
+  expect(screen.queryByText(/자동배치 대상 2명/)).not.toBeInTheDocument()
   await app.user.click(screen.getByRole('button', { name: /^팀 설정/ })); await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
   expect(screen.getByRole('button', { name: '팀 추가' })).toBeEnabled()
   expect(screen.getByRole('button', { name: NURSE_A.displayName, hidden: true })).toBeInTheDocument()
   app.data.eligibilityFails = false
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
-  expect(await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
+  expect(await screen.findByText(/자동배치 대상 2명/)).toBeInTheDocument()
 })
-it('keeps management available when only mode lookup fails on entry', async () => {
+it('keeps management available when only the target lookup fails on entry', async () => {
   const app = open()
   app.data.eligibilityFails = true
-  await screen.findByText(/테스트 모드 확인 불가/)
+  await screen.findByText(/자동배치 대상 확인 불가/)
   expect(screen.getByRole('button', { name: NURSE_A.displayName })).toBeInTheDocument()
-  expect(screen.queryByText(/일반 모드 · 초대를 수락한/)).not.toBeInTheDocument()
   await app.user.click(screen.getByRole('button', { name: /^팀 설정/ })); await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
   expect(screen.getByRole('button', { name: '팀 추가' })).toBeEnabled()
 })

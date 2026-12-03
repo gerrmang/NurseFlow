@@ -287,26 +287,18 @@ class RosterJdbcRepository(
     // ── Nurses ──
 
     /**
-     * A record linked to an account is rostered only while that account is an active WARD_MEMBER and not an
-     * active admin (admins are never rostered; a deactivated member has no ward access). Membership and staff
-     * rules keep such records inactive; this predicate also covers data from before those rules, so candidates,
-     * manual and automatic assignment, confirmation and staffing counts agree. An unlinked fictional record
-     * requires the ward's explicit demo mode.
+     * An active nurse record the ward admin registered is rostered whether or not an account is linked to it, so
+     * staff who have not accepted an invitation still take part in automatic placement. A record linked to an
+     * account is rostered only while that account is an active WARD_MEMBER and not an active admin (admins are
+     * never rostered; a deactivated member has no ward access). Membership and staff rules keep such records
+     * inactive; this predicate also covers data from before those rules, so candidates, manual and automatic
+     * assignment, confirmation and staffing counts agree. To leave someone out, the admin deactivates the record.
      */
-    private val rosterable = """nurses.active=TRUE AND ((nurses.subject IS NULL AND EXISTS (
-        SELECT 1 FROM wards w WHERE w.ward_id=nurses.ward_id AND w.demo_mode=TRUE)) OR (
+    private val rosterable = """nurses.active=TRUE AND (nurses.subject IS NULL OR (
         EXISTS (SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
             AND m.role='WARD_MEMBER' AND m.active=TRUE)
         AND NOT EXISTS (SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
             AND m.role='WARD_ADMIN' AND m.active=TRUE)))"""
-
-    fun demoMode(wardId: UUID): Boolean? = jdbc.query(
-        "SELECT demo_mode FROM wards WHERE ward_id=?", { rs, _ -> rs.getBoolean(1) }, wardId,
-    ).firstOrNull()
-
-    fun setDemoMode(wardId: UUID, enabled: Boolean) {
-        jdbc.update("UPDATE wards SET demo_mode=? WHERE ward_id=?", enabled, wardId)
-    }
 
     fun maxConsecutiveWorkDays(wardId: UUID): Int? = jdbc.query(
         "SELECT max_consecutive_work_days FROM wards WHERE ward_id=?", { rs, _ -> rs.getInt(1) }, wardId,
