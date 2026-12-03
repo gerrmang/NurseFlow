@@ -148,7 +148,7 @@ export function LoginPage() {
 
           <details className="auth-demo" open>
             <summary>시연 계정으로 바로 둘러보기</summary>
-            <p>서버 없이 가상 병동(12월 공개 근무표, 1월 초안·희망 오프)을 둘러봐요. 데모 모드에서는 바꾼 내용이 저장되지 않아요.</p>
+            <p>서버 없이 가상 병동(12월 공개 근무표, 1월 초안·희망 오프)을 둘러봐요. 자동배치·칸 수정·설정 변경·희망 오프 신청을 직접 해 볼 수 있고, 바꾼 내용은 서버에 저장되지 않아 새로고침하면 처음 상태로 돌아가요.</p>
             <div className="auth-demo-list">
               {DEMO_ACCOUNTS.map(account => (
                 <button key={account.id} type="button" className="secondary" disabled={disabled} onClick={() => startDemo(`demo:${account.id}`, account.role)}>

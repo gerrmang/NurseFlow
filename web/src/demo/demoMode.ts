@@ -1,10 +1,13 @@
 import { API_BASE, browserFetch, type FetchLike } from '../api/http'
+import { createDemoWorld, type DemoWorld } from './demoWorld'
 
 /**
  * In-browser demo mode (who: anyone shown the product without a server; why: browse every screen
  * with fictional data). Responses were recorded from the local demo runtime (scripts/demo) into
- * demo-data.json, which holds fictional staff only and no tokens. Writes are refused, so nothing is
- * saved. Real logins never pass through here: the flag is only set by the demo buttons.
+ * demo-data.json, which holds fictional staff only and no tokens. On top of it a small in-memory ward
+ * (demoWorld.ts) answers the demo's core writes (칸 직접 배치, 자동배치, 공개, Night 전담·지원근무·필요 인원·연속근무
+ * 설정, 희망 오프 신청·결정) in the browser only; nothing reaches a server and a reload starts over. Other writes
+ * are refused. Real logins never pass through here: the flag is only set by the demo buttons.
  */
 export type DemoRole = 'admin' | 'nurse'
 
@@ -27,8 +30,13 @@ export interface DemoRecording {
 interface RecordedResponse { status: number; etag: string | null; body: unknown }
 
 /** The demo's progress, shared by both roles and kept in memory only: a reload starts over. */
-export interface DemoProgress { stage: number }
+export interface DemoProgress { stage: number; world?: DemoWorld | null }
 const progress: DemoProgress = { stage: 0 }
+
+function bodyOf(init?: RequestInit): unknown {
+  if (typeof init?.body !== 'string') return undefined
+  try { return JSON.parse(init.body) } catch { return undefined }
+}
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -64,9 +72,15 @@ export function createDemoResponder(load: () => Promise<DemoRecording>, store: S
   return async (input: string, init?: RequestInit): Promise<Response> => {
     const role = demoRole(store)
     if (!role) return json(401, { code: 'SESSION_EXPIRED' })
-    const recording = (await load()).roles[role]
+    const loaded = await load()
+    const recording = loaded.roles[role]
     const path = input.startsWith(API_BASE) ? input.slice(API_BASE.length) : input
     const method = (init?.method ?? 'GET').toUpperCase()
+    if (state.world === undefined) {
+      const admin = loaded.roles.admin?.stages[0], nurse = loaded.roles.nurse?.stages[0]
+      const prev = loaded.months.thisMonth
+      state.world = admin && nurse ? createDemoWorld(admin, nurse, loaded.months.nextMonth, prev) : null
+    }
 
     if (method === 'POST' && (path === '/auth/web/session/refresh' || path === '/auth/web/kakao/code')) {
       return json(200, {
@@ -78,6 +92,12 @@ export function createDemoResponder(load: () => Promise<DemoRecording>, store: S
     if (method === 'POST' && path === '/auth/web/logout') {
       leaveDemo(store)
       return json(204, null)
+    }
+    const live = state.world && !path.startsWith('/auth/') ? state.world.handle(role, method, path, bodyOf(init)) : null
+    if (live) {
+      if (method === 'POST' && /\/generation-jobs$/.test(path) && live.status < 300) state.stage = Math.max(state.stage, 1)
+      if (method === 'POST' && /\/confirm$/.test(path) && live.status < 300) state.stage = 2
+      return json(live.status, live.body, live.etag)
     }
     if (method !== 'GET') {
       const step = recording.transitions[`${method} ${path}`]

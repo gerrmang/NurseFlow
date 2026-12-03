@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest'
+import data from './demo-data.json'
+import { createDemoWorld, type Reply } from './demoWorld'
+import type { DemoRecording } from './demoMode'
+
+const recording = data as unknown as DemoRecording
+type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+function world() {
+  const admin = recording.roles.admin.stages[0]!, nurse = recording.roles.nurse.stages[0]!
+  const w = createDemoWorld(admin, nurse, recording.months.nextMonth, recording.months.thisMonth)
+  if (!w) throw new Error('world not built')
+  const ward = Object.keys(admin).find(k => k.startsWith('/wards/') && k.includes('/rosters?month='))!.split('/rosters?')[0]!
+  const rosterId = ((admin[`${ward}/rosters?month=${recording.months.nextMonth}`]!.body as Json).items[0] as Json).rosterId as string
+  const call = (method: string, path: string, body?: unknown, role: 'admin' | 'nurse' = 'admin'): Reply => {
+    const reply = w.handle(role, method, path, body)
+    if (!reply) throw new Error(`not handled: ${method} ${path}`)
+    return reply
+  }
+  const roster = () => call('GET', `/rosters/${rosterId}`).body as Json
+  const staff = (admin[`${ward}/staff`]!.body as Json).items as Json[]
+  const generateNow = () => { call('POST', `/rosters/${rosterId}/generation-jobs`, { preserveLockedAssignments: true }); return roster() }
+  return { w, ward, rosterId, call, roster, staff, generateNow }
+}
+
+function shape(roster: Json) {
+  const byNurse = new Map<string, string[]>()
+  for (const s of roster.slots as Json[]) if (s.assignment) byNurse.set(s.assignment.nurseId, [...(byNurse.get(s.assignment.nurseId) ?? []), s.shiftCode])
+  return byNurse
+}
+
+describe('demo world', () => {
+  it('auto-assigns a realistic month with no hard-rule violation', () => {
+    const { generateNow, call, rosterId } = world()
+    const roster = generateNow()
+    expect(roster.staffing.hardRuleViolations).toBe(0)
+    expect(roster.staffing.unfilled).toBeLessThanOrEqual(12)
+    const byNurse = shape(roster)
+    expect(byNurse.size).toBe(24)
+    for (const codes of byNurse.values()) {
+      expect(new Set(codes).size).toBeGreaterThanOrEqual(2) // nobody works a single shift kind all month
+      expect(codes.length).toBeGreaterThanOrEqual(18)
+    }
+    const check = call('GET', `/rosters/${rosterId}/confirmation-check`).body as Json
+    expect(check.blockingViolations).toEqual([])
+    expect(check.confirmable).toBe(true)
+  })
+
+  it('shows rule reasons for a manual placement and refuses a hard violation', () => {
+    const { generateNow, call, rosterId } = world()
+    const roster = generateNow()
+    const slot = (roster.slots as Json[]).find(s => s.assignment && s.shiftKind === 'DAY')!
+    const other = (roster.slots as Json[]).find(s => s.date === slot.date && s.assignment && s.assignment.nurseId !== slot.assignment.nurseId)!
+    const check = call('POST', `/rosters/${rosterId}/assignments/validate`, { slotId: slot.slotId, nurseId: other.assignment.nurseId }).body as Json
+    expect(check.allowed).toBe(false)
+    expect(check.hardViolations.map((v: Json) => v.code)).toContain('SAME_DAY_SHIFT')
+    const refused = call('PUT', `/rosters/${rosterId}/slots/${slot.slotId}/assignment`, { nurseId: other.assignment.nurseId, locked: false })
+    expect(refused.status).toBe(422)
+    expect(call('DELETE', `/rosters/${rosterId}/slots/${slot.slotId}/assignment`).status).toBe(204)
+    expect((call('GET', `/rosters/${rosterId}`).body as Json).staffing.unfilled).toBe(roster.staffing.unfilled + 1)
+  })
+
+  it('reflects Night-dedicated terms, a higher demand and support in the next auto-assign', () => {
+    const { generateNow, call, ward, rosterId, staff } = world()
+    const a5 = staff.find(n => n.displayName.endsWith('A5'))!, b6 = staff.find(n => n.displayName.endsWith('B6'))!
+    for (const n of [a5, b6]) call('POST', `${ward}/night-dedicated-terms`, { nurseId: n.nurseId, startMonth: '2027-01', endMonth: null })
+    let roster = generateNow()
+    expect(roster.staffing.hardRuleViolations).toBe(0)
+    const byNurse = shape(roster)
+    expect(byNurse.get(a5.nurseId)!.every(c => c === 'N')).toBe(true)
+    expect(byNurse.get(a5.nurseId)!.length).toBeGreaterThanOrEqual(15)
+    const night = call('GET', `/rosters/${rosterId}/night-diagnostics`).body as Json
+    expect(night.dedicatedHeadcount.status).toBe('MET')
+
+    // B team needs 3 on Day: more slots, still no violation.
+    const plan = { rows: [] as Json[], overrides: [] as Json[] }
+    const teams = new Set((roster.slots as Json[]).map(s => s.teamId))
+    const types = new Map((roster.slots as Json[]).map(s => [s.shiftTypeId, s.shiftCode]))
+    for (const t of teams) for (const [id, code] of types) plan.rows.push({ teamId: t, shiftTypeId: id, requiredCount: code === 'D' && t === b6.team.teamId ? 3 : 2, offdayCount: null })
+    const saved = call('PUT', `/rosters/${rosterId}/demand-plan`, { plan, releaseSlotIds: [] })
+    expect(saved.status).toBe(200)
+    expect((call('GET', `/rosters/${rosterId}`).body as Json).staffing.required).toBe(558 + 31)
+    call('POST', `${ward}/support-allowances`, { nurseId: staff.find(n => n.displayName.endsWith('C8'))!.nurseId, teamId: b6.team.teamId, startDate: '2027-01-01', endDate: '2027-01-31', shiftTypeIds: [] })
+    roster = generateNow()
+    expect(roster.staffing.hardRuleViolations).toBe(0)
+  })
+
+  it('turns a confirmed day off into a visible violation until the next auto-assign', () => {
+    const { generateNow, call, ward, rosterId } = world()
+    const roster = generateNow()
+    const me = (recording.roles.nurse.stages[0]![`${ward}/my-profile`]!.body as Json).nurseId as string
+    const working = (roster.slots as Json[]).find(s => s.assignment?.nurseId === me)!
+    const filed = call('POST', `${ward}/off-requests`, { date: working.date }, 'nurse')
+    expect(filed.status).toBe(200)
+    const request = filed.body as Json
+    expect((call('GET', `${ward}/off-requests?month=2027-01`, undefined, 'nurse').body as Json).items.some((i: Json) => i.requestId === request.requestId)).toBe(true)
+    expect(call('POST', `${ward}/off-requests/${request.requestId}/confirm`).status).toBe(200)
+    const changes = call('GET', `/rosters/${rosterId}/changes`).body as Json
+    expect(changes.affectedAssignments.some((a: Json) => a.nurseId === me && a.date === working.date)).toBe(true)
+    expect((call('GET', `/rosters/${rosterId}/confirmation-check`).body as Json).confirmable).toBe(false)
+    const again = generateNow()
+    expect(again.staffing.hardRuleViolations).toBe(0)
+    expect((again.slots as Json[]).some(s => s.assignment?.nurseId === me && s.date === working.date)).toBe(false)
+  })
+
+  it('publishes the draft so the nurse sees the new month', () => {
+    const { generateNow, call, ward, rosterId } = world()
+    generateNow()
+    expect(call('POST', `/rosters/${rosterId}/confirm`, { acknowledgements: {} }).status).toBe(200)
+    const mine = call('GET', `${ward}/published-rosters/mine?month=2027-01`, undefined, 'nurse').body as Json
+    expect(mine.assignments.length).toBeGreaterThanOrEqual(18)
+    expect(call('POST', `/rosters/${rosterId}/generation-jobs`, {}).status).toBe(409)
+  })
+})
