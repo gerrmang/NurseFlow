@@ -111,4 +111,37 @@ describe('demo world', () => {
     expect(mine.assignments.length).toBeGreaterThanOrEqual(18)
     expect(call('POST', `/rosters/${rosterId}/generation-jobs`, {}).status).toBe(409)
   })
+
+  it('edits a published month in a revision draft that nurses do not see until it is confirmed again', () => {
+    const { generateNow, call, ward, rosterId, roster } = world()
+    generateNow()
+    call('POST', `/rosters/${rosterId}/confirm`, { acknowledgements: {} })
+    const month = '2027-01'
+    const nurseShifts = () => (call('GET', `${ward}/published-rosters/mine?month=${month}`, undefined, 'nurse').body as Json).assignments.length as number
+    const before = nurseShifts()
+    const first = (call('GET', `${ward}/published-rosters/history?month=${month}`).body as Json).items as Json[]
+    expect(first).toHaveLength(1)
+    // Open a revision draft (a copy of the published roster) and take one of the nurse's shifts away.
+    expect(call('POST', `${ward}/rosters`, { month }).status).toBe(200)
+    const statuses = ((call('GET', `${ward}/rosters?month=${month}`).body as Json).items as Json[]).map(i => i.status)
+    expect(statuses).toEqual(['DRAFT', 'PUBLISHED'])
+    const me = (call('GET', `${ward}/published-rosters/mine?month=${month}`, undefined, 'nurse').body as Json).assignments[0] as Json
+    const myId = (recording.roles.nurse.stages[0]![`${ward}/my-profile`]!.body as Json).nurseId as string
+    const mySlot = (roster().slots as Json[]).find(s => s.date === me.date && s.assignment?.nurseId === myId)!
+    expect(call('DELETE', `/rosters/${rosterId}/slots/${mySlot.slotId}/assignment`).status).toBe(204)
+    expect(nurseShifts()).toBe(before)
+    // Discarding goes back to the published roster; editing again and confirming publishes a new version.
+    expect(call('DELETE', `/rosters/${rosterId}`).status).toBe(204)
+    expect(((call('GET', `${ward}/rosters?month=${month}`).body as Json).items as Json[]).map(i => i.status)).toEqual(['PUBLISHED'])
+    call('POST', `${ward}/rosters`, { month })
+    const again = (roster().slots as Json[]).find(s => s.slotId === mySlot.slotId)!
+    expect(again.assignment).not.toBeNull()
+    expect(call('DELETE', `/rosters/${rosterId}/slots/${mySlot.slotId}/assignment`).status).toBe(204)
+    expect(call('POST', `/rosters/${rosterId}/confirm`, { acknowledgements: {} }).status).toBe(200)
+    expect(nurseShifts()).toBe(before - 1)
+    const history = (call('GET', `${ward}/published-rosters/history?month=${month}`).body as Json).items as Json[]
+    expect(history).toHaveLength(2)
+    expect(history[0]!.current).toBe(true)
+    expect(history[0]!.revision).toBeGreaterThan(history[1]!.revision)
+  })
 })

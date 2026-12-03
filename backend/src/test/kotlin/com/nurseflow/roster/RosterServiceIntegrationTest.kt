@@ -1302,6 +1302,30 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `discarding a revision draft keeps the published roster and lets the next edit start a fresh copy`() {
+        val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        val slotId = draft.slots.first { it.assignment != null }.slotId
+        val edited = service.getRoster(draft.rosterId, admin).let { service.unassign(it.rosterId, slotId, tag(it), admin) }
+        assertTrue(edited > draft.revision)
+        // Only an admin, only with the current revision.
+        val nurse = assertThrows(BusinessException::class.java) { service.discardDraft(draft.rosterId, tag(service.getRoster(draft.rosterId, admin)), "test-nurse") }
+        assertEquals("WARD_ADMIN_REQUIRED", nurse.errorCode.name)
+        val stale = assertThrows(BusinessException::class.java) { service.discardDraft(draft.rosterId, tag(draft), admin) }
+        assertEquals("STALE_ROSTER_REVISION", stale.errorCode.name)
+        service.discardDraft(draft.rosterId, tag(service.getRoster(draft.rosterId, admin)), admin)
+        assertEquals(listOf("PUBLISHED"), service.listRosters(wardId, "2026-11", admin).map { it.status })
+        assertEquals(1, service.publishedWard(wardId, "2026-11", admin).slots.count { it.assignment != null })
+        // A published roster itself is never discarded.
+        val published = service.getRoster(first.rosterId, admin)
+        val notDraft = assertThrows(BusinessException::class.java) { service.discardDraft(first.rosterId, tag(published), admin) }
+        assertEquals("NOT_DRAFT", notDraft.errorCode.name)
+        val again = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        assertEquals(1, again.slots.count { it.assignment != null })
+    }
+
+    @Test
     fun `confirming a draft opened before A17 numbers it above every revision of the month`() {
         val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
         service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)

@@ -125,6 +125,10 @@ export class FakeDraftServer {
     const r = this.roster
     if (!r) return json(404, { code: 'ROSTER_NOT_FOUND' })
     if (path === `/rosters/${r.rosterId}` && method === 'GET') return this.tagged(200, r)
+    if (path === `/rosters/${r.rosterId}` && method === 'DELETE') {
+      const s = stale(); if (s) return s
+      this.roster = null; return new Response(null, { status: 204 })
+    }
     if (path.endsWith('/requirements') && method === 'PUT') {
       const s = stale(); if (s) return s
       if (r.slots.some(x => x.assignment)) return json(409, { code: 'ASSIGNMENTS_EXIST' })

@@ -155,6 +155,11 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
     /** A16. Publishes atomically; the server re-validates hard rules and compares every acknowledgement with its own recount. */
     confirm: async (id: string, acknowledgements: ConfirmAcknowledgements, etag: string, key: string) =>
       tagged<RosterSummary>(await fetch(`${roster$(id)}/confirm`, init('POST', { acknowledgements }, etag, key)), summary),
+    /** Discards a draft. For a revision draft the published roster stays in force, untouched. */
+    discard: async (id: string, etag: string) => {
+      const response = await fetch(roster$(id), init('DELETE', undefined, etag))
+      if (!response.ok) return problem(response)
+    },
     unassign: async (id: string, slotId: string, etag: string) => {
       const response = await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('DELETE', undefined, etag))
       if (!response.ok) return problem(response)

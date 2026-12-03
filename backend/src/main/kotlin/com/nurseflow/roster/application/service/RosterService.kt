@@ -149,6 +149,17 @@ class RosterService(
         return result
     }
 
+    /**
+     * Discards a draft. For a revision draft this is "back to the published roster": the published roster was never
+     * touched, so nurses keep seeing it, and the next edit starts a fresh copy of it. Not while placement runs.
+     */
+    @Transactional
+    fun discardDraft(rosterId: UUID, ifMatch: String, subject: String) {
+        val roster = lockedDraft(rosterId, ifMatch, subject)
+        if (repo.pendingGenerationCount(roster.id) > 0) throw BusinessException(ErrorCode.GENERATION_ALREADY_RUNNING)
+        repo.deleteDraft(roster.id)
+    }
+
     @Transactional(readOnly = true)
     fun getRoster(rosterId: UUID, subject: String): RosterView {
         val roster = visibleToAdmin(rosterId, subject)

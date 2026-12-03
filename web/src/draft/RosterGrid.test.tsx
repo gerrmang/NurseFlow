@@ -1,0 +1,46 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import type { Slot } from './draftApi'
+import { RosterGrid, codeForKey, shiftCodes } from './RosterGrid'
+import { pickOpenSlot } from './DraftRosterStore'
+
+const slot = (id: string, date: string, code: string, kind: Slot['shiftKind'], nurseId: string | null, teamId: string | null = null): Slot => ({
+  slotId: id, date, shiftTypeId: `t-${code}`, shiftCode: code, shiftKind: kind, startAt: `${date}T00:00:00Z`, endAt: `${date}T08:00:00Z`, teamId,
+  status: nurseId ? 'FILLED' : 'UNFILLED', assignment: nurseId ? { nurseId, displayName: nurseId, locked: false } : null,
+})
+const SLOTS = [slot('a', '2027-01-01', 'D', 'DAY', 'n-1', 't-a'), slot('b', '2027-01-01', 'E', 'EVENING', null, 't-a'), slot('c', '2027-01-01', 'N', 'NIGHT', null), slot('d', '2027-01-02', 'D', 'DAY', null, 't-a')]
+const NURSES = [{ nurseId: 'n-1', displayName: '가상 하나', eligible: true }, { nurseId: 'n-2', displayName: '가상 둘', eligible: true }]
+
+it('orders shift codes D, E, N and reads D/E/N/O keys, also in Hangul input mode', () => {
+  expect(shiftCodes(SLOTS)).toEqual(['D', 'E', 'N'])
+  expect(codeForKey({ code: 'KeyE', key: 'ㄷ' }, ['D', 'E', 'N'])).toBe('E')
+  expect(codeForKey({ code: 'KeyO', key: 'ㅐ' }, ['D', 'E', 'N'])).toBeNull()
+  expect(codeForKey({ code: 'Backspace', key: 'Backspace' }, ['D', 'E', 'N'])).toBeNull()
+  expect(codeForKey({ code: 'KeyX', key: 'x' }, ['D', 'E', 'N'])).toBeUndefined()
+})
+
+it('picks an empty slot of the nurse\'s team first', () => {
+  const slots = [slot('x', '2027-01-01', 'E', 'EVENING', null, 't-b'), slot('y', '2027-01-01', 'E', 'EVENING', null, 't-a')]
+  expect(pickOpenSlot(slots, '2027-01-01', 'E', 't-a')?.slotId).toBe('y')
+  expect(pickOpenSlot(slots, '2027-01-01', 'N', 't-a')).toBeNull()
+})
+
+it('changes the selected cell with a key, shows coverage and marks cells that differ from the published roster', () => {
+  const onSetCell = vi.fn(), onOpenSlot = vi.fn()
+  const base = [slot('a', '2027-01-01', 'D', 'DAY', 'n-2'), slot('d', '2027-01-02', 'D', 'DAY', null)]
+  render(<RosterGrid slots={SLOTS} base={base} nurses={NURSES} teams={{ 't-a': '가상 A팀' }} absences={[{ nurseId: 'n-2', kind: 'APPROVED_LEAVE', startsAt: '2027-01-01T15:00:00Z', endsAt: '2027-01-02T15:00:00Z' }]}
+    timeZone="Asia/Seoul" month="2027-01" editable busy={false} onSetCell={onSetCell} onOpenSlot={onOpenSlot} />)
+  const cell = screen.getByRole('button', { name: /^가상 하나 1월 1일 \(금\) D 공개본과 다름$/ })
+  fireEvent.click(cell)
+  fireEvent.keyDown(cell, { code: 'KeyN', key: 'n' })
+  expect(onSetCell).toHaveBeenLastCalledWith({ nurseId: 'n-1', date: '2027-01-01' }, 'N')
+  const picker = screen.getByRole('group', { name: '선택한 칸 바꾸기' })
+  expect(picker).toHaveTextContent('공개본: OFF')
+  fireEvent.click(within(picker).getByRole('button', { name: 'OFF(으)로 바꾸기' }))
+  expect(onSetCell).toHaveBeenLastCalledWith({ nurseId: 'n-1', date: '2027-01-01' }, null)
+  // Leave on the 2nd in Seoul time; an empty E slot on the 1st opens its candidates.
+  expect(screen.getByRole('button', { name: /^가상 둘 1월 2일 \(토\) 휴가/ })).toHaveTextContent('VY')
+  fireEvent.click(screen.getByRole('button', { name: '1월 1일 (금) 인원 E 0/1' }))
+  expect(onOpenSlot).toHaveBeenCalledWith('b')
+  fireEvent.click(screen.getByRole('button', { name: '가상 A팀' }))
+  expect(screen.queryByRole('rowheader', { name: /가상 둘/ })).toBeNull()
+})

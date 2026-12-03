@@ -462,6 +462,18 @@ class RosterJdbcRepository(
         )
     }
 
+    /** Removes a draft and everything that belongs only to it. Published rosters are never passed here. */
+    fun deleteDraft(rosterId: UUID) {
+        listOf(
+            "DELETE FROM generation_jobs WHERE roster_id=?",
+            "DELETE FROM roster_demand_plans WHERE roster_id=?",
+            "DELETE FROM approved_absences WHERE roster_id=?",
+            "DELETE FROM roster_rest_days WHERE roster_id=?",
+            "DELETE FROM roster_slots WHERE roster_id=?",
+            "DELETE FROM rosters WHERE roster_id=? AND status='DRAFT'",
+        ).forEach { jdbc.update(it, rosterId) }
+    }
+
     fun pendingGenerationCount(rosterId: UUID): Int =
         jdbc.queryForObject(
             "SELECT COUNT(*) FROM generation_jobs WHERE roster_id=? AND status IN ('QUEUED','RUNNING')",

@@ -136,3 +136,71 @@
   .draft-next { position: sticky; top: 24px; }
 }
 .month-title-small { font-size: var(--fs-body); font-weight: 500; color: var(--muted); }
+
+/* Roster editing grid (desktop web): the month as nurse × date cells, edited in place. */
+.draft-page .grid-main { max-width: none; }
+.grid-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.grid-eyebrow { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
+.grid-month-row { display: flex; align-items: center; gap: 8px; }
+.grid-month-row h1 { margin: 0; font-size: 26px; line-height: 34px; }
+.grid-month-picker input { width: 36px; padding: 4px; color: transparent; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.grid-month-picker input::-webkit-datetime-edit { display: none; }
+.grid-actions { display: flex; gap: 8px; }
+.grid-actions button { min-width: 112px; }
+.grid-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; padding: 10px 16px; border-radius: 12px; font-size: 14px; }
+.grid-status-draft { background: var(--warning-soft); color: var(--warning); }
+.grid-status-published { background: #e6f6ef; color: #146c43; }
+.grid-status-time { margin-left: auto; font-size: 12px; opacity: .85; }
+.grid-adjust { margin-top: 12px; }
+.grid-adjust summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.grid-adjust .setup-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.grid-adjust .setup-buttons button { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.roster-grid { padding: 12px; }
+.roster-grid-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.roster-grid-search input { width: 200px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.roster-grid-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.draft-page button.grid-chip { min-height: 32px; padding: 4px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--subtle); color: var(--text); font-size: 13px; font-weight: 600; }
+.draft-page button.grid-chip[aria-pressed=true] { background: var(--brand); border-color: var(--brand); color: white; }
+.draft-page button.grid-chip-warn { background: var(--error-soft); border-color: #f5c2c4; color: var(--error); }
+.draft-page button.grid-chip-warn[aria-pressed=true] { background: var(--error); color: white; }
+.roster-grid-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 0 auto; color: var(--muted); font-size: 12px; }
+.roster-grid-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.roster-grid-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; padding: 8px 12px; border-radius: 10px; background: var(--brand-soft); }
+.roster-grid-picker strong { margin-right: 6px; }
+.draft-page button.grid-pick { min-height: 32px; min-width: 40px; padding: 2px 6px; border: 1px solid var(--border); background: white; }
+.draft-page button.grid-pick-current { border-color: var(--brand); }
+.grid-was { color: var(--muted); font-size: 12px; }
+.roster-grid-scroll { max-height: 70vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.roster-grid table { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.roster-grid th, .roster-grid td { padding: 2px; border-bottom: 1px solid var(--border); text-align: center; background: var(--surface); }
+.roster-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--subtle); }
+.roster-grid .grid-name { position: sticky; left: 0; z-index: 1; min-width: 112px; padding: 4px 10px; text-align: left; white-space: nowrap; font-weight: 700; }
+.roster-grid thead .grid-name { z-index: 3; }
+.roster-grid .grid-name small { color: var(--muted); font-weight: 500; }
+.grid-date span, .grid-date small { display: block; line-height: 15px; }
+.grid-date small { color: var(--muted); font-weight: 500; }
+.grid-sun span, .grid-sun small { color: var(--error); }
+.grid-sat span, .grid-sat small { color: var(--info); }
+.grid-coverage td { color: var(--muted); }
+.grid-coverage th { background: var(--subtle); }
+.grid-coverage td.grid-short { background: var(--error-soft); }
+.grid-short button.link { min-height: 0; padding: 0; color: var(--error); font-size: 12px; font-weight: 700; }
+.draft-page button.grid-cell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; min-height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; }
+.draft-page button.grid-cell:hover:not(:disabled) { background: var(--subtle); }
+.draft-page .grid-selected button.grid-cell { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 2px #5b5bf033; }
+.grid-changed-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; }
+.grid-cell .grid-changed-dot { position: absolute; top: 2px; right: 2px; }
+.grid-diff { background: #fffbeb !important; }
+.grid-half { position: absolute; bottom: 0; right: 0; font-size: 9px; font-style: normal; color: #8a2a6b; }
+.roster-grid-foot { display: flex; justify-content: space-between; gap: 12px; margin: 8px 4px 0; color: var(--muted); font-size: 12px; }
+.shift-chip.shift-of { background: transparent; color: #9aa3b5; }
+.version-panel .version-head { display: flex; align-items: center; justify-content: space-between; }
+.version-list { margin: 8px 0; padding: 0; list-style: none; }
+.version-list li { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.version-list .version-draft strong { color: var(--warning); }
+.version-list .version-current strong { color: #146c43; }
+.grid-below { margin-top: 12px; }
+@media (min-width: 1024px) { .grid-below { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .grid-below .draft-panel { position: static; } }
+.grid-header .draft-title { display: block; }
+.draft-page .grid-month-row .month-arrow { min-width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.draft-page .grid-month-row .month-arrow:hover:not(:disabled) { background: var(--subtle); }

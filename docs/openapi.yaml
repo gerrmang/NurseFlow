@@ -2767,6 +2767,32 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Rosters]
+      operationId: discardRosterDraft
+      summary: 초안 버리기 (공개본으로 되돌리기)
+      description: |
+        DRAFT roster만 버린다. 수정 초안(공개본에서 복사한 초안)을 버리면 그 달의 공개본은 그대로 간호사에게 보이고,
+        다음 편집에서 공개본을 다시 복사한 새 수정 초안이 만들어진다. 자동배치가 대기·진행 중이면 GENERATION_ALREADY_RUNNING,
+        공개본이면 NOT_DRAFT로 거부한다.
+      x-required-role: WARD_ADMIN
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: 초안과 그 초안에만 속한 배치·휴가·휴식일·필요 인원 계획을 삭제함
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '429':
+          description: 자동배치가 진행 중이라 버릴 수 없음 (GENERATION_ALREADY_RUNNING)
 
   /rosters/{rosterId}/requirements:
     parameters:
