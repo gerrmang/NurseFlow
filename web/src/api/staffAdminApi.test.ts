@@ -1,15 +1,16 @@
 import { createStaffAdminApi } from './staffAdminApi'
 import { NURSE_A, TEAM_A } from '../test/staffFixtures'
 
-it('requires an explicit boolean mode instead of treating a malformed response as normal mode', async () => {
+it('rejects a malformed eligibility response instead of guessing the 자동배치 targets', async () => {
   const fetch = vi.fn()
   const api = createStaffAdminApi(fetch, 'ward')
-  for (const value of [null, {}, { demoMode: 'false', policyRevision: 0 }, { demoMode: false, policyRevision: -1 }]) {
+  for (const value of [null, {}, { policyRevision: -1, items: [] }, { policyRevision: 0 }]) {
     fetch.mockResolvedValueOnce(Response.json(value))
     await expect(api.eligibility()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
   }
-  fetch.mockResolvedValueOnce(Response.json({ demoMode: true, policyRevision: 2, items: [] }))
-  await expect(api.eligibility()).resolves.toMatchObject({ demoMode: true })
+  // The retired demoMode field is ignored whether or not the server still sends it.
+  fetch.mockResolvedValueOnce(Response.json({ policyRevision: 2, items: [] }))
+  await expect(api.eligibility()).resolves.toMatchObject({ policyRevision: 2 })
 })
 
 it('encodes ward and entity IDs and preserves the full replacement settings', async () => {

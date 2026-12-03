@@ -61,15 +61,11 @@ try {
     const own = (await nurseApi('GET', `${root}/off-requests?month=${result.month}`)).data.items;
     assert.ok(own.length >= 1 && own.every(r => r.nurseId === own[0].nurseId), '간호사는 본인 희망 오프만 봐야 합니다.');
     await assert.rejects(nurseApi('GET', `${root}/staff`), /HTTP 403/);
-    const before = await api('GET', `${root}/roster-eligibility`);
-    await assert.rejects(api('PUT', `${root}/roster-eligibility`, { demoMode: false }, { 'If-Match': '"policy-999999"' }), /HTTP 412/);
-    await api('PUT', `${root}/roster-eligibility`, { demoMode: false }, { 'If-Match': before.etag });
-    const off = await api('GET', `${root}/roster-eligibility`);
-    assert.equal(off.data.demoMode, false);
-    assert.equal(off.data.items.length, nurses.length);
-    // Without demo mode only records linked to an account can be rostered.
-    assert.equal(off.data.items.filter(n => n.eligible).length, nurseAccounts.length);
-    assert.ok(off.data.items.filter(n => !n.eligible).every(n => n.reason === 'DEMO_MODE_DISABLED'));
+    // Every registered record is rostered whether or not an account is linked; the old ward switch is gone.
+    const targets = await api('GET', `${root}/roster-eligibility`);
+    assert.equal(targets.data.items.length, nurses.length);
+    assert.ok(targets.data.items.every(n => n.eligible && n.reason === 'ELIGIBLE'));
+    await assert.rejects(api('PUT', `${root}/roster-eligibility`, { demoMode: false }, { 'If-Match': targets.etag }), /HTTP [45]\d\d/);
     const member = await runtime.login('member');
     // The server intentionally hides wards from non-members with 404.
     await assert.rejects(member('GET', `${root}/staff`), /HTTP 404/);
@@ -85,7 +81,7 @@ try {
     await verifyAccounts(api, member, result.wardId);
     console.log('[계정 검증 성공] 관리자·간호사 가상 계정의 초대 가입·본인 프로필·권한 분리·기본 모드 편성 확인.');
     console.log(`[검증 성공] ${teams.length}팀·간호사 ${nurses.length}명·간호사 계정 ${nurseAccounts.length}개·희망 오프 ${result.offRequests}건, ` +
-      '서버 기본 D/E/N, 웹 가상 로그인(관리자·간호사), 5종 생성 응답 유실 복구·재실행 쓰기 0건·시연 모드 해제/복구·412·타 계정 404·기존 근무 설정 보존 확인.');
+      '서버 기본 D/E/N, 웹 가상 로그인(관리자·간호사), 5종 생성 응답 유실 복구·재실행 쓰기 0건·미가입 등록 간호사 편성 포함·타 계정 404·기존 근무 설정 보존 확인.');
   } else {
     const show = async () => {
       try {
@@ -95,7 +91,7 @@ try {
         const roster = await publishDemoRoster(admin, result.wardId);
         process.exitCode = 0;
         console.log(`${roster.month} 근무표 ${roster.created ? '자동 배치·공개 완료' : '이미 공개됨'}${roster.unfilled ? ` (미충원 ${roster.unfilled}칸 확인 후 공개)` : ''}.`);
-        console.log(`[시연 모드 ON / 가상 데이터] ${runtime.baseUrl} / 병동 ${result.wardId}`);
+        console.log(`[가상 데이터] ${runtime.baseUrl} / 병동 ${result.wardId}`);
         console.log(`${result.teams}팀·간호사 ${result.nurses}명(간호사 계정 ${result.accounts}개)·D/E/N·` +
           `${result.month} 희망 오프 ${result.offRequests}건·편성 대상 ${result.nurses}명 조회 검증 성공.`);
       } catch (error) {

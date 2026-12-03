@@ -7,13 +7,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import java.util.UUID
 
 class RosterEligibilityHttpTest : ApiTestBase() {
     @Autowired lateinit var roster: RosterJdbcRepository
 
     @Test
-    fun `only active joined members are rostered by default and demo mode explicitly includes fictional staff`() {
+    fun `every active record the admin registered is rostered with or without an account`() {
         val ward = insertWard()
         val (admin, adminToken) = userToken("가상 관리자")
         val (member, memberToken) = userToken("가상 간호사")
@@ -21,40 +20,31 @@ class RosterEligibilityHttpTest : ApiTestBase() {
         grant(ward, admin, "WARD_ADMIN")
         grant(ward, member, "WARD_MEMBER")
         val linked = insertNurse(ward, "가입 간호사", member.toString())
-        val fictional = insertNurse(ward, "미가입 가상 간호사")
+        val registered = insertNurse(ward, "미가입 등록 간호사")
         val inactive = insertNurse(ward, "비활성 간호사", active = false)
         val legacyAdmin = insertNurse(ward, "관리자 기록", admin.toString())
         val path = "/api/v1/wards/$ward/roster-eligibility"
 
-        val initial = http.get(path, adminToken)
-        assertEquals(200, initial.status, initial.body)
-        assertFalse(initial.json!!.get("demoMode").asBoolean())
-        assertEquals("\"policy-0\"", initial.header("ETag"))
-        val byId = initial.json.get("items").toList().associateBy { it.get("nurseId").asString() }
+        val response = http.get(path, adminToken)
+        assertEquals(200, response.status, response.body)
+        // Kept for app builds that still read it; the ward demo mode no longer exists.
+        assertFalse(response.json!!.get("demoMode").asBoolean())
+        assertEquals("\"policy-0\"", response.header("ETag"))
+        val byId = response.json.get("items").toList().associateBy { it.get("nurseId").asString() }
         assertEquals("ELIGIBLE", byId.getValue(linked.toString()).get("reason").asString())
-        assertEquals("DEMO_MODE_DISABLED", byId.getValue(fictional.toString()).get("reason").asString())
+        assertEquals("ELIGIBLE", byId.getValue(registered.toString()).get("reason").asString())
+        assertTrue(byId.getValue(registered.toString()).get("eligible").asBoolean())
         assertEquals("STAFF_INACTIVE", byId.getValue(inactive.toString()).get("reason").asString())
         assertEquals("ADMIN_EXCLUDED", byId.getValue(legacyAdmin.toString()).get("reason").asString())
-        assertEquals(setOf(linked), roster.activeNurses(ward).map { it.id }.toSet())
-        assertFalse(roster.findNurse(fictional, ward)!!.active)
+        assertEquals(setOf(linked, registered), roster.activeNurses(ward).map { it.id }.toSet())
+        assertEquals(2, roster.activeNurseCount(ward))
+        assertTrue(roster.findNurse(registered, ward)!!.active)
+        assertFalse(roster.findNurse(inactive, ward)!!.active)
 
-        val draft = UUID.randomUUID()
-        jdbc.update("INSERT INTO rosters(roster_id,ward_id,roster_month,status,active,revision) VALUES(?,?,?,'DRAFT',FALSE,1)", draft, ward, "2026-11")
-        val enabled = http.put(path, mapOf("demoMode" to true), adminToken, mapOf("If-Match" to "\"policy-0\""))
-        assertEquals(200, enabled.status, enabled.body)
-        assertEquals("\"policy-1\"", enabled.header("ETag"))
-        assertEquals(setOf(linked, fictional), roster.activeNurses(ward).map { it.id }.toSet())
-        assertEquals(2, jdbc.queryForObject("SELECT revision FROM rosters WHERE roster_id=?", Int::class.java, draft))
-        assertTrue(jdbc.queryForObject("SELECT needs_revalidation FROM rosters WHERE roster_id=?", Boolean::class.java, draft)!!)
-        assertEquals(412, http.put(path, mapOf("demoMode" to false), adminToken, mapOf("If-Match" to "\"policy-0\"")).status)
-        val disabled = http.put(path, mapOf("demoMode" to false), adminToken, mapOf("If-Match" to "\"policy-1\""))
-        assertEquals(200, disabled.status, disabled.body)
-        assertFalse(disabled.json!!.get("demoMode").asBoolean())
-        assertEquals("\"policy-2\"", disabled.header("ETag"))
-        assertEquals("DEMO_MODE_DISABLED", disabled.json.get("items").toList()
-            .single { it.get("nurseId").asString() == fictional.toString() }.get("reason").asString())
-        assertEquals(setOf(linked), roster.activeNurses(ward).map { it.id }.toSet())
-        assertEquals(3, jdbc.queryForObject("SELECT revision FROM rosters WHERE roster_id=?", Int::class.java, draft))
+        // The old switch is gone: nothing can change who is rostered except the staff and membership records.
+        val put = http.put(path, mapOf("demoMode" to false), adminToken, mapOf("If-Match" to "\"policy-0\""))
+        assertTrue(put.status >= 400, "PUT ${put.status}: ${put.body}")
+        assertEquals("\"policy-0\"", http.get(path, adminToken).header("ETag"))
         assertEquals(403, http.get(path, memberToken).status)
         assertEquals(404, http.get(path, outsider.second).status)
         assertEquals(401, http.get(path).status)

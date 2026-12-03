@@ -321,7 +321,6 @@ function SlotPanel({ slot, team, state, store, locked, timeZone, problems }: { s
         <div><strong>{c.displayName}</strong>{c.hard.map((d, i) => <span key={i} className="draft-reason">{d.message}</span>)}</div>
       </li>)}</ul>}
     </>}
-    {state.demoMode && <p className="notice">시연 모드예요. 가상 간호사가 후보에 들어 있어요.</p>}
     <div className="actions">
       {next && next.slotId !== slot.slotId && <button type="button" disabled={locked} onClick={() => store.selectSlot(next.slotId)}>다음 문제 칸</button>}
       <button type="button" className="secondary" onClick={() => store.selectSlot(null)}>닫기</button>

@@ -102,11 +102,7 @@ export async function seed(api, login, { month = demoMonth() } = {}) {
   }
   staff = (await get(`${root}/staff`)).items;
 
-  const eligibility = await api('GET', `/api/v1${root}/roster-eligibility`);
-  if (!eligibility.data.demoMode) {
-    requireDemo(eligibility.etag, '시연 모드 정책 ETag가 없습니다.');
-    await write('PUT', `${root}/roster-eligibility`, { demoMode: true }, { 'If-Match': eligibility.etag });
-  }
+  // Every active record the admin registered is rostered, linked to an account or not: no ward switch to turn on.
 
   // Preferred days off for the demo month. Only missing nurse/date pairs are added, and only requests still
   // undecided get their planned decision, so confirmations or rejections made on the screens survive a rerun.
@@ -125,7 +121,7 @@ export async function seed(api, login, { month = demoMonth() } = {}) {
   }
   await verify(api, ward.wardId, month);
   return { wardId: ward.wardId, month, teams: teams.length, nurses: nurses.length, accounts: nurseAccounts.length,
-    offRequests: offRequests(month).length, shifts: shifts.length, demoMode: true };
+    offRequests: offRequests(month).length, shifts: shifts.length };
 }
 
 /** Read-only check of everything the seed owns. Off-request decisions are checked by [verifyOffRequestStatuses]. */
@@ -152,9 +148,9 @@ export async function verify(api, wardId, month = demoMonth()) {
     }
   }
   requireDemo(shifts.every(spec => types.some(t => matches(t, spec))), '근무 유형 시간·휴게·환산 조회 검증 실패.');
-  requireDemo(eligibility.demoMode && eligibility.items.length === nurses.length &&
+  requireDemo(eligibility.items.length === nurses.length &&
     eligibility.items.every(n => n.eligible && n.reason === 'ELIGIBLE' && staff.some(s => s.nurseId === n.nurseId)),
-  '서버 시연 모드·편성 대상 검증 실패.');
+  '서버 편성 대상 검증 실패.');
   const requests = (await get(`off-requests?month=${month}`)).items;
   requireDemo(offRequests(month).every(spec => {
     const nurse = staff.find(n => n.displayName === spec.nurse);

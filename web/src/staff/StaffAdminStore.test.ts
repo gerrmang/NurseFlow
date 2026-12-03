@@ -11,7 +11,7 @@ function setup() {
   const api = {
     detail: vi.fn(), workPattern: vi.fn(), teams: vi.fn().mockResolvedValue([TEAM_A]), staff: vi.fn().mockResolvedValue([NURSE_A]), members: vi.fn().mockResolvedValue([ADMIN, MEMBER]), policy: vi.fn().mockResolvedValue(POLICY),
     eligibility: vi.fn().mockResolvedValue({ demoMode: false, policyRevision: 0, items: [] }),
-    createTeam: vi.fn(), updateTeam: vi.fn(), deleteTeam: vi.fn(), createStaff: vi.fn(), updateStaff: vi.fn(), assignTeam: vi.fn(), order: vi.fn(), setProfile: vi.fn(), confirmProfile: vi.fn(), settings: vi.fn(), adjustments: vi.fn(), membership: vi.fn(), setDemoMode: vi.fn(),
+    createTeam: vi.fn(), updateTeam: vi.fn(), deleteTeam: vi.fn(), createStaff: vi.fn(), updateStaff: vi.fn(), assignTeam: vi.fn(), order: vi.fn(), setProfile: vi.fn(), confirmProfile: vi.fn(), settings: vi.fn(), adjustments: vi.fn(), membership: vi.fn(),
   }
   const wards = vi.fn().mockResolvedValue({ items: [ADMIN_WARD] })
   const store = new StaffAdminStore(api, wards, WARD_1.wardId)
@@ -29,9 +29,9 @@ it('keeps fresh lists and writes available during mode outages, then recovers th
   expect(await store.run('팀 저장', operation)).toBe(true)
   expect(operation).toHaveBeenCalledOnce()
   expect(store.getSnapshot().stale).toBe(false)
-  api.eligibility.mockResolvedValue({ demoMode: true, policyRevision: 1, items: [] })
+  api.eligibility.mockResolvedValue({ demoMode: false, policyRevision: 1, items: [] })
   await store.reload()
-  expect(store.getSnapshot().data?.eligibility?.demoMode).toBe(true)
+  expect(store.getSnapshot().data?.eligibility?.policyRevision).toBe(1)
 })
 
 it.each([new ApiError(403, 'WARD_ADMIN_REQUIRED'), new ApiError(404, 'WARD_NOT_FOUND')])('still discards lists on mode access errors: %s', async (error) => {

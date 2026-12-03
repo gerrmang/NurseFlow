@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router'
 import { MembersHeader } from '../ui/MembersHeader'
 import { ReturnToDraft } from '../ui/ReturnToDraft'
 import { Modal } from '../ui/Modal'
-import { demoRole } from '../demo/demoMode'
 import { usePanelNavigation } from './RosterSettingsPanel'
 import { createStaffAdminApi, type StaffDetailState } from '../api/staffAdminApi'
 import { asApiError } from '../api/http'
@@ -14,11 +13,6 @@ import { StaffAdminStore, type StaffData } from '../staff/StaffAdminStore'
 type Confirm = (label: string, explanation: string, operation: () => Promise<unknown>) => void
 type Run = (label: string, operation: () => Promise<unknown>) => Promise<boolean>
 const stage = (value: number | null | undefined) => value == null ? '미설정' : `${value}단계`
-/**
- * Local-test switch (who: a developer or the product owner on a local dev server; why: try 자동배치 with
- * nurses who have not accepted an invitation). Shown only in a Vite dev build, never in a production build.
- */
-const TEST_SWITCH = () => import.meta.env.DEV && import.meta.env.MODE !== 'test' && !demoRole()
 const profileStatus = { MISSING: '미입력', PENDING: '확인 대기', CONFIRMED: '확인 완료' }
 
 export function StaffAdminPage({ wardId }: { wardId: string }) {
@@ -43,15 +37,11 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
     <ReturnToDraft wardId={wardId} />
     <MembersHeader wardId={wardId} current={tab === 'members' ? 'roles' : 'staff'} subtitle={data && `${data.wardName} · 간호사 ${data.staff.filter(item => item.active).length}명 · 관리자 ${data.members.filter(item => item.active && item.roles.includes('WARD_ADMIN')).length}명`}
       actions={<button className="icon-button" aria-label="최신 목록 불러오기" title="최신 목록 불러오기" disabled={state.busy || state.loading || !!confirmation} onClick={() => void store.reload()}><span aria-hidden="true">↻</span></button>} />
-    {!state.forbidden && <p role="status" className={`staff-mode ${data?.eligibility?.demoMode && !state.stale ? 'error' : 'notice'}`}>
-      {state.stale || !data ? '테스트 모드 상태를 확인하고 있어요. 최신 목록을 불러와 주세요.' : !data.eligibility
-        ? '테스트 모드 확인 불가 · 새로고침해 다시 확인해 주세요.' : data.eligibility.demoMode
-        ? '테스트 모드 · 계정이 연결되지 않은 간호사도 편성에 포함돼요. 실제 근무표로 사용하지 마세요.'
-        : '일반 모드 · 초대를 수락한 활성 간호사만 편성에 포함돼요.'}
-      {TEST_SWITCH() && data?.eligibility && !state.stale && <button type="button" className="secondary staff-mode-switch" disabled={state.busy || state.loading}
-        onClick={() => { const e = data.eligibility!; void run(e.demoMode ? '테스트 모드 끄기' : '테스트 모드 켜기', () => api.setDemoMode(!e.demoMode, e.policyRevision)) }}>
-        {data.eligibility.demoMode ? '테스트 모드 끄기' : '테스트 모드 켜기 (로컬 개발 전용)'}
-      </button>}
+    {/* Who: the ward admin. Why: know who 자동배치 will place and how to leave someone out, before generating. */}
+    {!state.forbidden && <p role="status" className="staff-mode notice">
+      {state.stale || !data ? '자동배치 대상을 확인하고 있어요. 최신 목록을 불러와 주세요.' : !data.eligibility
+        ? '자동배치 대상 확인 불가 · 새로고침해 다시 확인해 주세요.'
+        : `자동배치 대상 ${data.eligibility.items.filter(item => item.eligible).length}명 · 직접 등록한 간호사도 초대 수락 여부와 관계없이 배치돼요. 배치에서 빼려면 간호사 기록을 비활성화해 주세요.`}
     </p>}
     {state.loading && <p role="status">최신 정보를 불러오고 있어요…</p>}
     {state.busy && <p role="status">변경 결과를 확인하고 있어요…</p>}

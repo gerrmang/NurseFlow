@@ -1491,10 +1491,11 @@ paths:
       operationId: getRosterEligibility
       summary: 병동의 편성 대상과 제외 사유 조회 (관리자)
       description: |
-        기본 모드에서는 활성 간호사 기록이 있고 해당 병동의 활성 WARD_MEMBER로 초대를 수락했으며
-        활성 WARD_ADMIN이 아닌 사람만 편성한다. 계정에 연결되지 않은 가상 간호사 기록은 병동 시연 모드가
-        켜졌을 때만 포함한다. 후보 검증·수동 저장·자동 생성·확정·충원 계산은 같은 판정을 사용한다.
-        demoMode=true는 가상 데이터 시연 상태이므로 클라이언트에 명확히 표시한다.
+        관리자가 등록한 활성 간호사 기록은 계정 연결(초대 수락) 여부와 관계없이 편성한다. 계정이 연결된
+        기록은 그 계정이 해당 병동의 활성 WARD_MEMBER이고 활성 WARD_ADMIN이 아닐 때만 편성한다.
+        관리자가 누군가를 편성에서 빼려면 직원 관리에서 그 기록을 비활성화한다(STAFF_INACTIVE).
+        후보 검증·수동 저장·자동 생성·확정·충원 계산은 같은 판정을 사용한다.
+        `demoMode`는 폐지된 병동 시연 모드의 흔적으로 항상 false이며, 이 필드를 필수로 읽는 기존 앱 빌드를 위해 남긴다.
       x-required-role: WARD_ADMIN
       responses:
         '200':
@@ -1512,44 +1513,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-    put:
-      tags: [Rosters]
-      operationId: updateRosterEligibility
-      summary: 병동 시연 모드 설정 (관리자)
-      description: |
-        시연 모드가 바뀌면 병동 정책 revision을 올리고 영향받는 비공개 초안을 재검증 대상으로 표시한다.
-        이 병동의 모든 DRAFT 근무표 revision도 증가하므로 기존 초안 ETag로 편집·확정하면
-        412 STALE_ROSTER_REVISION이 발생한다. 변경 후 초안을 다시 조회해 새 ETag를 사용해야 한다.
-        공개 근무표는 관리자 재확정 전까지 바꾸지 않는다. 서버가 최신 정책 ETag를 비교한다.
-      x-required-role: WARD_ADMIN
-      parameters:
-        - $ref: '#/components/parameters/PolicyIfMatch'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateRosterEligibilityRequest'
-      responses:
-        '200':
-          description: 갱신된 편성 대상 판정
-          headers:
-            ETag:
-              $ref: '#/components/headers/PolicyETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RosterEligibility'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '412':
-          $ref: '#/components/responses/PreconditionFailed'
 
   /wards/{wardId}/shift-types:
     parameters:
@@ -4458,20 +4421,14 @@ components:
         active:
           type: boolean
           description: false면 비활성화, true면 재활성화
-    UpdateRosterEligibilityRequest:
-      type: object
-      additionalProperties: false
-      required: [demoMode]
-      properties:
-        demoMode:
-          type: boolean
-          description: true면 계정이 연결되지 않은 가상 간호사도 편성할 수 있는 시연 모드
     RosterEligibility:
       type: object
       required: [demoMode, policyRevision, items]
       properties:
         demoMode:
           type: boolean
+          deprecated: true
+          description: 폐지된 병동 시연 모드. 항상 false이며 기존 앱 빌드 호환을 위해서만 남긴다.
         policyRevision:
           type: integer
           minimum: 0
@@ -4492,7 +4449,7 @@ components:
           type: boolean
         reason:
           type: string
-          enum: [ELIGIBLE, STAFF_INACTIVE, DEMO_MODE_DISABLED, MEMBERSHIP_INACTIVE_OR_MISSING, ADMIN_EXCLUDED]
+          enum: [ELIGIBLE, STAFF_INACTIVE, MEMBERSHIP_INACTIVE_OR_MISSING, ADMIN_EXCLUDED]
     StaffPage:
       type: object
       required: [items, page, pageSize, totalItems]

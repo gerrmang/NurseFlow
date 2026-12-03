@@ -365,7 +365,6 @@ private fun SlotPanel(slot: DraftSlot, team: String?, s: DraftReviewState, model
             TextButton(onClick = { showBlocked = !showBlocked }) { Text("배치할 수 없는 ${blocked.size}명 ${if (showBlocked) "숨기기" else "이유 보기"}") }
             if (showBlocked) blocked.forEach { c -> Text("${c.displayName}: ${c.hard.joinToString(" · ") { it.message }}", style = CaptionStyle, color = MaterialTheme.colorScheme.error) }
         }
-        if (s.demoMode) Text("시연 모드예요. 가상 간호사가 후보에 들어 있어요.", style = CaptionStyle)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (next != null) Button(onClick = { model.selectSlot(next) }, enabled = !s.locked) { Text("다음 문제 칸") }
             TextButton(onClick = { model.selectSlot(null) }) { Text("닫기") }

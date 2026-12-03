@@ -12,6 +12,7 @@ import com.nurseflow.policy.application.service.TargetHourPolicyService
 import com.nurseflow.roster.domain.model.ShiftKind
 import com.nurseflow.roster.domain.model.RestDayKind
 import com.nurseflow.roster.domain.model.RosterRestDay
+import com.nurseflow.staff.application.model.StaffInputCommand
 import com.nurseflow.staff.application.service.StaffService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -55,65 +56,58 @@ class RosterServiceIntegrationTest @Autowired constructor(
     private lateinit var targetPolicies: TargetHourPolicyService
 
     @Test
-    fun `unlinked staff cannot be validated assigned or confirmed until demo mode is enabled`() {
-        val fictional = UUID.randomUUID()
+    fun `staff the admin registered without an account are validated, generated and confirmed`() {
+        val registered = UUID.randomUUID()
         jdbc.update("INSERT INTO nurses(nurse_id,ward_id,display_name,qualifications,active) VALUES(?,?,?,'[]',TRUE)",
-            fictional, wardId, "가상 미가입 간호사")
-        val draft = newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId)
-        val slot = draft.slots.single().slotId
+            registered, wardId, "가상 미가입 간호사")
+        assertEquals("ELIGIBLE", eligibility.get(wardId, admin).items.single { it.nurseId == registered }.reason)
 
-        val candidate = service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(slot, fictional), admin)
-        assertFalse(candidate.allowed)
-        assertTrue(candidate.hardViolations.any { it.code == "NURSE_INACTIVE" })
-        assertThrows(BusinessException::class.java) { assign(draft, fictional) }
-        // A stored assignment from before the policy changed must also fail at publication.
-        jdbc.update("UPDATE roster_slots SET nurse_id=? WHERE slot_id=?", fictional, slot)
-        assertThrows(BusinessException::class.java) {
-            service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
-        }
-        jdbc.update("UPDATE roster_slots SET nurse_id=NULL WHERE slot_id=?", slot)
-
-        eligibility.setDemoMode(wardId, true, ShiftTypeService.policyEtag(0), admin)
-        val refreshed = service.getRoster(draft.rosterId, admin)
-        assertTrue(service.validate(refreshed.rosterId, tag(refreshed), ValidateAssignmentRequest(slot, fictional), admin).allowed)
-        val assigned = assign(refreshed, fictional)
+        // Manual placement accepts the record that has no linked account.
+        val manual = newRoster("2026-10", LocalDate.parse("2026-10-05"), dayTypeId)
+        val slot = manual.slots.single().slotId
+        assertTrue(service.validate(manual.rosterId, tag(manual), ValidateAssignmentRequest(slot, registered), admin).allowed)
+        val assigned = assign(manual, registered)
         service.confirm(assigned.rosterId, tag(assigned), UUID.randomUUID(), acknowledgeAll(assigned.rosterId), admin)
         assertEquals("PUBLISHED", service.getRoster(assigned.rosterId, admin).status)
+
+        // Automatic placement uses it too: with the linked nurse inactive, it is the only one who can fill the slot.
+        jdbc.update("UPDATE nurses SET active=FALSE WHERE nurse_id=?", nurseId)
+        val november = newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId)
+        val automatic = waitForGeneration(generation.start(
+            november.rosterId, tag(november), UUID.randomUUID(), StartGenerationRequest(false), admin,
+        ))
+        assertEquals("COMPLETED", automatic.status, automatic.diagnostics.toString())
+        val generated = service.getRoster(november.rosterId, admin)
+        assertEquals(registered, generated.slots.single().assignment?.nurseId)
+        service.confirm(generated.rosterId, tag(generated), UUID.randomUUID(), acknowledgeAll(generated.rosterId), admin)
+        assertEquals("PUBLISHED", service.getRoster(generated.rosterId, admin).status)
     }
 
     @Test
-    fun `disabling demo mode invalidates fictional assignments but preserves the published roster`() {
-        val fictional = UUID.randomUUID()
+    fun `deactivating a registered record leaves it out of placement but keeps the published roster`() {
+        val registered = UUID.randomUUID()
         jdbc.update("INSERT INTO nurses(nurse_id,ward_id,display_name,qualifications,active) VALUES(?,?,?,'[]',TRUE)",
-            fictional, wardId, "가상 미가입 간호사")
-        val publishedDraft = assign(newRoster("2026-10", LocalDate.parse("2026-10-30"), dayTypeId), nurseId)
-        service.confirm(publishedDraft.rosterId, tag(publishedDraft), UUID.randomUUID(), acknowledgeAll(publishedDraft.rosterId), admin)
+            registered, wardId, "가상 미가입 간호사")
+        val october = assign(newRoster("2026-10", LocalDate.parse("2026-10-30"), dayTypeId), registered)
+        service.confirm(october.rosterId, tag(october), UUID.randomUUID(), acknowledgeAll(october.rosterId), admin)
         val publishedBefore = service.publishedWard(wardId, "2026-10", admin)
+        val november = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), registered)
 
-        eligibility.setDemoMode(wardId, true, ShiftTypeService.policyEtag(0), admin)
-        val assigned = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), fictional)
-        val disabled = eligibility.setDemoMode(wardId, false, ShiftTypeService.policyEtag(1), admin)
+        staff.updateStaff(wardId, registered, StaffInputCommand("가상 미가입 간호사", emptyList(), false, null), admin)
 
-        assertFalse(disabled.demoMode)
-        assertEquals(2, disabled.policyRevision)
-        assertEquals("DEMO_MODE_DISABLED", disabled.items.single { it.nurseId == fictional }.reason)
-        val changed = service.getRoster(assigned.rosterId, admin)
-        assertEquals(assigned.revision + 1, changed.revision)
-        assertTrue(changed.needsRevalidation)
-        assertEquals(fictional, changed.slots.single().assignment?.nurseId)
-
-        val stale = assertThrows(BusinessException::class.java) {
-            service.confirm(assigned.rosterId, tag(assigned), UUID.randomUUID(), acknowledgeAll(assigned.rosterId), admin)
-        }
-        assertEquals("STALE_ROSTER_REVISION", stale.errorCode.name)
+        assertEquals("STAFF_INACTIVE", eligibility.get(wardId, admin).items.single { it.nurseId == registered }.reason)
+        val current = service.getRoster(november.rosterId, admin)
+        val slot = current.slots.single().slotId
+        val candidate = service.validate(current.rosterId, tag(current), ValidateAssignmentRequest(slot, registered), admin)
+        assertFalse(candidate.allowed)
+        assertTrue(candidate.hardViolations.any { it.code == "NURSE_INACTIVE" })
         val rejected = assertThrows(BusinessException::class.java) {
-            service.confirm(changed.rosterId, tag(changed), UUID.randomUUID(), acknowledgeAll(changed.rosterId), admin)
+            service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
         }
         assertEquals("RULE_VIOLATION", rejected.errorCode.name)
         assertTrue(rejected.ruleViolations.filterIsInstance<RuleDiagnostic>().any { it.code == "NURSE_INACTIVE" })
-        assertEquals("DRAFT", service.getRoster(changed.rosterId, admin).status)
+        assertEquals("DRAFT", service.getRoster(current.rosterId, admin).status)
         assertEquals(publishedBefore, service.publishedWard(wardId, "2026-10", admin))
-        assertThrows(BusinessException::class.java) { service.publishedWard(wardId, "2026-11", admin) }
     }
 
     @Test
