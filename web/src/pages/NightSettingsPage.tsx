@@ -17,6 +17,8 @@ export function NightSettingsPage({ wardId }: { wardId: string }) {
   const store = useMemo(() => new NightSettingsStore(createNightSettingsApi((p, i) => manager.authorizedFetch(p, i), wardId), () => manager.api.getWards(), wardId), [manager, wardId])
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const draftMonth = useDraftMonth()
+  const summaryMonth = draftMonth ?? thisMonth()
+  const dedicatedCount = new Set(s.terms.filter(t => t.status !== 'CANCELLED' && t.startMonth <= summaryMonth && summaryMonth <= t.endMonth).map(t => t.nurseId)).size
   useEffect(() => { store.activate(); void store.reload(); return () => store.dispose() }, [store])
   return <main className="page settings-page night-page">
     <div className="settings-main">
@@ -24,7 +26,7 @@ export function NightSettingsPage({ wardId }: { wardId: string }) {
       <ReturnToDraft wardId={wardId} />
       <header className="toolbar"><div><h1>Night 정책·전담 설정</h1><p>{s.wardName || '병동'} · 관리자 설정</p></div><button type="button" className="secondary" disabled={s.loading || s.busy} onClick={() => void store.reload()}>최신 설정 조회</button></header>
       {s.policy && !s.forbidden && <AppliedSummary items={[
-        `Night 전담 ${draftMonth ? `${Number(draftMonth.slice(5, 7))}월 ` : ''}${s.terms.filter(t => t.status !== 'CANCELLED' && (!draftMonth || (t.startMonth <= draftMonth && draftMonth <= t.endMonth))).length}명 적용 중`,
+        `Night 전담 ${summaryMonth} · ${dedicatedCount}명 적용 중`,
         `월 Night ${s.policy.sofNightThreshold}회 이상이면 SOF ${s.policy.sofDays}일 제안`,
       ]} note="저장하면 다음 자동배치부터 반영돼요. Night 전담 간호사에게 Night를 먼저 배치하고, 기준 이상 Night를 한 간호사에게는 SOF를 제안해요. 이미 배치한 초안은 다시 자동배치해야 바뀌어요. 값은 병원·병동이 정하는 기준이에요(법정 기준 아님)." />}
       {s.loading && <p role="status">최신 설정 조회 중…</p>}

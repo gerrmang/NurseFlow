@@ -5,12 +5,12 @@
 //   node scripts/demo/record-web-demo.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar
 //
 // Needs Playwright with Chromium (a global install is fine). Everything recorded is fictional demo data.
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startRuntime, webOrigin } from './runtime.mjs';
 import { seed } from './seed.mjs';
@@ -23,10 +23,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(import.meta.url);
 async function loadPlaywright() {
   try { return await import('playwright'); } catch { /* fall back to a global install */ }
-  const globalRoot = await new Promise(resolve => {
-    const npm = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g']);
-    let out = ''; npm.stdout.on('data', d => { out += d; }); npm.on('close', () => resolve(out.trim()));
-  });
+  // Windows cannot spawn npm.cmd directly. Only this fixed command goes through cmd.exe.
+  const { stdout } = await promisify(execFile)(
+    process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'npm',
+    process.platform === 'win32' ? ['/d', '/s', '/c', 'npm root -g'] : ['root', '-g'],
+    { windowsHide: true, timeout: 10_000 },
+  );
+  const globalRoot = stdout.trim();
   return require(path.join(globalRoot, 'playwright'));
 }
 
@@ -45,10 +48,20 @@ try {
   const draft = await publishDemoRoster(admin, result.wardId, nextMonth, { publish: false, generate: false });
   const draftId = draft.rosterId ?? (await admin('GET', `/api/v1/wards/${result.wardId}/rosters?month=${nextMonth}`)).data.items[0].rosterId;
 
-  vite = spawn('npx', ['vite', '--port', '5173', '--strictPort'], {
-    cwd: path.join(root, 'web'), env: { ...process.env, VITE_DEV_API_TARGET: runtime.baseUrl }, stdio: 'ignore',
+  const viteCli = path.join(path.dirname(require.resolve('vite/package.json', { paths: [path.join(root, 'web')] })), 'bin/vite.js');
+  vite = spawn(process.execPath, [viteCli, '--port', '5173', '--strictPort'], {
+    cwd: path.join(root, 'web'), env: { ...process.env, VITE_DEV_API_TARGET: runtime.baseUrl }, stdio: 'ignore', windowsHide: true,
   });
-  for (let i = 0; i < 60; i++) { try { await fetch(webOrigin); break; } catch { await delay(500); } }
+  let viteError;
+  vite.on('error', error => { viteError = error; });
+  let ready = false;
+  for (let i = 0; i < 60; i++) {
+    await delay(500);
+    if (viteError) throw viteError;
+    requireDemo(vite.exitCode === null, '녹화용 웹 서버가 시작하지 못했습니다. 5173 포트와 웹 의존성을 확인하세요.');
+    try { if ((await fetch(webOrigin)).ok) { ready = true; break; } } catch { /* still starting */ }
+  }
+  requireDemo(ready, '녹화용 웹 서버 시작 시간이 초과되었습니다.');
 
   const { chromium } = await loadPlaywright();
   const browser = await chromium.launch();

@@ -1,5 +1,13 @@
 # 공유 작업 현황
 
+## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
+
+- 기존 작업 브랜치 `feat/web-demo-mode`의 `df8bdbaa`에서 이어서 확인했다. GitHub 코멘트의 기존 P2 2건(연결 실패 시 세션 만료, 병원 정보 없는 병동 숨김)은 해당 커밋에서 해소됐으며 관련 회귀 테스트도 통과했다. 인라인 리뷰 스레드는 0개이고 기존 지적은 일반 PR 코멘트에 있다.
+- 별도 읽기 전용 리뷰에서 P3 2건을 추가 확인해 수정했다. 녹화 도구는 Windows에서 Node로 Vite CLI를 직접 실행하고 전역 npm 조회의 실패·제한시간 및 Vite 오류·종료·준비 시간을 처리한다. Night 요약은 현재 월 또는 초안 대상 월에 해당하는 비취소 기간의 고유 간호사만 계산하고 연월을 표시한다. 과거·현재·미래 기간 회귀 테스트를 추가했다.
+- 최종 검증: 웹 `npm run typecheck`, `npm run lint`, `npm run build` 통과. `npx vitest run`: 43파일 통과·7파일 건너뜀, 730테스트 통과·7테스트 건너뜀·실패 0. `node --test scripts/demo/*.test.mjs`: 7통과·4건너뜀·실패 0. `node --check scripts/demo/record-web-demo.mjs`, `git diff --check` 통과. 빌드는 500KB 초과 청크 경고가 남는다.
+- Windows 전역 npm 경로 조회 및 Node 직접 Vite 실행을 확인했다(ready 출력, 독립 리뷰어의 --version 실행 성공). 로컬 HTTP 접근은 sandbox EACCES로 검증하지 못했다. 전체 녹화·브라우저·실제 카카오·Vercel 화면·백엔드/Android 검사는 실행하지 않았다. 수정 diff의 독립 재리뷰에서 추가 결함을 찾지 못했다.
+- API·DB·환경변수 변경 없음. 배포 영향은 웹 요약 표시와 개발용 녹화 도구이며 되돌리기는 수정 커밋 revert다. 병합·운영 배포는 하지 않는다. 기존 로컬 DB와 이전 작업의 미커밋 현황 기록은 보존하고 이번 커밋에서 제외한다. 같은 worktree와 브랜치에서 이어가며 원격 CI는 푸시 후 별도로 확인한다.
+
 ## 월간 근무표 PR #101 게시·CI 확인 (2026-12-02, Codex)
 
 - 확정 희망 오프 수정 커밋 `2d2b608`을 `origin/codex/roster-settings-ux`에 푸시하고 [PR #101](https://github.com/gerrmang/NurseFlow/pull/101)을 일반 PR로 `dev` 대상으로 게시했다. 별도 읽기 전용 리뷰에서는 새 P1~P3 결함을 확인하지 못했다.
