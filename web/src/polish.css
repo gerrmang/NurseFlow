@@ -1,0 +1,153 @@
+/*
+ * Shared polish for every screen (loaded last): type scale, spacing, and clearly separated messages.
+ * Messages: info (blue) for status, success (green) for a saved result, warning (amber) for "needs setup",
+ * error (red) for a failure. Small muted text stays for hints only.
+ */
+:root { --fs-title: 22px; --lh-title: 30px; --fs-section: 16px; --lh-section: 24px; --fs-body: 14px; --lh-body: 22px; --success: #127a4a; --success-soft: #e6f6ee; --radius: 16px; }
+
+/* Page frame: centered with a readable width instead of hugging the sidebar. */
+.ward-shell .page { margin-left: auto !important; margin-right: auto !important; }
+@media (min-width: 1024px) {
+  .ward-shell .page { max-width: 1240px; padding: 32px 40px 64px; }
+  .ward-shell .page.ward-more, .ward-shell .page.ward-settings, .ward-shell .page.settings-page, .ward-shell .page.staff-page, .ward-shell .page.invitation-admin-page { max-width: 1040px; }
+}
+.page > h1, .page > header h1, .toolbar h1, .members-header h1 { letter-spacing: -0.01em; }
+.page > * + * { margin-top: 16px; }
+.card { padding: 24px; margin: 16px 0; }
+.card h2 { margin-bottom: 8px; }
+.card > p + p, .card > p + form, .card > h2 + p { margin-top: 8px; }
+.toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.toolbar p { margin-top: 4px; color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.notice { font-size: 13px; line-height: 20px; }
+
+/* Message boxes: status/alert lines become separated boxes with an icon. Inline hints are untouched. */
+p[role="status"].notice, p[role="status"]:not([class]), p[role="alert"].error, div[role="alert"].error, p.success, .draft-banner {
+  display: flex; gap: 10px; align-items: flex-start; margin: 16px 0; padding: 12px 16px; border-radius: 12px;
+  font-size: 14px; line-height: 21px; border: 1px solid transparent;
+}
+p[role="status"].notice, p[role="status"]:not([class]), .notice.draft-banner { background: var(--info-soft); border-color: #cddcf6; color: #1d3f86; }
+p[role="alert"].error, div[role="alert"].error, .error.draft-banner { background: var(--error-soft); border-color: #f6c9cb; color: #a3242a; }
+div[role="alert"].error { display: block; }
+p.success { background: var(--success-soft); border-color: #bfe6d1; color: var(--success); }
+p[role="status"].notice::before, p[role="status"]:not([class])::before, .notice.draft-banner::before { content: 'i'; flex: 0 0 20px; height: 20px; border-radius: 50%; background: #2456b8; color: #fff; font: 700 12px/20px Georgia, serif; text-align: center; }
+p[role="alert"].error::before, .error.draft-banner::before { content: '!'; flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--error); color: #fff; font-weight: 800; font-size: 12px; line-height: 20px; text-align: center; }
+p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--success); color: #fff; font-weight: 800; font-size: 12px; line-height: 20px; text-align: center; }
+.staff-mode.notice, .staff-mode.error { align-items: center; flex-wrap: wrap; }
+.staff-mode-switch { margin-left: auto !important; min-height: 32px; }
+
+/* Empty state */
+.empty-state { margin: 16px 0; padding: 20px; border: 1px dashed var(--border-strong); border-radius: 14px; background: #fafbff; color: var(--muted); text-align: center; }
+.empty-state-large { display: grid; gap: 6px; padding: 40px 24px; }
+.empty-state strong { color: var(--text); font-size: 15px; }
+
+/* "지금 적용 중" summary */
+.applied-summary { margin: 16px 0; padding: 16px 20px; border-radius: 14px; background: linear-gradient(135deg, #f3f2ff, #f7f5ff); border: 1px solid #dedcff; }
+.applied-title { font-size: 12px; font-weight: 700; color: var(--brand-deep); letter-spacing: .02em; }
+.applied-summary ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.applied-summary li { padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid #dedcff; font-weight: 700; font-size: 13px; }
+.applied-note { margin-top: 10px !important; color: var(--muted); font-size: 13px; }
+
+/* Modal (editing tools) */
+.nf-modal { width: min(560px, 94vw); max-height: 90vh; padding: 0; border: 0; border-radius: 20px; background: var(--surface); color: var(--text); box-shadow: 0 30px 80px #0f11334d; }
+.nf-modal-wide { width: min(860px, 96vw); }
+.nf-modal::backdrop { background: #0f112f73; backdrop-filter: blur(2px); }
+.nf-modal-inner { display: flex; flex-direction: column; max-height: 90vh; }
+.nf-modal-head { display: flex; justify-content: space-between; gap: 16px; padding: 22px 24px 16px; border-bottom: 1px solid var(--border); }
+.nf-modal-head h2 { font-size: 18px; line-height: 26px; margin: 0; }
+.nf-modal-head p { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 20px; }
+.nf-modal-close { flex: 0 0 auto; min-height: 36px !important; width: 36px; padding: 0 !important; border-radius: 10px !important; background: var(--subtle) !important; color: var(--text) !important; font-size: 20px !important; }
+.nf-modal-body { padding: 20px 24px 24px; overflow: auto; }
+.modal-form { display: grid; gap: 14px; }
+.modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
+.modal-actions > a, .modal-actions > .link { margin-right: auto; }
+.modal-stack { display: grid; gap: 16px; }
+.modal-stack .team-editor { padding: 16px; border: 1px solid var(--border); border-radius: 14px; }
+
+/* Settings panel over the monthly roster */
+.roster-settings-panel { width: min(1120px, 96vw) !important; }
+.panel-toolbar { padding: 18px 28px !important; }
+.panel-toolbar-title { display: grid; gap: 2px; }
+.panel-eyebrow { font-size: 12px; color: var(--muted); }
+.panel-toolbar-title strong { font-size: 18px; line-height: 26px; }
+.panel-close { min-height: 40px !important; padding: 8px 18px !important; border-color: var(--border-strong) !important; background: var(--surface) !important; color: var(--text) !important; }
+.panel-body { padding: 8px 12px 24px; }
+.roster-settings-panel .page { max-width: none; margin: 0; }
+
+/* Monthly roster setup groups */
+.roster-setup-groups section { display: flex; flex-direction: column; gap: 10px; padding: 20px !important; }
+.roster-setup-groups h2 { margin: 0 !important; }
+.setup-hint { color: var(--muted); font-size: 13px; line-height: 19px; }
+.setup-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.setup-buttons button { margin: 0 !important; min-height: 38px; padding: 8px 14px; }
+.roster-setup-groups a.button { align-self: flex-start; min-height: 40px; padding: 8px 16px; font-size: 14px; }
+.draft-header { align-items: center; gap: 16px; }
+.draft-month .month-title-small { font-size: 14px; font-weight: 600; color: var(--text); }
+.draft-generation [role="alert"].error { background: var(--warning-soft); border-color: #f3d79b; color: #6b4300; }
+.draft-generation [role="alert"].error > p:first-child { font-weight: 700; margin-bottom: 8px; }
+
+/* Members toolbar */
+.staff-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; }
+.staff-toolbar button { min-height: 40px; padding: 8px 16px; font-size: 14px; }
+
+/* Ward chooser */
+.wards-page { max-width: none !important; padding: 0 !important; }
+.chooser { min-height: 100svh; padding: 24px; background: radial-gradient(1200px 500px at 50% -10%, #eceaff 0%, transparent 60%), var(--bg); }
+.chooser-corner { position: fixed; top: 24px; left: 24px; z-index: 5; display: inline-flex; padding: 18px 26px; border-radius: 20px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); }
+.chooser-main { width: min(760px, 100%); margin: 48px auto 0; }
+/* 고정 배너와 본문이 겹치지 않도록: 넓은 화면은 본문이 가운데라 여유가 있고, 좁으면 배너 높이만큼 내린다 */
+@media (max-width: 1340px) { .chooser-main { margin-top: 120px; } }
+.chooser-main h1 { font-size: 28px; line-height: 38px; letter-spacing: -0.02em; }
+.chooser-lead { margin-top: 8px; color: var(--muted); }
+.chooser-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 24px 0 16px; }
+.chooser-field { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 14px; background: #fff; }
+.chooser-field:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px #5b5bf033; }
+.chooser-field svg { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.chooser-field input, .chooser-field select { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 15px; padding: 12px 0; }
+.chooser-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.chooser-card { display: flex; align-items: center; gap: 16px; padding: 22px 26px; border: 1.5px solid var(--border); border-radius: 18px; background: #fff; color: var(--text); text-decoration: none; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.chooser-card:hover { border-color: #b9b7ff; box-shadow: 0 8px 24px #4f46e51a; transform: translateY(-1px); }
+.chooser-card-copy { flex: 1; display: grid; gap: 10px; min-width: 0; }
+.chooser-card-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.chooser-card-title strong { font-size: 19px; line-height: 26px; }
+.chooser-recent { color: var(--brand); font-size: 13px; font-weight: 700; }
+.chooser-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; }
+.chooser-role { padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+.chooser-role-admin { background: var(--brand-soft); color: var(--brand-deep); }
+.chooser-role-member { background: #e8f1ff; color: #1f4fae; }
+.chooser-chevron { color: var(--muted); font-size: 26px; }
+.chooser-footer { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; color: var(--muted); }
+
+/* Off-request grid header readability */
+.off-requests .off-filter-row { gap: 12px; margin-bottom: 8px; }
+
+/* More page: centered card grid on desktop */
+@media (min-width: 1024px) {
+  .ward-more .card { margin: 0 0 16px; }
+}
+.more-list a { justify-content: space-between !important; min-height: 52px; font-size: 15px; }
+.more-list a > :last-child { margin-left: auto; color: var(--muted); }
+.more-list li + li { border-top: 1px solid var(--border); }
+.draft-title { flex: 1 1 420px; }
+.draft-month { margin-left: auto; }
+.more-list a { display: flex !important; width: 100%; } .more-list .ward-chevron { margin-left: auto !important; }
+.more-list a > .ward-chevron { flex: 0 0 auto !important; }
+
+/* 관련 설정 링크 묶음 */
+.related-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 16px; }
+.related-links > span { font-size: 13px; color: var(--muted, #6b7280); font-weight: 600; }
+.related-links a { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 999px; font-size: 13px; text-decoration: none; background: #fff; }
+.related-links a:hover { border-color: var(--accent, #2563eb); }
+.related-links button { min-height: 0; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; background: var(--surface); color: var(--brand-deep, #4338ca); box-shadow: none; }
+.related-links button:hover:not(:disabled) { background: var(--subtle); }
+/* 설정 패널 안에서는 페이지 밖으로 나가는 '내 병동' 링크를 숨김 */
+.roster-settings-panel .toolbar .actions a[href="/wards"] { display: none; }
+
+/* 좁은 옆 칸의 문제·희망 오프 목록: 내용은 줄바꿈, 종류 표시는 한 줄 배지 */
+.draft-page button.draft-problem { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; line-height: 20px; }
+.draft-page button.draft-problem > span:first-child { min-width: 0; }
+.draft-problem-kind { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--subtle); }
+
+/* 모달·설정 패널이 열려 있으면 뒤 페이지는 스크롤되지 않고, 패널 안 스크롤이 끝나도 뒤로 넘어가지 않음 */
+html:has(dialog[open]) { overflow: hidden; }
+dialog[open], .nf-modal-body, .panel-body { overscroll-behavior: contain; }

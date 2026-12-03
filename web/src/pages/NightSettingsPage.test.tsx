@@ -7,8 +7,9 @@ import { moveMonth } from '../roster/PublishedRosterStore'
 
 const path = `/wards/${WARD_1.wardId}/night-settings`
 const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
-function setup(admin = true) {
+function setup(admin = true, configureNight: (night: FakeNightServer) => void = () => {}) {
   const night = new FakeNightServer()
+  configureNight(night)
   const app = setupApp(path, { configure: ({ server, backend }) => {
     server.signInAs(USER_A)
     const base = backend.fetch
@@ -19,6 +20,17 @@ function setup(admin = true) {
   } })
   return { ...app, night }
 }
+
+it('counts only nurses whose non-cancelled term includes the current month in the summary', async () => {
+  const now = thisMonth()
+  setup(true, night => {
+    night.term('n-1', moveMonth(now, -3), moveMonth(now, -1))
+    night.term('n-1', now, now)
+    night.term('n-2', moveMonth(now, 1), moveMonth(now, 3))
+  })
+  const summary = await screen.findByRole('region', { name: '지금 적용 중인 설정' })
+  expect(summary).toHaveTextContent(`Night 전담 ${now} · 1명 적용 중`)
+})
 
 it('saves the Night policy and explains a conflict with the latest values', async () => {
   const app = setup(); const user = userEvent.setup()

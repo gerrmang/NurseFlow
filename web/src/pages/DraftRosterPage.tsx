@@ -1,5 +1,5 @@
 import { useShellWard } from '../ui/WardNav'
-import { RosterSettingsPanel, SETTINGS_PANELS } from './RosterSettingsPanel'
+import { RosterSettingsPanel, SETTINGS_PANELS, type SettingsPanel } from './RosterSettingsPanel'
 import { DemandEditor } from '../draft/DemandEditor'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
@@ -25,8 +25,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const [api] = useState(() => createDraftApi((path, init) => manager.authorizedFetch(path, init), wardId))
   const [params, setParams] = useSearchParams()
   const panel = params.get('panel') ?? ''
-  const [demandOpen, setDemandOpen] = useState(false)
-  const openPanel = (name: string, view?: string | null) => setParams({ month: state.month, panel: name, ...(view ? {view} : {}) }, { replace: true })
+  const openPanel = (name: SettingsPanel | string, view?: string | null) => setParams({ month: state.month, panel: name, ...(view ? {view} : {}) }, { replace: true })
   const [store] = useState(() => new DraftRosterStore(wardId, api, manager.api, { month: params.get('month') ?? undefined }))
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [review] = useState(() => new DraftReviewStore(api, store))
@@ -93,12 +92,16 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
         </div>
       </header>
       {state.ward && <><fieldset className="admin-fields" disabled={monthLocked}><legend className="sr-only">월간 근무표 설정 작업</legend><nav className="roster-setup-groups" aria-label="근무표 설정">
-        <section><h2>1 기본 설정</h2><button className="secondary" onClick={()=>openPanel('staff')}>구성원·팀</button><button className="secondary" onClick={()=>openPanel('schedule-settings')}>근무 유형</button><button className="secondary" onClick={()=>openPanel('rules')}>근무 규칙</button><button className="secondary" onClick={()=>setDemandOpen(v=>!v)} aria-expanded={demandOpen}>팀별 필요 인원</button></section>
-        <section><h2>2 이번 달 조정</h2><button className="secondary" onClick={()=>setDemandOpen(true)}>날짜별 인원</button><button className="secondary" onClick={()=>openPanel('schedule-settings')}>승인 휴가</button><button className="secondary" onClick={()=>openPanel('holiday-settings')}>휴일·목표시간</button><button className="secondary" onClick={()=>openPanel('off-requests')}>희망 오프</button><button className="secondary" onClick={()=>openPanel('night-settings')}>Night 전담</button><button className="secondary" onClick={()=>openPanel('rules')}>지원근무</button></section>
-        <section><h2>3 자동배치·검토</h2><a href="#roster-placement">월간 표에서 편성·공개</a></section>
+        <section><h2>1 기본 설정</h2><p className="setup-hint">병동에 한 번 정해 두면 매달 그대로 써요.</p><div className="setup-buttons"><button className="secondary" onClick={()=>openPanel('staff')}>구성원·팀</button><button className="secondary" onClick={()=>openPanel('schedule-settings')}>근무 유형</button><button className="secondary" onClick={()=>openPanel('rules')}>근무 규칙</button><button className="secondary" onClick={()=>openPanel('team-demand')}>팀별 필요 인원</button></div></section>
+        <section><h2>2 이번 달 조정</h2><p className="setup-hint">{month}월에만 적용돼요. 바꾸면 다음 자동배치에 반영돼요.</p><div className="setup-buttons"><button className="secondary" onClick={()=>openPanel('demand')}>날짜별 인원</button><button className="secondary" onClick={()=>openPanel('absences')}>승인 휴가</button><button className="secondary" onClick={()=>openPanel('holiday-settings')}>휴일·목표시간</button><button className="secondary" onClick={()=>openPanel('off-requests')}>희망 오프</button><button className="secondary" onClick={()=>openPanel('night-settings')}>Night 전담</button><button className="secondary" onClick={()=>openPanel('rules')}>지원근무</button></div></section>
+        <section><h2>3 자동배치·검토</h2><p className="setup-hint">설정을 마치면 아래에서 자동배치하고, 문제 칸을 고친 뒤 공개해요.</p><a className="button" href="#roster-placement">편성·공개로 이동</a></section>
       </nav></fieldset><Stepper step={step} /></>}
-      {state.ward && demandOpen && <DemandEditor key={state.roster?.etag ?? state.month} wardId={wardId} month={state.month} roster={state.roster} teams={state.teams} disabled={locked || state.conflict} onSaved={refresh} />}
-      {state.ward && SETTINGS_PANELS.some(p=>p===panel) && <RosterSettingsPanel key={panel} panel={panel} wardId={wardId} month={state.month} onClose={()=>{ setParams({month:state.month},{replace:true});void refresh() }} />}
+      {state.ward && SETTINGS_PANELS.some(p=>p===panel) && <RosterSettingsPanel key={`${panel}:${params.get('view') ?? ''}`} panel={panel} wardId={wardId} month={state.month} onNavigate={openPanel}
+        onClose={()=>{ setParams({month:state.month},{replace:true});void refresh() }}>
+        {panel === 'demand' ? (state.roster
+          ? <DemandEditor key={state.roster.etag} wardId={wardId} month={state.month} roster={state.roster} teams={state.teams} disabled={locked || state.conflict} onSaved={refresh} />
+          : <p className="empty-state">{month}월 초안을 먼저 만들면 날짜별 필요 인원을 정할 수 있어요.</p>) : undefined}
+      </RosterSettingsPanel>}
 
       {state.loading && <p role="status">근무표를 불러오고 있어요…</p>}
       {state.busy && <p role="status">처리하고 있어요. 잠시 기다려 주세요.</p>}
@@ -131,7 +134,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
       {showPrepare && !publishedHere && <PrepareCard state={reviewState} wardId={wardId} month={state.month} revising={state.publishedExists}
         disabled={locked || state.conflict || review.holding} onCreate={() => void store.createDraft()} />}
       {showPrepare && !publishedHere && <PendingOffRequestsCard off={off} wardId={wardId} month={state.month} disabled={locked} />}
-      {state.roster && state.roster.value.slots.length === 0 && !demandOpen && <DemandEditor key={state.roster.etag} wardId={wardId} month={state.month} roster={state.roster} teams={state.teams} disabled={locked || state.conflict} onSaved={refresh} />}
+      {state.roster && state.roster.value.slots.length === 0 && panel !== 'demand' && <DemandEditor key={state.roster.etag} wardId={wardId} month={state.month} roster={state.roster} teams={state.teams} disabled={locked || state.conflict} onSaved={refresh} />}
       {state.roster && state.roster.value.slots.length > 0 && <DraftContent key={`content-${state.roster.value.rosterId}`} wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
         off={off}
         onConfirm={() => setConfirmFor(state.roster!.value.rosterId)} confirmDisabled={(locked && !state.held) || state.conflict || reviewState.loading || !reviewState.check || reviewState.loadedFor !== `${state.roster.value.rosterId}:${state.roster.etag}`} month={month} />}

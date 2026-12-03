@@ -4,6 +4,7 @@ import type { StaffMember, Team } from '../api/types'
 import type { components } from '../api/schema.gen'
 import { useSessionManager } from '../session/SessionContext'
 import { datesOf } from '../draft/requirementTemplate'
+import { AppliedSummary } from '../ui/AppliedSummary'
 
 type Allowance = components['schemas']['SupportAllowance']
 export function RosterAdvancedSettings({ wardId, month }: { wardId: string; month: string }) {
@@ -31,16 +32,20 @@ export function RosterAdvancedSettings({ wardId, month }: { wardId: string; mont
     setBusy(true); setNotice('')
     try {
       await readJson(await manager.authorizedFetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }))
-      key.current = crypto.randomUUID(); setAttempt(n => n + 1); setNotice('저장했어요. 초안 검토에서 변경 결과를 확인해 주세요.'); setRevoke(null)
+      key.current = crypto.randomUUID(); setAttempt(n => n + 1); setNotice('저장했어요. 다음 자동배치부터 반영돼요. 이미 배치한 초안은 다시 자동배치해야 바뀌어요.'); setRevoke(null)
     } catch (e) {
       const error = asApiError(e)
       if (error.status === 401 || error.status === 403) setData(null)
       setNotice(error.status === 412 ? '다른 곳에서 정책이 바뀌었어요. 최신 설정을 조회해 주세요.' : '저장하지 못했어요. 입력값과 연결을 확인해 주세요.')
     } finally { setBusy(false) }
   }
-  return <section className="page"><h1>근무 규칙·지원근무</h1>
-    <button className="secondary" disabled={busy} onClick={() => setAttempt(n => n + 1)}>최신 설정 조회</button>
-    {notice && <p role="status">{notice}</p>}
+  const monthAllowances = data?.allowances.filter(a => a.startDate <= datesOf(month).at(-1)! && a.endDate >= `${month}-01`) ?? []
+  const ok = notice.startsWith('저장했어요')
+  return <section className="page"><header className="toolbar"><div><h1>근무 규칙·지원근무</h1><p>모든 자동배치와 직접 배치에 서버가 적용하는 규칙이에요.</p></div>
+    <button className="secondary" disabled={busy} onClick={() => setAttempt(n => n + 1)}>최신 설정 조회</button></header>
+    {notice && <p role={ok ? 'status' : 'alert'} className={ok ? 'success' : 'error'}>{notice}</p>}
+    {data && <AppliedSummary items={[`연속근무 최대 ${data.limit}일`, `${Number(month.slice(5, 7))}월 팀 간 지원 허용 ${monthAllowances.length}건`]}
+      note="연속근무 규칙과 지원 허용은 서버의 필수 규칙이에요. 저장하면 다음 자동배치와 칸 직접 배치에 바로 적용돼요." />}
     {data && <fieldset disabled={busy}><legend className="sr-only">규칙·지원근무 입력</legend>
       <section className="card"><h2>연속근무 규칙</h2><form onSubmit={e => { e.preventDefault(); void write('/consecutive-work-policy', 'PUT', { maxConsecutiveWorkDays: limit }, { 'If-Match': data.etag }) }}>
         <label className="field">최대 연속근무 일수<input type="number" min={1} max={31} required value={limit} onChange={e => setLimit(Number(e.target.value))} /></label><button>규칙 저장</button>

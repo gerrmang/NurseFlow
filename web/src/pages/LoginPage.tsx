@@ -8,14 +8,16 @@ import { SessionStatusView } from './SessionStatusView'
 import { AUTO_OPEN_WARD } from './WardsPage'
 import { Brand } from '../ui/Brand'
 import { ShiftChip } from '../ui/ShiftChip'
+import { enterDemo, type DemoRole } from '../demo/demoMode'
 
-/** Fictional accounts of the local demo runtime (scripts/demo). Any password works there; nothing real is stored. */
+/**
+ * Fictional demo accounts. They open the in-browser demo mode (src/demo), which needs no server and
+ * saves nothing. Any password works; nothing real is stored.
+ */
 export const DEMO_ACCOUNTS = [
-  { id: 'admin', label: '병동 관리자', hint: '근무표 작성·확정' },
-  { id: 'nurse-a2', label: '간호사 A2', hint: '내 근무·희망 오프' },
-  { id: 'nurse-b2', label: '간호사 B2', hint: '내 근무·희망 오프' },
-  { id: 'nurse-c2', label: '간호사 C2', hint: '내 근무·희망 오프' },
-] as const
+  { id: 'admin', role: 'admin', label: '병동 관리자', hint: '근무표 작성·확정·공개' },
+  { id: 'nurse-a2', role: 'nurse', label: '간호사 A2', hint: '내 근무·희망 오프' },
+] as const satisfies readonly { id: string; role: DemoRole; label: string; hint: string }[]
 
 const PREVIEW = [
   ['김하늘', 'D', 'D', 'E', 'E', 'N', 'OF', 'OF'],
@@ -48,16 +50,24 @@ export function LoginPage() {
   const notice = routeNotice ?? state.notice
   const cookiesDisabled = typeof navigator !== 'undefined' && navigator.cookieEnabled === false
 
-  const start = async (key: string, demoAccount?: string) => {
+  const start = async (key: string) => {
     setBusy(key)
     setErrorCode(null)
     setInfo(null)
     try {
-      await manager.beginKakaoLogin(demoAccount)
+      await manager.beginKakaoLogin()
     } catch (error) {
       setErrorCode(asApiError(error).code)
       setBusy(null)
     }
+  }
+
+  const startDemo = (key: string, role: DemoRole) => {
+    setBusy(key)
+    setErrorCode(null)
+    setInfo(null)
+    enterDemo(role)
+    void manager.restore()
   }
 
   const submit = (event: FormEvent) => {
@@ -65,7 +75,7 @@ export function LoginPage() {
     const id = loginId.trim().toLowerCase()
     const account = DEMO_ACCOUNTS.find(item => item.id === id || item.id.replace('nurse-', '') === id)
     if (!account || password.length === 0) { setInfo(null); setErrorCode('UNKNOWN_DEMO_ACCOUNT'); return }
-    void start('form', account.id)
+    startDemo('form', account.role)
   }
 
   const social = (kind: Social) => {
@@ -136,12 +146,12 @@ export function LoginPage() {
             <button type="button" className="social social-naver" onClick={() => social('naver')} disabled={disabled}><NaverIcon />네이버로 계속하기</button>
           </div>
 
-          <details className="auth-demo">
+          <details className="auth-demo" open>
             <summary>시연 계정으로 바로 둘러보기</summary>
-            <p>로컬 시연 서버 전용 가상 계정이에요. 비밀번호는 아무 값이나 넣으면 돼요.</p>
+            <p>서버 없이 가상 병동(12월 공개 근무표, 1월 초안·희망 오프)을 둘러봐요. 데모 모드에서는 바꾼 내용이 저장되지 않아요.</p>
             <div className="auth-demo-list">
               {DEMO_ACCOUNTS.map(account => (
-                <button key={account.id} type="button" className="secondary" disabled={disabled} onClick={() => { setLoginId(account.id); setPassword('demo'); void start(`demo:${account.id}`, account.id) }}>
+                <button key={account.id} type="button" className="secondary" disabled={disabled} onClick={() => startDemo(`demo:${account.id}`, account.role)}>
                   <strong>{account.label}</strong><span>{busy === `demo:${account.id}` ? '들어가는 중…' : `${account.id} · ${account.hint}`}</span>
                 </button>
               ))}

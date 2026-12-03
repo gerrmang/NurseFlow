@@ -113,7 +113,11 @@ export class SessionManager {
     this.setState({ status: 'restoring' })
     const outcome = await this.refreshSession()
     if (epoch !== this.epoch || outcome.ok) return
-    if (outcome.error.status === 401) {
+    if (outcome.error.code === 'SERVER_UNAVAILABLE') {
+      // 시작할 때 서버에 닿지 못함(웹만 띄운 경우 등): 로그인 화면과 시연 계정 안내를 보여 준다.
+      // 로그인 중 토큰 갱신(renewAfter)에서는 같은 오류라도 세션을 유지하고 연결 오류로만 알린다.
+      this.setState({ status: 'signedOut', notice: 'SERVER_UNAVAILABLE' })
+    } else if (outcome.error.status === 401) {
       this.setState({ status: 'signedOut' })
     } else {
       this.setState({ status: 'restoreFailed', code: outcome.error.code })

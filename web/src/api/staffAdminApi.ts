@@ -25,6 +25,10 @@ export function createStaffAdminApi(fetch: AuthorizedFetch, wardId: string) {
       }
       return value
     },
+    /** Local-test switch for unlinked fictional nurses (server's ward demo mode). The page offers it only in a dev build. */
+    setDemoMode: async (enabled: boolean, policyRevision: number) => readJson<RosterEligibility>(await fetch(`${base}/roster-eligibility`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': `"policy-${policyRevision}"` }, body: JSON.stringify({ demoMode: enabled }),
+    })),
     createTeam: async (input: TeamInput) => readJson<Team>(await fetch(`${base}/teams`, json('POST', input))),
     updateTeam: async (id: string, input: TeamInput) => readJson<Team>(await fetch(team(id), json('PUT', input))),
     deleteTeam: async (id: string) => expectNoContent(await fetch(team(id), json('DELETE'))),

@@ -10,6 +10,7 @@ import { compareInstants, localTime, toInstant } from '../schedule/timeZone'
 import { useSessionManager } from '../session/SessionContext'
 import { ShiftCatalog } from '../schedule/ScheduleViews'
 import { autoRecognized, defaultFor, durationMinutes, hoursLabel, missingDefaults, spansMidnight } from '../schedule/shiftDefaults'
+import { usePanelNavigation } from './RosterSettingsPanel'
 import '../schedule/schedule-settings.css'
 
 type Confirm = (label: string, text: string, operation: () => Promise<unknown>, preview?: Preview) => void
@@ -17,7 +18,7 @@ type Run = (label: string, operation: () => Promise<unknown>) => Promise<boolean
 const patterns: Record<Pattern['workPattern'], string> = { GENERAL: '일반', DAY_EVENING_ONLY: 'D/E 전담', NIGHT_ONLY: 'N 전담' }
 const kindLabel: Record<Shift['kind'], string> = { DAY: '데이', EVENING: '이브닝', NIGHT: '나이트', OTHER: '기타' }
 
-export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
+export function ScheduleSettingsPage({ wardId, initialTab = 'shifts' }: { wardId: string; initialTab?: 'shifts' | 'patterns' | 'demand' | 'absences' }) {
   const manager = useSessionManager()
   const draftMonth = useDraftMonth()
   const store = useMemo(() => {
@@ -27,7 +28,8 @@ export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
     return new ScheduleSettingsStore(createScheduleSettingsApi(fetch, wardId), createStaffAdminApi(fetch, wardId), () => manager.api.getWards(), wardId, month)
   }, [manager, wardId, draftMonth])
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const [tab, setTab] = useState('shifts')
+  const panelNav = usePanelNavigation()
+  const [tab, setTab] = useState<string>(initialTab)
   const [confirmation, setConfirmation] = useState<{ label: string; text: string; operation: () => Promise<unknown>; preview?: Preview } | null>(null)
   const confirmationPanel = useRef<HTMLElement>(null)
   useEffect(() => { if (confirmation) confirmationPanel.current?.focus() }, [confirmation])
@@ -40,10 +42,11 @@ export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
     <div className="settings-main">
       <SettingsNav wardId={wardId} />
     <ReturnToDraft wardId={wardId} />
-    <header className="toolbar"><div><h1>근무 설정</h1><p className="settings-subtitle">{data?.wardName ?? '병동'} · 근무 유형과 편성 기준</p></div><div className="actions"><Link to="/wards">내 병동</Link><button className="secondary" disabled={state.loading || state.busy || confirmation !== null} onClick={() => void store.reload()}>새로고침</button></div></header>
+    <header className="toolbar"><div><h1>근무 설정</h1><p className="settings-subtitle">{data?.wardName ?? '병동'} · 근무 유형과 편성 기준</p></div><div className="actions"><Link className="button secondary" to="/wards">내 병동</Link><button className="secondary" disabled={state.loading || state.busy || confirmation !== null} onClick={() => void store.reload()}>새로고침</button></div></header>
     <p className="notice">입력한 설정은 서버가 검증해요. 변경 후 초안 재검증이 필요할 수 있고, 공개본은 재확정 전까지 유지돼요.</p>
-    {data && !state.forbidden && <Link to={`/wards/${encodeURIComponent(wardId)}/holiday-settings`}>휴일 달력·목표시간 설정</Link>}
-    {data && !state.forbidden && <Link to={`/wards/${encodeURIComponent(wardId)}/night-settings`}>Night 정책·전담 설정</Link>}
+    {data && !state.forbidden && <nav className="related-links" aria-label="관련 설정"><span>관련 설정</span>{panelNav
+      ? <><button type="button" onClick={() => panelNav('holiday-settings')}>휴일 달력·목표시간 설정</button><button type="button" onClick={() => panelNav('night-settings')}>Night 정책·전담 설정</button></>
+      : <><Link to={`/wards/${encodeURIComponent(wardId)}/holiday-settings`}>휴일 달력·목표시간 설정</Link><Link to={`/wards/${encodeURIComponent(wardId)}/night-settings`}>Night 정책·전담 설정</Link></>}</nav>}
     {state.loading && <p role="status">최신 설정을 불러오고 있어요…</p>}
     {state.notice && <p role="status" className="notice">{state.notice}</p>}
     {state.forbidden && <p role="alert">관리 권한 또는 세션이 변경됐어요. <Link to="/wards">내 병동에서 다시 확인해 주세요.</Link></p>}
@@ -54,7 +57,7 @@ export function ScheduleSettingsPage({ wardId }: { wardId: string }) {
       <div className="actions"><button disabled={state.busy || state.loading || state.stale || state.uncertain} onClick={() => { const action = confirmation; setConfirmation(null); void run(action.label, action.operation) }}>확인하고 저장</button><button className="secondary" onClick={() => setConfirmation(null)}>취소</button></div>
     </section>}
     {data && !state.forbidden && <>
-      <nav className="settings-tabs" aria-label="근무 설정 메뉴">{[['shifts', '근무 유형'], ['patterns', '근무 형태'], ['demand', '팀별 필요 인원'], ['absences', '승인 VY·반차']].map(([id, label]) => <button key={id} className="secondary" aria-pressed={tab === id} disabled={state.busy || confirmation !== null} onClick={() => setTab(id!)}>{label}</button>)}</nav>
+      <nav className="settings-tabs" aria-label="근무 설정 메뉴">{[['shifts', '근무 유형'], ['patterns', '근무 형태'], ['demand', '팀별 필요 인원'], ['absences', '승인 휴가·반차']].map(([id, label]) => <button key={id} className="secondary" aria-pressed={tab === id} disabled={state.busy || confirmation !== null} onClick={() => setTab(id!)}>{label}</button>)}</nav>
       {(tab === 'demand' || tab === 'absences') && <section className="card"><label className="field">대상 월<input aria-label="대상 월" type="month" value={state.month} min="0001-01" max="9999-12" disabled={state.busy || state.loading || state.uncertain || confirmation !== null} onChange={e => void store.setMonth(e.target.value)} /></label>
         {data.draft ? <p>초안 revision {data.draft.value.revision} · {data.draft.value.timeZone}{data.draft.value.needsRevalidation ? ' · 재검증 필요' : ''}</p> : <><p>이 달의 수정 가능한 초안이 없어요.</p><button disabled={locked} onClick={() => confirm('초안 생성', `${state.month} 초안을 만들까요? 기존 공개본은 유지해요.`, () => store.api.createRoster(state.month, crypto.randomUUID()))}>이 달 초안 만들기</button></>}
       </section>}

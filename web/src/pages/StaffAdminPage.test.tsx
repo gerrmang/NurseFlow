@@ -37,34 +37,34 @@ it('describes team, order, stage, senior eligibility and account connection on s
 it('labels server demo mode and replaces it after a successful refresh', async () => {
   const app = open()
   app.data.demoMode = true
-  expect(await screen.findByText(/시연 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
+  expect(await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
   app.data.demoMode = false
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
   expect(await screen.findByText(/일반 모드 · 초대를 수락한/)).toBeInTheDocument()
-  expect(screen.queryByText(/시연 모드 · 계정이 연결되지 않은/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/테스트 모드 · 계정이 연결되지 않은/)).not.toBeInTheDocument()
 })
 it('does not label a failed mode refresh as normal mode', async () => {
   const app = open()
   app.data.demoMode = true
-  await screen.findByText(/시연 모드 · 계정이 연결되지 않은/)
+  await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)
   app.data.eligibilityFails = true
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
-  await screen.findByText(/시연 모드 확인 불가/)
+  await screen.findByText(/테스트 모드 확인 불가/)
   expect(screen.queryByText(/일반 모드 · 초대를 수락한/)).not.toBeInTheDocument()
-  await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
+  await app.user.click(screen.getByRole('button', { name: /^팀 설정/ })); await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
   expect(screen.getByRole('button', { name: '팀 추가' })).toBeEnabled()
-  expect(screen.getByRole('button', { name: NURSE_A.displayName })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: NURSE_A.displayName, hidden: true })).toBeInTheDocument()
   app.data.eligibilityFails = false
   await app.user.click(screen.getByRole('button', { name: '최신 목록 불러오기' }))
-  expect(await screen.findByText(/시연 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
+  expect(await screen.findByText(/테스트 모드 · 계정이 연결되지 않은/)).toBeInTheDocument()
 })
 it('keeps management available when only mode lookup fails on entry', async () => {
   const app = open()
   app.data.eligibilityFails = true
-  await screen.findByText(/시연 모드 확인 불가/)
+  await screen.findByText(/테스트 모드 확인 불가/)
   expect(screen.getByRole('button', { name: NURSE_A.displayName })).toBeInTheDocument()
   expect(screen.queryByText(/일반 모드 · 초대를 수락한/)).not.toBeInTheDocument()
-  await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
+  await app.user.click(screen.getByRole('button', { name: /^팀 설정/ })); await app.user.type(screen.getByLabelText('새 팀 이름'), '가상 C팀')
   expect(screen.getByRole('button', { name: '팀 추가' })).toBeEnabled()
 })
 async function detail(app: ReturnType<typeof open>) { await app.user.click(await screen.findByRole('button', { name: NURSE_A.displayName })) }
@@ -79,7 +79,7 @@ it('rejects direct management navigation for a member without loading staff list
 it('shows active records by default and separates inactive records from membership status', async () => {
   const app = open()
   app.data.staff[1]!.active = false
-  await screen.findByLabelText('새 팀 이름')
+  await screen.findByRole('button', { name: /^팀 설정/ })
   expect(screen.queryByRole('button', { name: NURSE_B.displayName })).not.toBeInTheDocument()
   await app.user.click(screen.getByLabelText('비활성 기록 포함'))
   expect(screen.getByRole('button', { name: NURSE_B.displayName })).toBeInTheDocument()
@@ -88,6 +88,7 @@ it('shows active records by default and separates inactive records from membersh
 it('preserves all active team members when saving an order while a search hides one record', async () => {
   const app = open()
   await app.user.type(await screen.findByLabelText('간호사 이름 찾기'), NURSE_A.displayName)
+  await app.user.click(await screen.findByRole('button', { name: '팀 안 경력순 편집' }))
   const section = screen.getByRole('region', { name: `${TEAM_A.name} 경력순` })
   await app.user.click(within(section).getByRole('button', { name: `${NURSE_B.displayName} 위로` }))
   await app.user.click(within(section).getByRole('button', { name: '경력순 저장' }))
@@ -98,6 +99,7 @@ it('preserves all active team members when saving an order while a search hides 
 it('supports drag sorting and discards the edit when the server reports stale team membership', async () => {
   const app = open()
   app.writes.mockResolvedValueOnce(json(409, { code: 'TEAM_ORDER_STALE' }))
+  await app.user.click(await screen.findByRole('button', { name: '팀 안 경력순 편집' }))
   const section = await screen.findByRole('region', { name: `${TEAM_A.name} 경력순` })
   const rows = within(section).getAllByRole('listitem')
   fireEvent.dragStart(rows[1]!, { dataTransfer: { setData: vi.fn() } })
@@ -105,6 +107,7 @@ it('supports drag sorting and discards the edit when the server reports stale te
   fireEvent.drop(rows[0]!)
   await app.user.click(within(section).getByRole('button', { name: '경력순 저장' }))
   expect(await screen.findByText(/다른 화면에서 팀 구성이 바뀌었어요/)).toBeInTheDocument()
+  await app.user.click(await screen.findByRole('button', { name: '팀 안 경력순 편집' }))
   const fresh = screen.getByRole('region', { name: `${TEAM_A.name} 경력순` })
   expect(within(fresh).getAllByRole('listitem')[0]).toHaveTextContent(NURSE_A.displayName)
   expect(within(fresh).getByRole('button', { name: '경력순 저장' })).toBeDisabled()
@@ -184,14 +187,17 @@ it('removes all management controls after the caller relinquishes admin rights',
 it('requires a fresh list and acknowledgement after a lost creation response, without resending', async () => {
   const app = open()
   app.writes.mockRejectedValueOnce(new ApiError(0, 'NETWORK'))
+  await app.user.click(await screen.findByRole('button', { name: /^팀 설정/ }))
   await app.user.type(await screen.findByLabelText('새 팀 이름'), '가상 C팀')
   await app.user.click(screen.getByRole('button', { name: '팀 추가' }))
   await screen.findByRole('region', { name: '결과 확인' })
   await waitFor(() => expect(screen.getByRole('button', { name: '목록에서 결과를 확인했어요' })).toBeEnabled())
-  expect(screen.getByLabelText('새 팀 이름')).toBeDisabled()
+  // The editor closed with the reload; editing stays locked until the admin has checked the list.
+  expect(screen.queryByLabelText('새 팀 이름')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^팀 설정/ })).toBeDisabled()
   expect(app.writes).toHaveBeenCalledOnce()
   await app.user.click(screen.getByRole('button', { name: '목록에서 결과를 확인했어요' }))
-  expect(screen.getByLabelText('새 팀 이름')).toBeEnabled()
+  expect(screen.getByRole('button', { name: /^팀 설정/ })).toBeEnabled()
   expect(app.writes).toHaveBeenCalledOnce()
 })
 

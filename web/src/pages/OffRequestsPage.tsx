@@ -143,8 +143,10 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
         </div>
         <label className="off-nurse-filter"><span className="sr-only">간호사 필터</span><select aria-label="간호사 필터" value={filterNurse} onChange={e => store.updateDraft({ filterNurse: e.target.value })}><option value="">간호사 전체</option>{[...new Set(data.list.items.map(item => item.nurseId))].map(id => <option key={id} value={id}>{name(id)}</option>)}</select></label>
       </div>
-      {list.length === 0 && <p role="status">표시할 요청이 없어요.</p>}
-      <OffRequestGrid month={month} items={list} name={name} />
+      {list.length === 0 ? <div role="status" className="empty-state empty-state-large">
+        <strong>표시할 요청이 없어요.</strong>
+        <span>{data.list.items.length === 0 ? '간호사가 희망 오프를 신청하면 여기에 날짜별로 모여요. 간호사 대신 받은 요청은 오른쪽 대리 입력으로 넣을 수 있어요.' : '다른 상태나 간호사를 고르면 요청이 보여요.'}</span>
+      </div> : <OffRequestGrid month={month} items={list} name={name} />}
       <ul className="history-list off-request-list">{list.map(item => <li id={`off-request-${item.requestId}`} key={item.requestId}>
         <strong>{item.date} · {name(item.nurseId)}</strong>
         <span className={`off-request-state off-status-${item.status.toLowerCase()}`}>{offStatus[item.status]} · {item.source === 'ADMIN' ? '관리자 대리 입력' : '간호사 본인 입력'}{item.afterDeadline && ' · 마감 후 예외'}</span>

@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { MembersHeader } from '../ui/MembersHeader'
 import { ReturnToDraft } from '../ui/ReturnToDraft'
+import { Modal } from '../ui/Modal'
+import { demoRole } from '../demo/demoMode'
+import { usePanelNavigation } from './RosterSettingsPanel'
 import { createStaffAdminApi, type StaffDetailState } from '../api/staffAdminApi'
 import { asApiError } from '../api/http'
 import type { StaffMember, Team, WardMember } from '../api/types'
@@ -11,11 +14,17 @@ import { StaffAdminStore, type StaffData } from '../staff/StaffAdminStore'
 type Confirm = (label: string, explanation: string, operation: () => Promise<unknown>) => void
 type Run = (label: string, operation: () => Promise<unknown>) => Promise<boolean>
 const stage = (value: number | null | undefined) => value == null ? '미설정' : `${value}단계`
+/**
+ * Local-test switch (who: a developer or the product owner on a local dev server; why: try 자동배치 with
+ * nurses who have not accepted an invitation). Shown only in a Vite dev build, never in a production build.
+ */
+const TEST_SWITCH = () => import.meta.env.DEV && import.meta.env.MODE !== 'test' && !demoRole()
 const profileStatus = { MISSING: '미입력', PENDING: '확인 대기', CONFIRMED: '확인 완료' }
 
 export function StaffAdminPage({ wardId }: { wardId: string }) {
   const manager = useSessionManager()
-  const store = useMemo(() => new StaffAdminStore(createStaffAdminApi((path, init) => manager.authorizedFetch(path, init), wardId), () => manager.api.getWards(), wardId), [manager, wardId])
+  const api = useMemo(() => createStaffAdminApi((path, init) => manager.authorizedFetch(path, init), wardId), [manager, wardId])
+  const store = useMemo(() => new StaffAdminStore(api, () => manager.api.getWards(), wardId), [api, manager, wardId])
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
   // 권한 is a tab of the 구성원 header (`?view=roles`); a nurse's detail opens from the list.
   const [params] = useSearchParams()
@@ -35,10 +44,14 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
     <MembersHeader wardId={wardId} current={tab === 'members' ? 'roles' : 'staff'} subtitle={data && `${data.wardName} · 간호사 ${data.staff.filter(item => item.active).length}명 · 관리자 ${data.members.filter(item => item.active && item.roles.includes('WARD_ADMIN')).length}명`}
       actions={<button className="icon-button" aria-label="최신 목록 불러오기" title="최신 목록 불러오기" disabled={state.busy || state.loading || !!confirmation} onClick={() => void store.reload()}><span aria-hidden="true">↻</span></button>} />
     {!state.forbidden && <p role="status" className={`staff-mode ${data?.eligibility?.demoMode && !state.stale ? 'error' : 'notice'}`}>
-      {state.stale || !data ? '시연 모드 상태를 확인하고 있어요. 최신 목록을 불러와 주세요.' : !data.eligibility
-        ? '시연 모드 확인 불가 · 새로고침해 다시 확인해 주세요.' : data.eligibility.demoMode
-        ? '시연 모드 · 계정이 연결되지 않은 가상 간호사도 편성에 포함돼요. 실제 근무표로 사용하지 마세요.'
+      {state.stale || !data ? '테스트 모드 상태를 확인하고 있어요. 최신 목록을 불러와 주세요.' : !data.eligibility
+        ? '테스트 모드 확인 불가 · 새로고침해 다시 확인해 주세요.' : data.eligibility.demoMode
+        ? '테스트 모드 · 계정이 연결되지 않은 간호사도 편성에 포함돼요. 실제 근무표로 사용하지 마세요.'
         : '일반 모드 · 초대를 수락한 활성 간호사만 편성에 포함돼요.'}
+      {TEST_SWITCH() && data?.eligibility && !state.stale && <button type="button" className="secondary staff-mode-switch" disabled={state.busy || state.loading}
+        onClick={() => { const e = data.eligibility!; void run(e.demoMode ? '테스트 모드 끄기' : '테스트 모드 켜기', () => api.setDemoMode(!e.demoMode, e.policyRevision)) }}>
+        {data.eligibility.demoMode ? '테스트 모드 끄기' : '테스트 모드 켜기 (로컬 개발 전용)'}
+      </button>}
     </p>}
     {state.loading && <p role="status">최신 정보를 불러오고 있어요…</p>}
     {state.busy && <p role="status">변경 결과를 확인하고 있어요…</p>}
@@ -56,8 +69,7 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
       <fieldset className="admin-fields" disabled={locked}>
         <legend className="sr-only">병동 관리 입력</legend>
         {tab === 'staff' && <>
-          <StaffList key={`list:${state.version}`} data={data} store={store} run={run} onSelect={(id) => { setSelected(id); setDetail(true) }} />
-          <Teams key={`teams:${state.version}`} data={data} store={store} run={run} confirm={confirm} />
+          <StaffList key={`list:${state.version}`} data={data} store={store} run={run} confirm={confirm} onSelect={(id) => { setSelected(id); setDetail(true) }} />
         </>}
         {tab === 'detail' && <>
           <button type="button" className="link page-back" disabled={!!confirmation} onClick={() => setDetail(false)}>‹ 간호사 목록</button>
@@ -72,14 +84,14 @@ export function StaffAdminPage({ wardId }: { wardId: string }) {
 
 function Teams({ data, store, run, confirm }: { data: StaffData; store: StaffAdminStore; run: Run; confirm: Confirm }) {
   const [name, setName] = useState('')
-  return <details className="card staff-tool" open={data.teams.length === 0}><summary>팀 설정 · {data.teams.length}개</summary><section aria-label="팀 설정">
+  return <section aria-label="팀 설정" className="modal-stack">
     <form onSubmit={(event) => { event.preventDefault(); void run('팀 생성', () => store.api.createTeam({ name: name.trim() })) }}>
       <label className="field">새 팀 이름<input value={name} maxLength={50} onChange={(event) => setName(event.target.value)} /></label>
       <button disabled={!name.trim()}>팀 추가</button>
     </form>
     {data.teams.length === 0 && <p>아직 팀이 없어요. 팀을 먼저 추가해 주세요.</p>}
     {data.teams.map((team) => <TeamEditor key={team.teamId} team={team} store={store} run={run} confirm={confirm} />)}
-  </section></details>
+  </section>
 }
 
 function TeamEditor({ team, store, run, confirm }: { team: Team; store: StaffAdminStore; run: Run; confirm: Confirm }) {
@@ -95,7 +107,15 @@ function TeamEditor({ team, store, run, confirm }: { team: Team; store: StaffAdm
   </section>
 }
 
-function StaffList({ data, store, run, onSelect }: { data: StaffData; store: StaffAdminStore; run: Run; onSelect: (id: string) => void }) {
+type StaffTool = 'register' | 'order' | 'teams'
+
+function StaffList({ data, store, run, confirm, onSelect }: { data: StaffData; store: StaffAdminStore; run: Run; confirm: Confirm; onSelect: (id: string) => void }) {
+  const [tool, setTool] = useState<StaffTool | null>(null)
+  const panelNav = usePanelNavigation()
+  // A save closes its modal once the server accepted it; the page shows the result and the refreshed list.
+  const runAndClose: Run = async (label, op) => { const ok = await run(label, op); if (ok) setTool(null); return ok }
+  // An irreversible step (팀 삭제) is confirmed on the page, so the modal closes first.
+  const confirmOnPage: Confirm = (label, explanation, operation) => { setTool(null); confirm(label, explanation, operation) }
   const [query, setQuery] = useState('')
   const [incomplete, setIncomplete] = useState(false)
   const [includeInactive, setIncludeInactive] = useState(false)
@@ -108,6 +128,12 @@ function StaffList({ data, store, run, onSelect }: { data: StaffData; store: Sta
     return (data.teams.find((team) => team.teamId === a)?.sortOrder ?? 0) - (data.teams.find((team) => team.teamId === b)?.sortOrder ?? 0)
   })
   return <section className="staff-directory" aria-label="간호사 목록"><h2 className="sr-only">간호사 기록</h2>
+    <div className="staff-toolbar" role="toolbar" aria-label="팀·간호사 편집">
+      <button type="button" onClick={() => setTool('register')}>+ 간호사 등록</button>
+      <button type="button" className="secondary" disabled={data.teams.length === 0} onClick={() => setTool('order')}>팀 안 경력순 편집</button>
+      <button type="button" className="secondary" onClick={() => setTool('teams')}>팀 설정 · {data.teams.length}개</button>
+    </div>
+    {data.teams.length === 0 && <p className="empty-state">아직 팀이 없어요. <button type="button" className="link" onClick={() => setTool('teams')}>팀 설정</button>에서 팀을 먼저 추가해 주세요.</p>}
     <div className="staff-grid"><label className="field"><span className="sr-only">간호사 이름 찾기</span><input placeholder="이름으로 찾기" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <label className="check"><input type="checkbox" checked={includeInactive} onChange={(event) => setIncludeInactive(event.target.checked)} />비활성 기록 포함</label><label className="check"><input type="checkbox" checked={incomplete} onChange={e => setIncomplete(e.target.checked)} />미설정만</label></div>
     {visible.length === 0 && <p>표시할 간호사 기록이 없어요.</p>}
@@ -125,18 +151,24 @@ function StaffList({ data, store, run, onSelect }: { data: StaffData; store: Sta
         </li>)}</ul>
       </details>
     })}
-    <details className="card staff-tool" open={data.staff.length === 0}><summary>간호사 등록</summary>
-    <p className="notice">계정이 없는 간호사도 먼저 기록을 만들고, 초대 링크로 계정을 연결할 수 있어요.</p>
-    <form onSubmit={(event) => { event.preventDefault(); void run('간호사 기록 등록', () => store.api.createStaff({ displayName: name.trim(), qualifications: [], active: true, ...(teamId ? { teamId } : {}) })) }}>
-      <div className="staff-grid"><label className="field">새 간호사 이름<input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} /></label>
-        <TeamPicker label="등록할 팀" teams={data.teams} value={teamId} onChange={setTeamId} /></div>
-      <button disabled={!name.trim()}>계정 연결 전 기록 등록</button>
-    </form>
-    <Link to={`/wards/${encodeURIComponent(store.wardId)}/invitations`}>초대 관리에서 기록과 계정 연결</Link>
-    </details>
-    <details className="card staff-tool"><summary>팀 안 경력순 편집</summary><p className="notice">위가 더 선임이에요. 검색과 관계없이 팀의 활성 간호사 전체를 정렬해요. 드래그하거나 위로·아래로 버튼을 사용한 뒤 저장해 주세요.</p>
-    {data.teams.map((team) => <TeamOrder key={team.teamId} team={team} nurses={data.staff.filter((item) => item.active && item.team?.teamId === team.teamId)} store={store} run={run} />)}
-    </details>
+    {tool === 'register' && <Modal title="간호사 등록" description="계정이 없는 간호사도 먼저 기록을 만들고, 초대 링크로 계정을 연결할 수 있어요." onClose={() => setTool(null)}>
+      <form className="modal-form" onSubmit={(event) => { event.preventDefault(); void runAndClose('간호사 기록 등록', () => store.api.createStaff({ displayName: name.trim(), qualifications: [], active: true, ...(teamId ? { teamId } : {}) })) }}>
+        <label className="field">새 간호사 이름<input value={name} maxLength={100} autoFocus onChange={(event) => setName(event.target.value)} /></label>
+        <TeamPicker label="등록할 팀" teams={data.teams} value={teamId} onChange={setTeamId} />
+        <div className="modal-actions">
+          {panelNav ? <button type="button" className="link" onClick={() => panelNav('invitations')}>초대 관리에서 기록과 계정 연결</button>
+            : <Link to={`/wards/${encodeURIComponent(store.wardId)}/invitations`}>초대 관리에서 기록과 계정 연결</Link>}
+          <button type="button" className="secondary" onClick={() => setTool(null)}>닫기</button>
+          <button disabled={!name.trim()}>등록</button>
+        </div>
+      </form>
+    </Modal>}
+    {tool === 'order' && <Modal wide title="팀 안 경력순 편집" description="위가 더 선임이에요. 팀의 활성 간호사 전체를 정렬해요. 드래그하거나 위로·아래로 버튼을 쓴 뒤 팀마다 저장해 주세요." onClose={() => setTool(null)}>
+      <div className="modal-stack">{data.teams.map((team) => <TeamOrder key={team.teamId} team={team} nurses={data.staff.filter((item) => item.active && item.team?.teamId === team.teamId)} store={store} run={runAndClose} />)}</div>
+    </Modal>}
+    {tool === 'teams' && <Modal title="팀 설정" description="팀 이름과 표시 순서를 정해요. 활성 간호사가 있는 팀은 삭제할 수 없어요." onClose={() => setTool(null)}>
+      <Teams data={data} store={store} run={runAndClose} confirm={confirmOnPage} />
+    </Modal>}
   </section>
 }
 

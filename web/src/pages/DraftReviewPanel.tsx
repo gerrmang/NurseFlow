@@ -198,7 +198,7 @@ export function ConfirmDialog({ roster, review, state, teams, editLocked, onClos
   const month = Number(roster.value.month.slice(5, 7))
   const fresh = check && check.revision === roster.value.revision
   const nothingToAck = check && check.generalUnfilled.count + check.seniorUnfilled.count + check.hourShortfalls.count === 0
-  return <div className="draft-dialog-backdrop" onKeyDown={e => { if (e.key === 'Escape' && !state.confirming) onClose() }}>
+  return <div className="draft-dialog-backdrop" onKeyDown={e => { if (e.key === 'Escape' && !state.confirming) onClose() }} onClick={e => { if (e.target === e.currentTarget && !state.confirming) onClose() }}>
     <section className="card draft-dialog" role="dialog" aria-modal="true" aria-label="확정 전 확인">
       <h2 ref={heading} tabIndex={-1}>{monthLabel(roster.value.month)} 근무표를 공개할까요?</h2>
       <p className="draft-lead">공개하면 간호사 달력에 바로 보여요. 남은 항목을 확인했다고 체크해 주세요.</p>

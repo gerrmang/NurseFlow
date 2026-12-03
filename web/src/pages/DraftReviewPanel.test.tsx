@@ -225,9 +225,11 @@ it('sends a readiness fix back to the same month of the roster flow', async () =
   const later = (() => { const [y, m] = app.draft.month.split('-').map(Number) as [number, number]; const d = new Date(Date.UTC(y, m, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` })()
   await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
   await user.click(await screen.findByRole('link', { name: '구성원 관리로 가기' }))
-  const back = await screen.findByRole('button', { name: '닫기' })
-  expect(screen.getByRole('dialog')).toHaveTextContent(later)
-  await user.click(back); await user.click(screen.getByRole('button', {name:'설정 닫기'}))
+  const back = await screen.findByRole('button', { name: '설정 닫기' })
+  expect(screen.getByRole('dialog')).toHaveTextContent(`${later.slice(0, 4)}년 ${Number(later.slice(5, 7))}월 근무표 설정`)
+  // Closing does not ask again: the panel closes at once and the roster stays on the same month.
+  await user.click(back)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
 })
 
@@ -263,7 +265,7 @@ it.each([['희망 오프 검토하기'], ['휴일 달력 확인하기']])('opens
   await waitFor(() => expect(screen.getByLabelText('대상 월')).toHaveValue(later))
   await user.click(await screen.findByRole('button', { name: /참고할 항목 \d+개 보기/ }))
   await user.click(await screen.findByRole('link', { name: link }))
-  await screen.findByRole('dialog', { name: '근무표 세부 설정' })
+  await screen.findByRole('dialog', { name: /설정$/ })
   // The settings page asks for the draft's month first (the holiday page reads its calendar by month).
   if (link === '휴일 달력 확인하기') await waitFor(() => expect(app.draft.requests.filter(r => r.path.endsWith('/holiday-calendar')).at(-1)?.month).toBe(later))
   else await waitFor(() => expect(screen.getAllByLabelText('대상 월').every(input => (input as HTMLInputElement).value === later)).toBe(true))
