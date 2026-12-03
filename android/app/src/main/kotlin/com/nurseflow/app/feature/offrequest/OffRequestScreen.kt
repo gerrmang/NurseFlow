@@ -77,7 +77,7 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
                     Text("표시 시간대: ${zone.id} · 서버가 마감 여부를 최종 판단해요.")
                     Text(if (late) "마감 후 예외 접수 중 · 관리자 확정 전 편성에 반영되지 않아요." else "마감 전 미확정 신청은 선호이며, 확정된 날짜는 배치가 금지돼요.")
                     Text(if (model.admin) "월 본인 신청 한도 ${data.list.monthlyLimit}일 · 관리자 대리 입력은 한도에서 제외돼요." else "본인 신청 ${ownCount(data.list)} / ${data.list.monthlyLimit}일 · 반려·철회·관리자 대리 입력 제외")
-                    if (model.admin) Text(when (data.eligibility?.demoMode) { true -> "시연 모드 · 가상 간호사도 편성 대상에 포함돼요."; false -> "일반 모드 · 서버의 편성 대상을 사용해요."; null -> "편성 대상 확인 불가" })
+                    if (model.admin) Text(if (data.eligibility != null) "편성 대상 · 등록된 활성 간호사는 초대 수락 여부와 관계없이 포함돼요." else "편성 대상 확인 불가")
                 }
                 item {
                     Text(if (model.admin) "희망 오프 대리 입력" else if (late) "예외 요청 제출" else "희망 오프 신청", style = MaterialTheme.typography.titleMedium)
