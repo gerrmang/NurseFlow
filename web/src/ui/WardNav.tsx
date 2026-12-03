@@ -137,7 +137,7 @@ export function WardShell({ wardId, children }: { wardId: string; children: Reac
             <strong>{SECTION_TITLES[current]}</strong>
           </div>
           <div className="shell-topbar-tools">
-            {demoRole() && <span className="shell-demo" title="서버 없이 가상 병동 자료로 보여 주는 화면이에요">데모 모드 · 저장되지 않아요</span>}
+            {demoRole() && <span className="shell-demo" title="서버 없이 가상 병동 자료로 보여 주는 화면이에요. 바꾼 내용은 이 브라우저에만 잠시 반영되고, 새로고침하면 처음 상태로 돌아가요.">데모 모드 · 서버에 저장 안 됨</span>}
             <span className="shell-today">{todayLabel(now)}</span>
             <span className={`shell-role${admin ? ' shell-role-admin' : ''}`}>{admin ? '관리자' : '간호사'}</span>
             <span className="shell-avatar shell-avatar-sm" aria-hidden="true">{initial}</span>
