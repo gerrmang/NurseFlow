@@ -67,6 +67,32 @@ class DemoBackendTest {
         assertEquals(204, call("DELETE", "/rosters/$rosterId", admin).status)
     }
 
+    @Test fun `the daily demand table rebuilds the draft and saves next month defaults`() {
+        val ward = wardId()
+        val next = recording.nextMonth
+        val rosterId = call("GET", "/wards/$ward/rosters?month=$next", admin).body.obj()["items"]!!.jsonArray.single().jsonObject["rosterId"]!!.jsonPrimitive.content
+        val before = call("GET", "/rosters/$rosterId", admin).body.obj()["staffing"]!!.jsonObject["required"]!!.jsonPrimitive.int
+        // The recorded draft has no saved plan: its slots come back as usual counts plus date exceptions.
+        val plan = call("GET", "/rosters/$rosterId/demand-plan", admin).body.obj()
+        val rows = plan["rows"]!!.jsonArray
+        assertTrue(rows.isNotEmpty())
+        val row = rows[0].jsonObject
+        val day = "$next-02"
+        val extra = buildJsonObject { put("date", day); put("teamId", row["teamId"]!!); put("shiftTypeId", row["shiftTypeId"]!!); put("requiredCount", 9) }
+        val overrides = JsonArray(plan["overrides"]!!.jsonArray.filterNot { it.jsonObject["date"]!!.jsonPrimitive.content == day && it.jsonObject["teamId"] == row["teamId"] && it.jsonObject["shiftTypeId"] == row["shiftTypeId"] } + extra)
+        val body = buildJsonObject { put("plan", buildJsonObject { put("rows", rows); put("overrides", overrides) }); put("releaseSlotIds", JsonArray(emptyList())) }
+        val saved = call("PUT", "/rosters/$rosterId/demand-plan", admin, body.toString())
+        assertEquals(200, saved.status)
+        val usual = plan["overrides"]!!.jsonArray.firstOrNull { it.jsonObject["date"]!!.jsonPrimitive.content == day && it.jsonObject["teamId"] == row["teamId"] && it.jsonObject["shiftTypeId"] == row["shiftTypeId"] }
+            ?.jsonObject?.get("requiredCount")?.jsonPrimitive?.int ?: row["requiredCount"]!!.jsonPrimitive.int
+        assertEquals(before + 9 - usual, saved.body.obj()["staffing"]!!.jsonObject["required"]!!.jsonPrimitive.int)
+        assertEquals(overrides, call("GET", "/rosters/$rosterId/demand-plan", admin).body.obj()["overrides"])
+        val template = call("GET", "/wards/$ward/demand-template", admin).body.obj()
+        val stored = call("PUT", "/wards/$ward/demand-template", admin, buildJsonObject { put("revision", template["revision"]!!); put("rows", rows) }.toString()).body.obj()
+        assertEquals(template["revision"]!!.jsonPrimitive.int + 1, stored["revision"]!!.jsonPrimitive.int)
+        assertEquals(rows, call("GET", "/wards/$ward/demand-template", admin).body.obj()["rows"])
+    }
+
     @Test fun `a manual placement that breaks a hard rule is refused with the rule`() {
         val ward = wardId()
         val rosterId = call("GET", "/wards/$ward/rosters?month=${recording.nextMonth}", admin).body.obj()["items"]!!.jsonArray[0].jsonObject["rosterId"]!!.jsonPrimitive.content

@@ -381,6 +381,52 @@ class DemoWorld private constructor(
         revision++
         return ok(rosterBody(), etag())
     }
+    private var template: JsonObject = read("$W/demand-template") ?: buildJsonObject { put("revision", 0); put("rows", JsonArray(emptyList())) }
+    private var plan: JsonObject? = null
+    /** The month's plan: the one saved in this demo, else the recorded one, else the draft's slots as usual counts plus exceptions. */
+    private fun planBody(): JsonObject {
+        plan?.let { return it }
+        val recorded = read("$R/demand-plan")
+        if (recorded != null && recorded["rows"].arr().isNotEmpty()) return recorded
+        return planFromSlots()
+    }
+    private fun planFromSlots(): JsonObject {
+        val groups = linkedMapOf<Pair<String?, String>, MutableMap<String, Int>>()
+        for (s in slots) groups.getOrPut(s.teamId to s.shiftTypeId) { linkedMapOf() }.merge(s.date, 1, Int::plus)
+        val rows = mutableListOf<JsonObject>(); val overrides = mutableListOf<JsonObject>()
+        for ((key, byDate) in groups) {
+            val usual = byDate.values.groupingBy { it }.eachCount().maxBy { it.value }.key
+            rows += buildJsonObject { put("teamId", key.first); put("shiftTypeId", key.second); put("requiredCount", usual); put("offdayCount", null as String?) }
+            for ((date, n) in byDate) if (n != usual) overrides += buildJsonObject { put("date", date); put("teamId", key.first); put("shiftTypeId", key.second); put("requiredCount", n) }
+        }
+        return buildJsonObject { put("rows", JsonArray(rows)); put("overrides", JsonArray(overrides)) }
+    }
+    /** 팀별 기본 인원 적용: rebuilds the month's slots from usual counts, weekend counts and exceptions; dropped filled slots must be released. */
+    private fun savePlan(input: JsonObject): DemoReply {
+        if (!draftOpen) return fail(409, "NOT_DRAFT")
+        val next = input["plan"].o() ?: return fail(400, "INVALID_REQUEST")
+        val release = input["releaseSlotIds"].arr().mapNotNull { (it as? JsonPrimitive)?.content }.toSet()
+        val rows = next["rows"].arr().mapNotNull { it.o() }
+        val overrides = next["overrides"].arr().mapNotNull { it.o() }
+        val weekend = dates.filter { LocalDate.parse(it).dayOfWeek.value >= 6 }.toSet()
+        val built = mutableListOf<DemoSlot>()
+        for (date in dates) for (row in rows) {
+            val teamId = row.str("teamId"); val typeId = row.str("shiftTypeId") ?: continue
+            val override = overrides.firstOrNull { it.str("date") == date && it.str("teamId") == teamId && it.str("shiftTypeId") == typeId }
+            val want = override?.int("requiredCount") ?: if (date in weekend) row.int("offdayCount") ?: row.int("requiredCount") ?: 0 else row.int("requiredCount") ?: 0
+            val existing = slots.filter { it.date == date && it.teamId == teamId && it.shiftTypeId == typeId }
+                .sortedWith(compareByDescending<DemoSlot> { it.assignment != null }.thenByDescending { it.seniorRequired })
+            val kept = existing.take(want).toMutableList()
+            if (existing.drop(want).any { it.assignment != null && (it.slotId !in release || it.assignment?.locked == true) }) return fail(409, "ASSIGNMENTS_EXIST")
+            val type = shiftTypes.firstOrNull { it.str("shiftTypeId") == typeId } ?: continue
+            while (kept.size < want) kept += newSlot(date, type, teamId, kept.none { it.seniorRequired } && kept.isEmpty())
+            built += kept
+        }
+        slots = built
+        plan = next
+        revision++
+        return ok(rosterBody(), etag())
+    }
     private fun newSlot(date: String, type: JsonObject, teamId: String?, senior: Boolean): DemoSlot {
         val start = LocalDate.parse(date).atTime(java.time.LocalTime.parse(type.str("startTime") ?: "07:00")).atZone(java.time.ZoneId.of(timeZone)).toInstant()
         val end = start.plusSeconds(60L * (type.int("durationMinutes") ?: 480))
@@ -440,6 +486,8 @@ class DemoWorld private constructor(
                 path == "$R/confirmation-check" && isAdmin -> return ok(confirmationCheck())
                 path == "$R/changes" && isAdmin -> return ok(changes())
                 path == "$R/rest-days" && isAdmin -> return ok(restDayBody(), etag())
+                path == "$R/demand-plan" && isAdmin -> return ok(planBody())
+                path == "$W/demand-template" && isAdmin -> return ok(template)
                 path == "$R/hour-diagnostics" && isAdmin -> return ok(hourBody())
                 path == "$R/generation-precheck" && isAdmin -> return ok(precheck())
                 path == "$R/absences" && isAdmin -> return ok(buildJsonObject { put("items", enc(absences)) }, etag())
@@ -507,6 +555,11 @@ class DemoWorld private constructor(
         }
         if (path == "$R/confirm" && method == "POST") return confirm()
         if (path == "$R/requirements" && method == "PUT") return saveRequirements(input)
+        if (path == "$R/demand-plan" && method == "PUT") return savePlan(input)
+        if (path == "$W/demand-template" && method == "PUT") {
+            template = buildJsonObject { put("revision", (template.int("revision") ?: 0) + 1); put("rows", input["rows"] ?: JsonArray(emptyList())) }
+            return ok(template)
+        }
         Regex("^${Regex.escape(R)}/absences(?:/([^/]+))?$").find(path)?.let { m ->
             if (!draftOpen) return fail(409, "NOT_DRAFT")
             val id = m.groupValues[1].ifEmpty { null }

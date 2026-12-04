@@ -17,7 +17,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nurseflow.app.core.network.*
 import kotlinx.serialization.encodeToString
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalTime
 
 @Composable
@@ -144,43 +143,96 @@ private fun ShiftPanel(data: ScheduleData, state: ScheduleState, model: Schedule
 @Composable
 private fun DemandPanel(data: ScheduleData, state: ScheduleState, model: ScheduleSettingsViewModel) {
     val draft = data.draft!!.value
-    val assigned = draft.staffing.assigned > 0 || draft.slots.orEmpty().any { it.status == "FILLED" }
-    Text("현재 수요는 조회용이에요. 기존 필요 자격을 복원할 수 없어 새 목록으로 전체 교체해요. 선임 칸은 서버가 만들어요.")
-    draft.slots.orEmpty().groupBy { Triple(it.date, it.teamId, it.shiftCode) }.forEach { (group, slots) ->
-        Text("${group.first} · ${data.teams.firstOrNull { it.teamId == group.second }?.name ?: "팀 미지정"} · ${group.third}: ${slots.size}명 / 선임 ${slots.count { it.seniorRequired }}명")
+    val month = draft.month
+    val slots = draft.slots.orEmpty()
+    val off = data.offDays
+    val shifts = data.shifts.value.items
+    var encoded by rememberSaveable {
+        mutableStateOf(ApiJson.json.encodeToString(DemandPlanModel.initial(data.plan, data.template, slots, data.teams, shifts)))
     }
-    if (assigned) Text("기존 배치가 있어 교체할 수 없어요. 배치 편집에서 먼저 해제해 주세요.")
-    var date by rememberSaveable { mutableStateOf("${state.month}-01") }
-    var team by rememberSaveable { mutableStateOf("") }
-    var shift by rememberSaveable { mutableStateOf("") }
-    var count by rememberSaveable { mutableStateOf("1") }
-    var qualifications by rememberSaveable { mutableStateOf("") }
-    var encoded by rememberSaveable { mutableStateOf("[]") }
-    val rows = ApiJson.json.decodeFromString<List<ScheduleRequirement>>(encoded)
-    var checked by rememberSaveable { mutableStateOf(false) }
+    val plan = ApiJson.json.decodeFromString<DemandPlan>(encoded)
+    fun update(next: DemandPlan) { encoded = ApiJson.json.encodeToString(next) }
+    var split by rememberSaveable { mutableStateOf(plan.rows.any { it.offdayCount != null }) }
+    var day by rememberSaveable { mutableStateOf("") }
+    var releaseEncoded by rememberSaveable { mutableStateOf("[]") }
+    val release = ApiJson.json.decodeFromString<List<String>>(releaseEncoded)
     var confirm by rememberSaveable { mutableStateOf(false) }
-    val enabled = state.editable && !assigned
-    Field("날짜 (YYYY-MM-DD)", date, enabled) { date = it }
-    Select("팀", team, listOf("" to "팀 미지정") + data.teams.map { it.teamId to it.name }, enabled) { team = it }
-    Select("근무", shift, data.shifts.value.items.filter { it.active && it.kind != "OTHER" }.map { it.shiftTypeId to it.code }, enabled) { shift = it }
-    Field("필요 인원 (0~100)", count, enabled) { count = it }
-    Field("필요 자격 (여러 개는 쉼표로 구분)", qualifications, enabled) { qualifications = it }
-    OutlinedButton(onClick = { attempt(model) {
-        val day = LocalDate.parse(date); val n = count.toIntOrNull()
-        require(day.toString().startsWith(state.month + "-") && n != null && n in 0..100 && shift.isNotBlank()) { "날짜·근무·필요 인원을 확인해 주세요." }
-        require(n == 0 || data.teams.isEmpty() || team.isNotBlank()) { "팀을 선택해 주세요." }
-        require(rows.size < 1000 && rows.none { it.date == date && it.teamId == team.ifBlank { null } && it.shiftTypeId == shift }) { "중복 수요이거나 항목 수 상한을 넘었어요." }
-        val q = qualifications.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        require(q.all { it.length <= 64 }) { "자격은 항목당 64자 이내예요." }
-        encoded = ApiJson.json.encodeToString(rows + ScheduleRequirement(date, shift, n, q, team.ifBlank { null })); checked = false
-    } }, enabled = enabled) { Text("새 수요 목록에 추가") }
-    rows.forEachIndexed { index, row ->
-        Text("${row.date} · ${data.teams.firstOrNull { it.teamId == row.teamId }?.name ?: "팀 미지정"} · ${data.shifts.value.items.firstOrNull { it.shiftTypeId == row.shiftTypeId }?.code}: ${row.requiredCount}명 / 자격 ${row.requiredQualifications.joinToString().ifEmpty { "없음" }}")
-        TextButton(onClick = { encoded = ApiJson.json.encodeToString(rows.filterIndexed { i, _ -> i != index }); checked = false }, enabled = enabled) { Text("항목 제거") }
+    val enabled = state.editable
+    fun label(row: DemandRow) = "${data.teams.firstOrNull { it.teamId == row.teamId }?.name ?: "팀 미지정"} · ${shifts.firstOrNull { it.shiftTypeId == row.shiftTypeId }?.code ?: "근무"}"
+    fun count(text: String): Int? = text.filter(Char::isDigit).take(3).toIntOrNull() ?: 0
+
+    Text("팀별 기본 인원", style = MaterialTheme.typography.titleMedium)
+    Text("팀과 근무마다 하루에 필요한 인원을 입력해요. 선임 칸은 서버가 정해요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Checkbox(split, onCheckedChange = { on -> split = on; if (!on) update(plan.copy(rows = plan.rows.map { it.copy(offdayCount = null) })) }, enabled = enabled, modifier = Modifier.testTag("demand-split"))
+        Text("주말·공휴일 기준 따로 설정")
     }
-    Row { Checkbox(checked, { checked = it }, enabled = enabled); Text("기존 수요 전체를 위 ${rows.size}개 항목으로 교체해요${if (rows.isEmpty()) " (모든 칸 제거)" else ""}") }
-    Button(onClick = { confirm = true }, enabled = enabled && checked) { Text("수요 전체 교체") }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("기존 수요를 교체할까요?") }, text = { Text("선택한 월의 기존 칸을 제거하고 새 목록 ${rows.size}개로 교체해요.") }, confirmButton = { TextButton(onClick = { confirm = false; model.replaceRequirements(rows) }, enabled = enabled && checked) { Text("전체 교체 확인") } }, dismissButton = { TextButton(onClick = { confirm = false }) { Text("취소") } })
+    plan.rows.forEachIndexed { index, row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(label(row), Modifier.weight(1f))
+            OutlinedTextField(row.requiredCount.toString(), { t -> count(t)?.let { n -> update(plan.copy(rows = plan.rows.mapIndexed { i, r -> if (i == index) r.copy(requiredCount = n) else r })) } },
+                label = { Text("매일") }, enabled = enabled, singleLine = true, modifier = Modifier.width(88.dp).testTag("demand-daily-$index"))
+            if (split) OutlinedTextField((row.offdayCount ?: row.requiredCount).toString(), { t -> count(t)?.let { n -> update(plan.copy(rows = plan.rows.mapIndexed { i, r -> if (i == index) r.copy(offdayCount = n) else r })) } },
+                label = { Text("주말·공휴일") }, enabled = enabled, singleLine = true, modifier = Modifier.width(110.dp).testTag("demand-offday-$index"))
+        }
+    }
+    val total = DemandPlanModel.total(plan, month, off)
+    Text("월 전체 ${total}칸 · 평일 하루 합계 ${plan.rows.sumOf { it.requiredCount }}명", modifier = Modifier.testTag("demand-total"))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { model.saveDefaults(plan.rows) }, enabled = enabled && data.template != null) { Text("다음 달 기본값 저장") }
+        OutlinedButton(onClick = { data.template?.let { update(DemandPlanModel.withDefaults(plan, it)); split = it.rows.any { r -> r.offdayCount != null } } },
+            enabled = enabled && data.template?.rows?.isNotEmpty() == true) { Text("저장된 기본값 가져오기") }
+    }
+
+    Text("날짜별 예외", style = MaterialTheme.typography.titleMedium)
+    Text("특정 날짜만 인원이 다르면 날짜를 골라 바꿔 주세요. 주말·공휴일은 '휴'로 표시해요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
+    val dates = DemandPlanModel.dates(month)
+    dates.chunked(7).forEach { week ->
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            week.forEach { d ->
+                val n = d.takeLast(2).trimStart('0')
+                val changed = plan.overrides.any { it.date == d }
+                FilterChip(selected = day == d, onClick = { day = if (day == d) "" else d }, enabled = enabled,
+                    label = { Text(if (d in off) "${n}휴" else n + if (changed) "*" else "") }, modifier = Modifier.testTag("demand-day-$d"))
+            }
+        }
+    }
+    if (day.isNotEmpty()) {
+        Text("$day${if (day in off) " (주말·공휴일)" else ""}")
+        plan.rows.forEachIndexed { index, row ->
+            val value = DemandPlanModel.countOn(plan, row, day, off)
+            OutlinedTextField(value.toString(), { t -> count(t)?.let { n -> update(DemandPlanModel.setOverride(plan, day, row, n)) } },
+                label = { Text(label(row)) }, enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("demand-override-$index"))
+        }
+        TextButton(onClick = { update(plan.copy(overrides = plan.overrides.filterNot { it.date == day })) }, enabled = enabled && plan.overrides.any { it.date == day }) { Text("이 날짜 기본값으로 되돌리기") }
+    }
+
+    Text("이번 달 적용 미리보기", style = MaterialTheme.typography.titleMedium)
+    val changes = DemandPlanModel.changes(plan, month, off, slots)
+    val releasable = DemandPlanModel.releasable(changes, slots)
+    DemandPlanModel.invalid(plan, month, off)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (changes.isEmpty()) Text("현재 초안과 달라지는 칸이 없어요.", modifier = Modifier.testTag("demand-no-change"))
+    else {
+        Text("달라지는 칸 ${changes.size}곳 · 늘어남 ${changes.sumOf { maxOf(0, it.after - it.before) }}칸 · 줄어듦 ${changes.sumOf { maxOf(0, it.before - it.after) }}칸", modifier = Modifier.testTag("demand-change-summary"))
+        changes.take(10).forEach { Text("${it.date.takeLast(5)} ${label(it.row)}: ${it.before} → ${it.after}명", style = MaterialTheme.typography.bodySmall) }
+        if (changes.size > 10) Text("외 ${changes.size - 10}곳", style = MaterialTheme.typography.bodySmall)
+    }
+    if (releasable.isNotEmpty()) {
+        Text("인원이 줄어드는 칸에 배치가 있어요. 해제할 배치를 골라 주세요. 고정 배치는 먼저 고정을 풀어야 해요.")
+        releasable.forEach { slot ->
+            val a = slot.assignment!!
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(slot.slotId in release, onCheckedChange = { on -> releaseEncoded = ApiJson.json.encodeToString(if (on) release + slot.slotId else release - slot.slotId) },
+                    enabled = enabled && !a.locked, modifier = Modifier.testTag("demand-release-${slot.slotId}"))
+                Text("${slot.date.takeLast(5)} ${slot.shiftCode} · ${a.displayName}${if (a.locked) " (고정)" else ""}")
+            }
+        }
+    }
+    Button(onClick = { confirm = true }, enabled = enabled && changes.isNotEmpty() && DemandPlanModel.invalid(plan, month, off) == null) { Text("확인하고 이번 달 적용") }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("이번 달 필요 인원을 바꿀까요?") },
+        text = { Text("${month} 초안의 ${changes.size}곳이 바뀌어요.${if (release.isNotEmpty()) " 선택한 배치 ${release.size}건은 해제돼요." else ""} 공개된 근무표는 재확정 전까지 그대로예요.") },
+        confirmButton = { TextButton(onClick = { confirm = false; model.applyPlan(plan, release.filter { id -> releasable.any { it.slotId == id } }) }, enabled = enabled) { Text("적용") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("취소") } })
 }
 
 @Composable
