@@ -155,9 +155,12 @@ a:hover{background:#f1f5f9}p{color:#b45309}</style></head><body>
     const input = `${header}.${payload}`;
     return `${input}.${sign('RSA-SHA256', Buffer.from(input), privateKey).toString('base64url')}`;
   }
+  /** The NurseFlow session of a fictional account (access token kept in memory only, never logged). */
+  async function session(subject = 'admin') {
+    return (await createApi(baseUrl)('POST', '/api/v1/auth/kakao/session', { idToken: idToken(subject), nonce })).data;
+  }
   async function login(subject = 'admin') {
-    const { data } = await createApi(baseUrl)('POST', '/api/v1/auth/kakao/session', { idToken: idToken(subject), nonce });
-    return createApi(baseUrl, data.accessToken);
+    return createApi(baseUrl, (await session(subject)).accessToken);
   }
   try {
     let ready = false;
@@ -178,6 +181,6 @@ a:hover{background:#f1f5f9}p{color:#b45309}</style></head><body>
     // Prove this server trusts our ephemeral key before any seed writes.
     await login();
     if (signal?.aborted) throw new DemoError('시연 시작이 취소됐습니다.');
-    return { baseUrl, issuer, login, stop };
+    return { baseUrl, issuer, login, session, stop };
   } catch (error) { await stop(); throw error; }
 }

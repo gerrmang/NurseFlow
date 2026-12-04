@@ -37,6 +37,10 @@ node scripts/demo/local.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNA
 
 자료를 다시 녹화하려면 백엔드 jar를 만든 뒤 저장소 루트에서 `node scripts/demo/record-web-demo.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar`를 실행한다(Playwright 필요). 이번 달을 공개하고 다음 달을 빈 초안으로 만든 다음, 관리자·간호사 A2로 화면을 돌며 응답을 단계별로 저장한다(0 빈 초안, 1 자동배치 뒤, 2 공개 뒤). 화면에서 자동배치를 누른 뒤에는 아래 순환 근무로 다시 채운다. 토큰은 저장하지 않는다.
 
+## Android 시연 모드 자료 녹화
+
+Android 앱의 **시연 계정으로 둘러보기**는 이 시연 런타임에서 녹화한 응답을 앱 안에 넣어 쓴다. 다시 녹화하려면 bootJar를 만든 뒤 저장소 루트에서 `node scripts/demo/record-android-demo.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar`를 실행한다. 같은 시드로 이번 달을 공개하고 다음 달을 빈 초안으로 만든 뒤, 관리자와 간호사 A2 계정으로 앱이 읽는 GET 응답만 `android/app/src/main/assets/demo/demo-data.json`에 저장한다(토큰·요청 헤더 없음). 자세한 동작은 [Android README](../../android/README.md)의 "서버 없이 시연하기"를 본다.
+
 ## 웹에서 관리자·간호사 화면 보기 (시연 서버 연결)
 
 시연 서버를 켠 채로 다른 터미널에서:

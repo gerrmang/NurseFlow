@@ -258,7 +258,7 @@ class ActivityRotationDeviceTest {
             assertTrue("The old Activity must be destroyed", old.isDestroyed)
         }
         instrumentation.waitForIdleSync()
-        awaitText("가상 근무표 시연 보기 (서버 미연동)")
+        awaitText("시연 계정으로 둘러보기")
     }
 
     private fun complete(pending: CallbackSdk.Pending, token: OAuthToken? = null, error: Throwable? = null) {
