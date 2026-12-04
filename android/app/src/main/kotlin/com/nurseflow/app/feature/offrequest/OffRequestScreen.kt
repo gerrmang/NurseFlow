@@ -1,7 +1,19 @@
 package com.nurseflow.app.feature.offrequest
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import com.nurseflow.app.core.ui.*
+import com.nurseflow.app.ui.theme.NurseFlowColors as C
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,37 +68,58 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
     val names = eligible.associate { it.nurseId to it.displayName }
     fun name(id: String) = names[id] ?: "대상 간호사(목록에서 확인 불가)"
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(C.canvas)) {
+        // Month header like the roster tab; the role line says whose requests these are.
+        Column(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { model.changeMonth(-1) }, enabled = state.canMoveMonth) { Text("‹ 이전 달", color = C.secondary) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$wardName · 희망 오프", style = MaterialTheme.typography.labelMedium, color = C.muted, maxLines = 1)
+                    Text("${state.month.year}년 ${state.month.monthValue}월", style = MaterialTheme.typography.titleLarge, color = C.text, modifier = Modifier.semantics { heading() })
+                }
+                TextButton(onClick = { model.changeMonth(1) }, enabled = state.canMoveMonth) { Text("다음 달 ›", color = C.secondary) }
+            }
+        }
+        NfDivider()
+        if (state.loading || state.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = C.brand, trackColor = C.brandSoft)
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).testTag("off-list"), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             item {
-                TextButton(onClick = onBack) { Text("‹ 병동 목록") }
-                Text("$wardName · 희망 오프", style = MaterialTheme.typography.titleLarge)
-                Text(if (model.admin) "관리자 취합·판단" else "내 희망 오프")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { model.changeMonth(-1) }, enabled = state.canMoveMonth) { Text("‹ 이전 달") }
-                    Text("${state.month.year}년 ${state.month.monthValue}월", Modifier.padding(top = 12.dp))
-                    TextButton(onClick = { model.changeMonth(1) }, enabled = state.canMoveMonth) { Text("다음 달 ›") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NfBadge(if (model.admin) "관리자 취합·판단" else "내 희망 오프", if (model.admin) Tone.Brand else Tone.Muted)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = model::reload, enabled = !state.busy) { Text("새로고침", color = C.brand) }
                 }
-                OutlinedButton(onClick = model::reload, enabled = !state.busy) { Text("새로고침") }
-                if (state.loading || state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             if (data != null) {
                 item {
                     val zone = ZoneId.systemDefault()
-                    Text("일반 신청 마감: ${DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss VV").withZone(zone).format(Instant.parse(data.list.deadline))}")
-                    Text("표시 시간대: ${zone.id} · 서버가 마감 여부를 최종 판단해요.")
-                    Text(if (late) "마감 후 예외 접수 중 · 관리자 확정 전 편성에 반영되지 않아요." else "마감 전 미확정 신청은 선호이며, 확정된 날짜는 배치가 금지돼요.")
-                    Text(if (model.admin) "월 본인 신청 한도 ${data.list.monthlyLimit}일 · 관리자 대리 입력은 한도에서 제외돼요." else "본인 신청 ${ownCount(data.list)} / ${data.list.monthlyLimit}일 · 반려·철회·관리자 대리 입력 제외")
-                    if (model.admin) Text(if (data.eligibility != null) "편성 대상 · 등록된 활성 간호사는 초대 수락 여부와 관계없이 포함돼요." else "편성 대상 확인 불가")
+                    NfCard(padding = 14.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NfBadge(if (late) "마감 후 예외 접수 중" else "접수 중", if (late) Tone.Warning else Tone.Success)
+                            if (!model.admin) Text("본인 신청 ${ownCount(data.list)} / ${data.list.monthlyLimit}일", style = MaterialTheme.typography.titleSmall, color = C.text)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("일반 신청 마감: ${DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss VV").withZone(zone).format(Instant.parse(data.list.deadline))}", style = MaterialTheme.typography.bodyMedium, color = C.text)
+                        Text("표시 시간대: ${zone.id} · 서버가 마감 여부를 최종 판단해요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
+                        Spacer(Modifier.height(6.dp))
+                        Text(if (late) "관리자 확정 전 편성에 반영되지 않아요." else "마감 전 미확정 신청은 선호이며, 확정된 날짜는 배치가 금지돼요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+                        Text(if (model.admin) "월 본인 신청 한도 ${data.list.monthlyLimit}일 · 관리자 대리 입력은 한도에서 제외돼요." else "반려·철회·관리자 대리 입력은 한도에서 제외돼요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+                        if (model.admin) Text(if (data.eligibility != null) "편성 대상 · 등록된 활성 간호사는 초대 수락 여부와 관계없이 포함돼요." else "편성 대상 확인 불가", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+                    }
                 }
-                item {
-                    Text(if (model.admin) "희망 오프 대리 입력" else if (late) "예외 요청 제출" else "희망 오프 신청", style = MaterialTheme.typography.titleMedium)
-                    if (model.admin) OutlinedButton(onClick = { choosing = "target" }, enabled = state.editable) { Text(target?.let(::name) ?: "대상 간호사 선택") }
-                    Text("날짜를 골라 한 건씩 제출해 주세요. 날짜 변경은 철회 후 다시 신청해 주세요.")
+                item { NfCard {
+                    Text(if (model.admin) "희망 오프 대리 입력" else if (late) "예외 요청 제출" else "희망 오프 신청", style = MaterialTheme.typography.titleMedium, color = C.text)
+                    Spacer(Modifier.height(4.dp))
+                    if (model.admin) NfSecondaryButton(target?.let(::name) ?: "대상 간호사 선택", { choosing = "target" }, Modifier.fillMaxWidth(), enabled = state.editable)
+                    Text("날짜를 골라 한 건씩 제출해 주세요. 날짜 변경은 철회 후 다시 신청해 주세요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
+                    Spacer(Modifier.height(8.dp))
+                    // The nurse's own dates already holding a request, coloured by status.
+                    val held = if (model.admin) emptyMap() else data.list.items.filter { it.holdsDate }.associate { it.date to it.status }
                     val start = state.month.atDay(1).dayOfWeek.value - 1
                     Row(Modifier.fillMaxWidth()) {
                         listOf("월", "화", "수", "목", "금", "토", "일").forEachIndexed { index, label ->
-                            Text(label, Modifier.weight(1f).testTag("off-weekday-${index + 1}"), textAlign = TextAlign.Center)
+                            Text(label, Modifier.weight(1f).testTag("off-weekday-${index + 1}"), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall,
+                                color = when (index) { 6 -> C.danger; 5 -> C.info; else -> C.muted })
                         }
                     }
                     for (week in 0 until (start + state.month.lengthOfMonth() + 6) / 7) {
@@ -96,58 +129,87 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
                                 Box(Modifier.weight(1f).then(if (day in 1..state.month.lengthOfMonth()) Modifier.testTag("off-day-$day") else Modifier)) {
                                     if (day in 1..state.month.lengthOfMonth()) {
                                         val value = state.month.atDay(day).toString()
-                                        TextButton(onClick = { date = value }, enabled = state.editable, contentPadding = PaddingValues(0.dp), modifier = Modifier.fillMaxWidth()) { Text(if (date == value) "[$day]" else "$day") }
+                                        val chosen = date == value
+                                        val status = held[value]
+                                        Box(
+                                            Modifier.fillMaxWidth().padding(2.dp).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp))
+                                                .background(when { chosen -> C.brand; status == "CONFIRMED" -> C.successSoft; status != null -> C.warningSoft; else -> Color.Transparent })
+                                                .selectable(chosen, enabled = state.editable, role = Role.Button) { date = value }
+                                                .semantics { if (status != null) stateDescription = statusLabel(status) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("$day", style = MaterialTheme.typography.bodyLarge, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
+                                                color = when { chosen -> Color.White; !state.editable -> C.muted; status == "CONFIRMED" -> C.success; status != null -> C.warning; else -> C.text })
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    Text("선택 날짜: ${date.ifBlank { "없음" }}")
-                    Button(onClick = { submitConfirmation = true }, enabled = state.editable && date.isNotBlank() && (!model.admin || target != null) && (model.admin || ownCount(data.list) < data.list.monthlyLimit)) { Text(if (model.admin) "대리 입력" else if (late) "예외 요청 제출" else "신청") }
-                }
-                if (model.admin) item {
-                    Text("취합 필터", style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton(onClick = { choosing = "filter" }) { Text(nurseFilter?.let(::name) ?: "전체 간호사") }
-                    Row {
-                        OutlinedButton(onClick = { choosing = "status" }) { Text(statusFilter?.let(::statusLabel) ?: "전체 상태") }
-                        Checkbox(checked = exceptionsOnly, onCheckedChange = { exceptionsOnly = it })
-                        Text("마감 후 예외만", Modifier.padding(top = 12.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("선택 날짜: ${date.ifBlank { "없음" }}", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+                    Spacer(Modifier.height(8.dp))
+                    NfPrimaryButton(if (model.admin) "대리 입력" else if (late) "예외 요청 제출" else "신청", { submitConfirmation = true }, Modifier.fillMaxWidth(),
+                        enabled = state.editable && date.isNotBlank() && (!model.admin || target != null) && (model.admin || ownCount(data.list) < data.list.monthlyLimit))
+                } }
+                if (model.admin) item { NfCard(padding = 14.dp) {
+                    Text("취합 필터", style = MaterialTheme.typography.titleSmall, color = C.text)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NfSecondaryButton(nurseFilter?.let(::name) ?: "전체 간호사", { choosing = "filter" }, Modifier.weight(1f))
+                        NfSecondaryButton(statusFilter?.let(::statusLabel) ?: "전체 상태", { choosing = "status" }, Modifier.weight(1f))
                     }
-                }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = exceptionsOnly, onCheckedChange = { exceptionsOnly = it }, colors = CheckboxDefaults.colors(checkedColor = C.brand))
+                        Text("마감 후 예외만", style = MaterialTheme.typography.bodyMedium, color = C.text)
+                    }
+                } }
                 val filtered = data.list.items.filter { (!model.admin || nurseFilter == null || it.nurseId == nurseFilter) && (!model.admin || statusFilter == null || it.status == statusFilter) && (!model.admin || !exceptionsOnly || it.afterDeadline) }.sortedWith(compareBy<OffRequest> { it.date }.thenBy { it.submittedAt })
-                item { Text("신청·상태·이력 ${filtered.size}건", style = MaterialTheme.typography.titleMedium); if (filtered.isEmpty()) Text("표시할 희망 오프가 없어요.") }
+                item {
+                    NfSectionTitle(if (model.admin) "신청·상태·이력 ${filtered.size}건" else "내 신청 ${filtered.size}건")
+                    if (filtered.isEmpty()) Text("표시할 희망 오프가 없어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+                }
                 items(filtered, key = { it.requestId }) { request ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("${request.date} · ${statusLabel(request.status)}", style = MaterialTheme.typography.titleMedium)
-                            if (model.admin) Text(name(request.nurseId))
-                            Text("${if (request.source == "ADMIN") "관리자 대리 입력" else "본인 신청"}${if (request.afterDeadline) " · 마감 후 예외" else ""}")
-                            Text("접수: ${displayInstant(request.submittedAt)}")
-                            request.decidedAt?.let { Text("판단: ${displayInstant(it)}") }
+                    NfCard(padding = 14.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Keeps "date · status" as one readable line for screen readers and tests.
+                            Text("${request.date} · ${statusLabel(request.status)}", style = MaterialTheme.typography.titleSmall, color = C.text, modifier = Modifier.weight(1f))
+                            // A colour dot, not a second "확정"/"철회" label that would read like the action buttons.
+                            Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(statusTone(request.status).fg))
+                        }
+                        if (model.admin) Text(name(request.nurseId), style = MaterialTheme.typography.bodyLarge, color = C.text)
+                        Text("${if (request.source == "ADMIN") "관리자 대리 입력" else "본인 신청"}${if (request.afterDeadline) " · 마감 후 예외" else ""}", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+                        Text("접수: ${displayInstant(request.submittedAt)}", style = MaterialTheme.typography.bodySmall, color = C.muted)
+                        request.decidedAt?.let { Text("판단: ${displayInstant(it)}", style = MaterialTheme.typography.bodySmall, color = C.muted) }
+                        val actions = listOf("confirm", "reject", "withdraw").filter { model.canDecide(request, it, now) }
+                        if (actions.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (action in listOf("confirm", "reject", "withdraw")) {
-                                    if (model.canDecide(request, action, now)) OutlinedButton(onClick = { decision = request to action }) { Text(actionLabel(action)) }
+                                actions.forEach { action ->
+                                    if (action == "confirm") NfPrimaryButton(actionLabel(action), { decision = request to action }, Modifier.weight(1f))
+                                    else NfSecondaryButton(actionLabel(action), { decision = request to action }, Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
-                if (model.admin && data.policy != null) item {
-                    Text("희망 오프 정책", style = MaterialTheme.typography.titleMedium)
+                if (model.admin && data.policy != null) item { NfCard {
+                    Text("희망 오프 정책", style = MaterialTheme.typography.titleMedium, color = C.text)
                     val limitValue = limit.toIntOrNull()
                     val dayValue = deadlineDay.toIntOrNull()
                     val badLimit = limit.isNotEmpty() && (limitValue == null || limitValue !in 0..31)
                     val badDay = deadlineDay.isNotEmpty() && (dayValue == null || dayValue !in 1..28)
                     OutlinedTextField(value = limit, onValueChange = { limit = it }, label = { Text("월 본인 신청 한도 (0~31일)") }, enabled = state.editable, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = badLimit, supportingText = { if (badLimit) Text("월 한도는 0~31일로 입력해 주세요.") })
                     OutlinedTextField(value = deadlineDay, onValueChange = { deadlineDay = it }, label = { Text("대상 월 전달 마감일 (1~28일)") }, enabled = state.editable, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = badDay, supportingText = { if (badDay) Text("마감일은 1~28일로 입력해 주세요.") })
-                    Text("마감일이 끝나는 병동 현지 자정부터 예외 요청이에요. 기존 신청과 공개본은 유지돼요.")
-                    Button(onClick = { policyConfirmation = true }, enabled = state.editable) { Text("정책 저장") }
-                }
+                    Text("마감일이 끝나는 병동 현지 자정부터 예외 요청이에요. 기존 신청과 공개본은 유지돼요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
+                    Spacer(Modifier.height(8.dp))
+                    NfPrimaryButton("정책 저장", { policyConfirmation = true }, Modifier.fillMaxWidth(), enabled = state.editable)
+                } }
             }
         }
         // Status and recovery stay outside the list so writes from the bottom cannot hide their outcome.
         if (state.notice != null || state.forbidden || state.uncertain || (state.stale && data != null)) {
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().testTag("off-status")) {
+            Surface(color = C.brandSoft, modifier = Modifier.fillMaxWidth().testTag("off-status")) {
                 Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(16.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.notice?.let { Text(it) }
@@ -186,4 +248,5 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
 
 private fun displayInstant(value: String): String = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss VV").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
 internal fun statusLabel(value: String) = when (value) { "SUBMITTED" -> "신청"; "CONFIRMED" -> "확정"; "REJECTED" -> "반려"; "WITHDRAWN" -> "철회"; else -> value }
+private fun statusTone(value: String) = when (value) { "CONFIRMED" -> Tone.Success; "REJECTED" -> Tone.Danger; "WITHDRAWN" -> Tone.Muted; else -> Tone.Warning }
 private fun actionLabel(value: String) = when (value) { "confirm" -> "확정"; "reject" -> "반려"; else -> "철회" }

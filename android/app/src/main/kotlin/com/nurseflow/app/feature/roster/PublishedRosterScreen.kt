@@ -1,11 +1,20 @@
 package com.nurseflow.app.feature.roster
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import com.nurseflow.app.core.ui.*
+import com.nurseflow.app.ui.theme.NurseFlowColors as C
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
@@ -20,10 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
@@ -35,11 +42,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 
-// Agreed type scale: 18 title · 15 body · 13 caption.
-private val TitleStyle = TextStyle(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
-private val SectionStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
-private val BodyStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp)
-private val CaptionStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
 
 internal fun monthLabel(month: YearMonth) = "${month.year}년 ${month.monthValue}월"
 private val weekdays = listOf("월", "화", "수", "목", "금", "토", "일")
@@ -86,45 +88,69 @@ fun PublishedRosterScreen(
     }
     val today = now.atZone(zone).toLocalDate()
     val m = state.month.monthValue
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onBack) { Text("‹ 내 병동") }
-        Text(wardName, style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { viewModel.changeMonth(-1) }, modifier = Modifier.semantics { contentDescription = "이전 달" }) { Text("‹") }
-            Text("${monthLabel(state.month)} 근무표", style = TitleStyle, modifier = Modifier.weight(1f).semantics { heading() })
-            OutlinedButton(onClick = { viewModel.changeMonth(1) }, modifier = Modifier.semantics { contentDescription = "다음 달" }) { Text("›") }
+    Column(Modifier.fillMaxSize().background(C.canvas)) {
+        MonthBar(wardName, state.month) { viewModel.changeMonth(it.toLong()) }
+        NfDivider()
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (viewModel.canViewWard) Segmented(state.mode == RosterMode.WARD) { ward -> viewModel.selectMode(if (ward) RosterMode.WARD else RosterMode.MINE) }
+            if (revisionState != null && (state.content is RosterContent.Mine || state.content is RosterContent.Ward)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (changedDates.isNotEmpty()) NfBadge("직전 공개본에서 변경된 날짜 " + changedDates.size + "일", Tone.Info)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showingRevisions = true }) { Text("버전 기록 · 변경 비교", color = C.brand) }
+                }
+            }
+            MyOffCard(state.myOff, state.month, viewModel::retryOff)
+            when (val content = state.content) {
+                RosterContent.Loading -> NfLoading("근무표를 불러오고 있어요…")
+                RosterContent.NotPublished -> Notice("${m}월 근무표가 아직 공개되지 않았어요", "관리자가 공개하면 여기에 바로 보여요.") {
+                    if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) NfPrimaryButton("희망 오프 내기", { viewModel.leavingForOffRequests(); onOffRequests(state.month) })
+                    NfSecondaryButton("${state.month.minusMonths(1).monthValue}월 근무표 보기", { viewModel.changeMonth(-1) })
+                }
+                RosterContent.NurseIdentityRequired -> Notice("내 근무를 찾지 못했어요", "계정이 이 병동의 간호사 정보와 연결되지 않았어요. 병동 관리자에게 연결을 요청해 주세요.") {
+                    if (viewModel.canViewWard) NfPrimaryButton("병동 전체 보기", { viewModel.selectMode(RosterMode.WARD) })
+                }
+                RosterContent.Forbidden -> Notice("이 병동의 근무표를 볼 수 없어요", "병동 소속이나 권한이 바뀌었을 수 있어요. 내 병동 목록에서 다시 확인해 주세요.") {
+                    NfPrimaryButton("내 병동 목록으로", onBack)
+                }
+                is RosterContent.Retryable -> Notice("근무표를 불러오지 못했어요", content.message) {
+                    NfPrimaryButton("다시 불러오기", viewModel::retry)
+                }
+                is RosterContent.Failed -> Notice("근무표를 불러오지 못했어요", content.message) {
+                    NfPrimaryButton("다시 불러오기", viewModel::retry)
+                }
+                is RosterContent.Mine -> MineContent(content.days, state.month, today, now, viewModel, changedDates)
+                is RosterContent.Ward -> WardContent(content.days, state.month, today, changedDates)
+            }
+            Text("근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
         }
-        if (viewModel.canViewWard) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(state.mode == RosterMode.MINE, { viewModel.selectMode(RosterMode.MINE) }, { Text("내 근무", style = BodyStyle) })
-                FilterChip(state.mode == RosterMode.WARD, { viewModel.selectMode(RosterMode.WARD) }, { Text("병동 전체", style = BodyStyle) })
-            }
+    }
+}
+
+/** Month header of the roster tab (web roster-month): ward caption, arrows and the month. */
+@Composable
+private fun MonthBar(wardName: String, month: YearMonth, onMove: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { onMove(-1) }, modifier = Modifier.semantics { contentDescription = "이전 달" }) { NfIcon(NfIcons.back, C.secondary) }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(wardName, style = MaterialTheme.typography.labelMedium, color = C.muted, maxLines = 1)
+            Text("${monthLabel(month)} 근무표", style = MaterialTheme.typography.titleLarge, color = C.text, modifier = Modifier.semantics { heading() })
         }
-        if (revisionState != null && (state.content is RosterContent.Mine || state.content is RosterContent.Ward)) {
-            OutlinedButton(onClick = { showingRevisions = true }) { Text("버전 기록 · 변경 비교") }
-            if (changedDates.isNotEmpty()) Text("직전 공개본에서 변경된 날짜 "+changedDates.size+"일")
-        }
-        MyOffCard(state.myOff, state.month, viewModel::retryOff)
-        when (val content = state.content) {
-            RosterContent.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "근무표 불러오는 중" })
-            RosterContent.NotPublished -> Notice("${m}월 근무표가 아직 공개되지 않았어요", "관리자가 공개하면 여기에 바로 보여요.") {
-                if (onOffRequests != null && !state.month.isBefore(YearMonth.from(today))) Button(onClick = { viewModel.leavingForOffRequests(); onOffRequests(state.month) }) { Text("희망 오프 내기") }
-                OutlinedButton(onClick = { viewModel.changeMonth(-1) }) { Text("${state.month.minusMonths(1).monthValue}월 근무표 보기") }
-            }
-            RosterContent.NurseIdentityRequired -> Notice("내 근무를 찾지 못했어요", "계정이 이 병동의 간호사 정보와 연결되지 않았어요. 병동 관리자에게 연결을 요청해 주세요.") {
-                if (viewModel.canViewWard) Button(onClick = { viewModel.selectMode(RosterMode.WARD) }) { Text("병동 전체 보기") }
-            }
-            RosterContent.Forbidden -> Notice("이 병동의 근무표를 볼 수 없어요", "병동 소속이나 권한이 바뀌었을 수 있어요. 내 병동 목록에서 다시 확인해 주세요.") {
-                Button(onClick = onBack) { Text("내 병동 목록으로") }
-            }
-            is RosterContent.Retryable -> Notice("근무표를 불러오지 못했어요", content.message) {
-                Button(onClick = viewModel::retry) { Text("다시 불러오기") }
-            }
-            is RosterContent.Failed -> Notice("근무표를 불러오지 못했어요", content.message) {
-                Button(onClick = viewModel::retry) { Text("다시 불러오기") }
-            }
-            is RosterContent.Mine -> MineContent(content.days, state.month, today, now, viewModel, changedDates)
-            is RosterContent.Ward -> WardContent(content.days, today, changedDates)
+        IconButton(onClick = { onMove(1) }, modifier = Modifier.semantics { contentDescription = "다음 달" }) { NfIcon(NfIcons.chevron, C.secondary) }
+    }
+}
+
+/** 내 근무 / 병동 전체 (web segmented). */
+@Composable
+private fun Segmented(ward: Boolean, onSelect: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.subtle).padding(4.dp)) {
+        listOf(false to "내 근무", true to "병동 전체").forEach { (value, label) ->
+            val selected = ward == value
+            Box(
+                Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(9.dp)).background(if (selected) C.surface else Color.Transparent)
+                    .selectable(selected, role = Role.Tab) { onSelect(value) },
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = MaterialTheme.typography.titleSmall, color = if (selected) C.brandDeep else C.secondary) }
         }
     }
 }
@@ -137,109 +163,178 @@ private val MyOffListMaxHeight = 136.dp
 private fun MyOffCard(off: MyOffState, month: YearMonth, onRetry: () -> Unit) {
     if (off == MyOffState.Hidden) return
     var open by rememberSaveable { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth().semantics { contentDescription = "내 희망 오프" }) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    NfCard(Modifier.semantics { contentDescription = "내 희망 오프" }, padding = 14.dp) {
         when (off) {
-            MyOffState.Loading -> Text("${month.monthValue}월 내 희망 오프 불러오는 중…", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MyOffState.Loading -> Text("${month.monthValue}월 내 희망 오프 불러오는 중…", style = MaterialTheme.typography.bodyMedium, color = C.muted)
             MyOffState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("희망 오프 상태를 불러오지 못했어요.", style = BodyStyle, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                TextButton(onClick = onRetry) { Text("다시 불러오기") }
+                Text("희망 오프 상태를 불러오지 못했어요.", style = MaterialTheme.typography.bodyMedium, color = C.danger, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRetry) { Text("다시 불러오기", color = C.brand) }
             }
             is MyOffState.Loaded -> {
                 val summary = myOffSummary(off.items)
-                if (off.items.isEmpty()) Text("${month.monthValue}월에 낸 희망 오프가 없어요.", style = BodyStyle)
+                if (off.items.isEmpty()) Text("${month.monthValue}월에 낸 희망 오프가 없어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
                 else {
-                    TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) {
-                        Text("${month.monthValue}월 내 희망 오프 · $summary", style = BodyStyle, modifier = Modifier.weight(1f))
-                        Text(if (open) "접기" else "보기", style = CaptionStyle)
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { open = !open }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("${month.monthValue}월 내 희망 오프 · $summary", style = MaterialTheme.typography.bodyLarge, color = C.text, modifier = Modifier.weight(1f))
+                        Text(if (open) "접기" else "보기", style = MaterialTheme.typography.labelMedium, color = C.brand)
                     }
                     if (open) {
                         // A long list scrolls inside the card so the roster below keeps its space.
                         Column(Modifier.fillMaxWidth().heightIn(max = MyOffListMaxHeight).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            off.items.forEach { o -> Row(Modifier.fillMaxWidth()) {
-                                Text(dateLabel(o.date), style = BodyStyle, modifier = Modifier.weight(1f))
-                                Text(myOffLabels[o.status].orEmpty(), style = BodyStyle, fontWeight = FontWeight.SemiBold,
-                                    color = if (o.status == "CONFIRMED") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            off.items.forEach { o -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(dateLabel(o.date), style = MaterialTheme.typography.bodyMedium, color = C.text, modifier = Modifier.weight(1f))
+                                NfBadge(myOffLabels[o.status].orEmpty(), when (o.status) { "CONFIRMED" -> Tone.Success; "REJECTED" -> Tone.Danger; else -> Tone.Warning })
                             } }
                         }
-                        if (off.items.any { it.status == "SUBMITTED" }) Text("검토 중인 날은 관리자가 확정해야 근무에서 빠져요.", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (off.items.any { it.status == "SUBMITTED" }) Text("검토 중인 날은 관리자가 확정해야 근무에서 빠져요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
                     }
                 }
             }
             MyOffState.Hidden -> Unit
         }
-    } }
+    }
 }
 
 @Composable
 private fun Notice(title: String, body: String, actions: @Composable () -> Unit) {
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = SectionStyle, modifier = Modifier.semantics { heading() })
-        Text(body, style = BodyStyle)
+    NfCard {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = C.text, modifier = Modifier.semantics { heading() })
+        Spacer(Modifier.height(6.dp))
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
-    } }
+    }
 }
+
+private val SUNDAY_FIRST = listOf("일", "월", "화", "수", "목", "금", "토")
+
+/**
+ * Month grid, Sunday first (web roster-calendar): each day shows its shift chips; tapping a day selects it.
+ * [codes] gives the chips of a day; [changed] marks days that differ from the previous publication.
+ */
+@Composable
+private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, codes: (LocalDate) -> List<String>, changed: (LocalDate) -> Boolean, onSelect: (LocalDate) -> Unit) {
+    NfCard(padding = 10.dp) {
+        Row(Modifier.fillMaxWidth()) {
+            SUNDAY_FIRST.forEachIndexed { i, d ->
+                Text(d, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall,
+                    color = when (i) { 0 -> C.danger; 6 -> C.info; else -> C.muted })
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        val lead = month.atDay(1).dayOfWeek.value % 7
+        val cells = List(lead) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
+        cells.chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth()) {
+                (0 until 7).forEach { i ->
+                    val date = week.getOrNull(i)
+                    Box(Modifier.weight(1f).padding(2.dp)) {
+                        if (date != null) {
+                            val isSelected = date == selected
+                            val dayCodes = codes(date)
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSelected) C.brandSoft else Color.Transparent)
+                                    .then(if (date == today) Modifier.border(1.dp, C.brand, RoundedCornerShape(10.dp)) else Modifier)
+                                    .selectable(isSelected, role = Role.Button) { onSelect(date) }
+                                    .semantics { contentDescription = "${dateLabel(date)}${if (date == today) " 오늘" else ""} ${dayCodes.joinToString(" ").ifEmpty { "근무 없음" }}${if (changed(date)) " 변경됨" else ""}" }
+                                    .padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${date.dayOfMonth}", style = MaterialTheme.typography.labelMedium,
+                                        color = if (date == today) C.brand else C.text, fontWeight = if (date == today) FontWeight.Bold else FontWeight.Medium)
+                                    if (changed(date)) Box(Modifier.padding(start = 2.dp).size(5.dp).clip(CircleShape).background(C.info))
+                                }
+                                dayCodes.take(2).forEach { ShiftChip(it, size = 22.dp) }
+                                if (dayCodes.size > 2) Text("+${dayCodes.size - 2}", style = MaterialTheme.typography.labelSmall, color = C.muted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun initialSelection(month: YearMonth, today: LocalDate) = if (YearMonth.from(today) == month) today else month.atDay(1)
 
 @Composable
 private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel, changedDates: Set<String>) {
     if (days.isEmpty()) {
         Notice("${month.monthValue}월에 배정된 근무가 없어요", "근무표는 공개됐지만 내 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.") {
-            if (viewModel.canViewWard) OutlinedButton(onClick = { viewModel.selectMode(RosterMode.WARD) }) { Text("병동 전체 보기") }
+            if (viewModel.canViewWard) NfSecondaryButton("병동 전체 보기", { viewModel.selectMode(RosterMode.WARD) })
         }
         return
     }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The next shift is what a nurse opens the app for: the one running now, or the next to start.
-        nextShift(days, now)?.let { (next, inProgress) ->
-            item(key = "next") {
-                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(if (inProgress) "지금 근무 중" else if (next.date == today) "오늘 근무" else "다음 근무", style = CaptionStyle, color = MaterialTheme.colorScheme.primary)
-                    Text("${dateLabel(next.date)} · ${next.shiftCode} ${next.timeLabel}", style = SectionStyle)
-                } }
-            }
-        }
-        item(key = "counts") {
-            Text("${month.monthValue}월 근무 " + shiftCounts(days).joinToString(" · ") { (code, n) -> "$code ${n}번" }, style = BodyStyle)
-        }
-        items(days, key = { "${it.date}-${it.shiftCode}-${it.timeLabel}" }) { day ->
-            val isToday = day.date == today
-            Card(Modifier.fillMaxWidth().semantics { contentDescription = "${dateLabel(day.date)}${if (isToday) " 오늘" else ""} ${day.shiftCode} ${day.timeLabel}" }) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(dateLabel(day.date), style = BodyStyle, fontWeight = if (isToday) FontWeight.Bold else null, modifier = Modifier.weight(1f))
-                    if (day.date.toString() in changedDates) Text("변경 · 직전 공개본과 달라졌어요", style = CaptionStyle)
-                    Text(day.shiftCode, style = SectionStyle)
-                    Text(day.timeLabel, style = BodyStyle)
+    var selected by rememberSaveable(month.toString()) { mutableStateOf(initialSelection(month, today).toString()) }
+    val selectedDate = LocalDate.parse(selected)
+    // The next shift is what a nurse opens the app for: the one running now, or the next to start.
+    nextShift(days, now)?.let { (next, inProgress) ->
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.heroBrush).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (inProgress) "지금 근무 중" else if (next.date == today) "오늘 근무" else "다음 근무", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShiftChip(next.shiftCode, size = 34.dp)
+                Column {
+                    Text(dateLabel(next.date), style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text(next.timeLabel, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
                 }
             }
         }
-        offNote()
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("${month.monthValue}월 근무", style = MaterialTheme.typography.titleSmall, color = C.text)
+        shiftCounts(days).forEach { (code, n) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "$code ${n}번" }) {
+                ShiftChip(code, size = 22.dp); Text("$n", style = MaterialTheme.typography.labelMedium, color = C.secondary)
+            }
+        }
+    }
+    MonthGrid(month, today, selectedDate, codes = { d -> days.filter { it.date == d }.map { it.shiftCode }.distinct() },
+        changed = { it.toString() in changedDates }) { selected = it.toString() }
+    val onDay = days.filter { it.date == selectedDate }
+    NfCard {
+        Text(dateLabel(selectedDate) + if (selectedDate == today) " · 오늘" else "", style = MaterialTheme.typography.titleMedium, color = C.text)
+        if (selected in changedDates) { Spacer(Modifier.height(4.dp)); NfBadge("변경 · 직전 공개본과 달라졌어요", Tone.Info) }
+        Spacer(Modifier.height(10.dp))
+        if (onDay.isEmpty()) Text("이날은 배정된 근무가 없어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+        onDay.forEach { day ->
+            Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShiftChip(day.shiftCode); Text(day.timeLabel, style = MaterialTheme.typography.bodyLarge, color = C.text)
+            }
+        }
     }
 }
 
 @Composable
-private fun WardContent(days: List<WardDay>, today: LocalDate, changedDates: Set<String>) {
+private fun WardContent(days: List<WardDay>, month: YearMonth, today: LocalDate, changedDates: Set<String>) {
     if (days.isEmpty()) {
         Notice("이번 달 병동 근무가 없어요", "공개된 근무표에 배치된 근무가 없어요.") {}
         return
     }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(days, key = { it.date.toString() }) { day ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(dateLabel(day.date) + if (day.date == today) " · 오늘" else "", style = SectionStyle)
-                    if (day.date.toString() in changedDates) Text("변경 · 직전 공개본과 달라졌어요", style = CaptionStyle)
-                    day.groups.forEach { g ->
-                        val names = if (g.names.isEmpty()) "배치 없음" else g.names.joinToString(", ")
-                        val gap = if (g.unfilled > 0) " · 빈 칸 ${g.unfilled}" else ""
-                        Text("${g.code.ifEmpty { "근무" }} ${g.timeLabel} · $names$gap", style = BodyStyle)
-                    }
-                }
+    var selected by rememberSaveable(month.toString()) { mutableStateOf(initialSelection(month, today).toString()) }
+    val selectedDate = LocalDate.parse(selected)
+    MonthGrid(month, today, selectedDate,
+        codes = { d -> days.firstOrNull { it.date == d }?.groups?.filter { it.names.isNotEmpty() }?.map { it.code.ifEmpty { "근무" } }?.distinct().orEmpty() },
+        changed = { it.toString() in changedDates }) { selected = it.toString() }
+    val day = days.firstOrNull { it.date == selectedDate }
+    NfCard {
+        Text(dateLabel(selectedDate) + if (selectedDate == today) " · 오늘" else "", style = MaterialTheme.typography.titleMedium, color = C.text)
+        if (selected in changedDates) { Spacer(Modifier.height(4.dp)); NfBadge("변경 · 직전 공개본과 달라졌어요", Tone.Info) }
+        Spacer(Modifier.height(10.dp))
+        if (day == null || day.groups.isEmpty()) Text("이날은 배치된 근무가 없어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+        day?.groups?.forEachIndexed { i, g ->
+            if (i > 0) { Spacer(Modifier.height(8.dp)); NfDivider(); Spacer(Modifier.height(8.dp)) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShiftChip(g.code.ifEmpty { "근무" })
+                Text(g.timeLabel, style = MaterialTheme.typography.bodyMedium, color = C.secondary, modifier = Modifier.weight(1f))
+                if (g.unfilled > 0) NfBadge("빈 칸 ${g.unfilled}", Tone.Warning)
             }
+            Spacer(Modifier.height(6.dp))
+            Text(if (g.names.isEmpty()) "배치 없음" else g.names.joinToString(", "), style = MaterialTheme.typography.bodyLarge, color = C.text)
         }
-        offNote()
     }
-}
-
-private fun LazyListScope.offNote() = item(key = "note") {
-    Text("근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
