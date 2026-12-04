@@ -63,6 +63,10 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
     /** Counts entries into preferred days off, so a reused screen opens on the month it was opened for each time. */
     var offEntry by rememberSaveable(sessionKey) { mutableStateOf(0) }
     var scheduleWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    /** The month work settings open on when opened for one (a draft's month); null for its current month. */
+    var scheduleMonth by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    /** Counts entries into work settings, so a reused screen opens on the month it was opened for each time. */
+    var scheduleEntry by rememberSaveable(sessionKey) { mutableStateOf(0) }
     var holidayWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     var wardEntry by rememberSaveable(sessionKey) { mutableStateOf(0) }
     var tabName by rememberSaveable(sessionKey) { mutableStateOf(WardTab.HOME.name) }
@@ -190,6 +194,7 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
                                             memberships = { container.api.wards().items }, sessionValid = sessionValid,
                                             onSessionInvalid = { container.logout() })
                                     }
+                                    LaunchedEffect(scheduleEntry) { settings.enter(scheduleEntry, scheduleMonth) }
                                     ScheduleSettingsScreen(scheduleWard.wardName, settings,
                                         onBack = { scheduleWardId = null; wardsModel.reload(silent = true) },
                                         onForbidden = { scheduleWardId = null; selectedWardId = null; wardsModel.reload() })
@@ -263,7 +268,7 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
                                                         DraftReviewScreen(ward.wardName, draft,
                                                             onBack = { goHome(); wardsModel.reload(silent = true) },
                                                             onForbidden = { selectedWardId = null; wardsModel.reload() },
-                                                            onScheduleSettings = { scheduleWardId = ward.wardId })
+                                                            onScheduleSettings = { month -> scheduleMonth = month; scheduleEntry += 1; scheduleWardId = ward.wardId })
                                                     } else {
                                                         // Keyed by role too: a nurse who became an admin (or the reverse) gets a fresh screen, not one built for the old role.
                                                         val roster = viewModel(key = "roster-${ward.wardId}-${ward.isAdmin}-$member") {
@@ -299,14 +304,14 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
                                                 StaffAdminScreen(ward.wardName, staff,
                                                     onBack = { goHome(); wardsModel.reload(silent = true) },
                                                     onForbidden = { goHome(); wardsModel.reload() },
-                                                    onScheduleSettings = { scheduleWardId = ward.wardId })
+                                                    onScheduleSettings = { scheduleMonth = null; scheduleEntry += 1; scheduleWardId = ward.wardId })
                                             }
                                             WardTab.MORE -> WardMoreScreen(
                                                 displayName = (wards as? WardsUiState.Loaded)?.displayName?.takeIf { it.isNotBlank() },
                                                 wardName = ward.wardName, isAdmin = ward.isAdmin,
                                                 onSwitchWard = { selectedWardId = null },
                                                 onInvitations = { adminWardId = ward.wardId },
-                                                onScheduleSettings = { scheduleWardId = ward.wardId },
+                                                onScheduleSettings = { scheduleMonth = null; scheduleEntry += 1; scheduleWardId = ward.wardId },
                                                 onHolidaySettings = { holidayWardId = ward.wardId },
                                                 onPasteInvitation = { pasting = true },
                                                 onLogout = container::logout,

@@ -55,7 +55,7 @@ private val kindLabels = mapOf("DAY" to "Day", "EVENING" to "Evening", "NIGHT" t
  * The next action is always the one primary button on screen; details open only when asked for.
  */
 @Composable
-fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () -> Unit, onForbidden: () -> Unit, onScheduleSettings: (() -> Unit)? = null) {
+fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () -> Unit, onForbidden: () -> Unit, onScheduleSettings: ((month: String) -> Unit)? = null) {
     val s by model.state.collectAsStateWithLifecycle()
     val activity = generateSequence(LocalContext.current) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
     DisposableEffect(model) { model.activate(); onDispose { if (activity?.isChangingConfigurations != true) model.deactivate() } }
@@ -140,7 +140,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         }
         if (!s.loading && s.noDraft && !s.canRevise && !s.forbidden && publishedHere == null) {
             NoticeCard("${monthNumber}월 초안이 아직 없어요", "근무 설정의 \"팀별 필요 인원\"에서 이 달 초안을 만들고 필요 인원을 넣어 주세요. 만들고 나면 여기서 자동배치하고 고쳐서 공개할 수 있어요.") {
-                onScheduleSettings?.let { open -> Button(onClick = open) { Text("근무 설정에서 초안 만들기") } }
+                onScheduleSettings?.let { open -> Button(onClick = { open(s.month) }) { Text("근무 설정에서 초안 만들기") } }
             }
         }
         // Readiness: undecided preferred days off are settled before the first placement.
@@ -149,7 +149,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         val slots = roster.slots.sortedWith(compareBy<DraftSlot> { it.date }.thenBy { it.startAt }.thenBy { it.shiftCode }.thenBy { it.slotId })
         if (slots.isEmpty()) {
             NoticeCard("필요 인원이 아직 없어요", "근무 설정에서 날짜·근무별 필요 인원을 채우면 여기서 자동배치하고 검토할 수 있어요.") {
-                onScheduleSettings?.let { open -> Button(onClick = open) { Text("필요 인원 입력하기") } }
+                onScheduleSettings?.let { open -> Button(onClick = { open(s.month) }) { Text("필요 인원 입력하기") } }
             }
             return@Column
         }
