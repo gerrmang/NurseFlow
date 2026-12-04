@@ -9,10 +9,16 @@ const teamStages = [3, 3, 3, 2, 2, 2, 2, 1];
 /** Rank names of the server's default career policy (팀장·과장·신규). The seed checks they exist. */
 export const rankForStage = stage => (stage === 3 ? '팀장' : stage === 2 ? '과장' : '신규');
 
+/** Fictional Korean names per team in team order (A1~A8, B1~B8, C1~C8), so demo screens read like a real ward. */
+export const nurseNames = [
+  ['김서연', '이하늘', '박민지', '최수빈', '정하은', '강유진', '조예린', '윤다현'],
+  ['장서윤', '임지아', '한소율', '오채원', '서민서', '신예은', '권나연', '황지유'],
+  ['안수아', '송하린', '류지원', '전은비', '홍세아', '고윤서', '문가은', '양시은'],
+];
+
 export const nurses = teams.flatMap((team, teamIndex) => teamStages.map((stage, index) => {
-  const letter = 'ABC'[teamIndex];
   return {
-    displayName: `가상 간호사 ${letter}${index + 1}`,
+    displayName: nurseNames[teamIndex][index],
     // Four seniors a team: a senior slot on every D·E·N of a 31-day month is 93 senior days, more than three
     // seniors can work under the five-day consecutive limit (26 days each).
     team, stage, teamOrder: index + 1, seniorEligible: index < 4, rank: rankForStage(stage),
@@ -27,7 +33,7 @@ export const nurses = teams.flatMap((team, teamIndex) => teamStages.map((stage, 
  */
 export const nurseAccounts = teams.map((team, teamIndex) => {
   const letter = 'ABC'[teamIndex];
-  return { subject: `nurse-${letter.toLowerCase()}2`, nurse: `가상 간호사 ${letter}2`, hospitalJoinedOn: '2021-03' };
+  return { subject: `nurse-${letter.toLowerCase()}2`, nurse: nurseNames[teamIndex][1], hospitalJoinedOn: '2021-03' };
 });
 export const adminAccount = { subject: 'admin', label: '가상 병동 관리자' };
 

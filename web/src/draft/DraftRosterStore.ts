@@ -2,7 +2,7 @@ import { ApiError, asApiError } from '../api/http'
 import type { NurseFlowApi } from '../api/nurseflowApi'
 import type { WardMembership } from '../api/types'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
-import { DraftApiError, isTerminal, type Diagnostic, type DraftApi, type Eligibility, type GenerationJob, type Requirement, type Roster, type Slot, type Tagged } from './draftApi'
+import { DraftApiError, isTerminal, type Diagnostic, type DraftApi, type Eligibility, type GenerationJob, type Requirement, type RestDay, type Roster, type Slot, type Tagged } from './draftApi'
 
 export interface Candidate { nurseId: string; displayName: string; allowed: boolean; hard: Diagnostic[]; soft: Diagnostic[] }
 /** A generation start whose result is unknown: resent unchanged (same key, If-Match and body) to recover the job. */
@@ -40,6 +40,8 @@ export interface DraftState {
   review: Diagnostic[]
   /** Set while a confirm is in flight or its outcome is unknown: no edit may overtake it. */
   held: boolean
+  /** The draft's explicit rest days (OF, SOF). A nurse-day with neither a shift nor one of these is unassigned. */
+  restDays: RestDay[]
 }
 
 export const messages: Record<string, string> = {
@@ -123,7 +125,7 @@ export class DraftRosterStore {
     this.state = {
       month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false, publishedRosterId: null,
       nurses: [], teams: {}, nurseTeams: {}, pendingStart: null, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
-      loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
+      loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false, restDays: [],
     }
   }
 
@@ -196,10 +198,14 @@ export class DraftRosterStore {
       const roster = draft ? await this.api.roster(draft.rosterId) : null
       if (!this.current(ticket)) return false
       if (roster && roster.value.status !== 'DRAFT') throw new ApiError(409, 'NOT_DRAFT')
+      // Rest days only add OF marks to the grid: an unreadable list shows those days as unassigned, it never blocks editing.
+      const rests = roster ? await Promise.resolve().then(() => this.api.restDays(roster.value.rosterId)).catch(() => null) : null
+      if (!this.current(ticket)) return false
       const selected = roster?.value.slots.some(s => s.slotId === this.state.selectedSlotId) ? this.state.selectedSlotId : null
       this.patch({
         ward, roster, noDraft: !roster, publishedExists: summaries.some(item => item.status === 'PUBLISHED'), publishedRosterId: summaries.find(item => item.status === 'PUBLISHED')?.rosterId ?? null,
         nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), nurseTeams, loading: false, selectedSlotId: selected, candidates: null,
+        restDays: rests?.value.items ?? [],
       })
       if (selected) void this.loadCandidates(selected)
       return true
@@ -431,23 +437,51 @@ export class DraftRosterStore {
   setCell(nurseId: string, date: string, code: string | null) {
     const roster = this.state.roster
     const nurseSlot = (r: Roster) => r.slots.find(s => s.date === date && s.assignment?.nurseId === nurseId) ?? null
+    const restOf = (items: readonly RestDay[]) => items.find(d => d.nurseId === nurseId && d.date === date) ?? null
     if (roster) {
       const current = nurseSlot(roster.value)
-      if ((current?.shiftCode ?? null) === code) return Promise.resolve(true)
+      if ((current?.shiftCode ?? null) === code && (code !== null || !restOf(this.state.restDays))) return Promise.resolve(true)
     } else if (!(this.state.noDraft && this.state.publishedExists)) return Promise.resolve(false)
     const name = this.state.nurses.find(n => n.nurseId === nurseId)?.displayName ?? '간호사'
-    return this.write(`cell:${nurseId}:${date}:${code ?? 'OFF'}:${roster?.etag ?? 'new'}`, '근무 변경', async key => {
+    return this.write(`cell:${nurseId}:${date}:${code ?? 'UNASSIGNED'}:${roster?.etag ?? 'new'}`, '근무 변경', async key => {
       const working = roster ?? await this.api.createRoster(this.state.month, key)
       const current = nurseSlot(working.value)
-      if ((current?.shiftCode ?? null) === code) return `${name}의 근무는 이미 ${code ?? 'OFF'}예요.`
+      let etag = working.etag
+      // A stated OFF on the day is lifted first: a shift replaces it, and clearing the cell leaves it unassigned.
+      const rests = (await this.api.restDays(working.value.rosterId)).value.items
+      const rest = restOf(rests)
+      if (rest) etag = (await this.api.saveRestDays(working.value.rosterId, rests.filter(d => d !== rest), etag)).etag
+      if ((current?.shiftCode ?? null) === code) return code === null ? `${name} ${Number(date.slice(8, 10))}일을 미배정으로 바꿨어요.` : `${name}의 근무는 이미 ${code}예요.`
       // The nurse's own team from the staff list; only without one, the team they work for this month.
       const team = nurseId in this.state.nurseTeams ? this.state.nurseTeams[nurseId]! : current?.teamId ?? homeTeam(working.value.slots, nurseId)
       const target = code === null ? null : pickOpenSlot(working.value.slots, date, code, team)
       if (code !== null && !target) throw new ApiError(409, 'NO_OPEN_SLOT')
       // A move releases the old slot and places in one server transaction: a refused move keeps the old shift.
-      if (target) await this.api.assign(working.value.rosterId, target.slotId, nurseId, true, working.etag, roster ? key : this.key(), current?.slotId)
-      else if (current) await this.api.unassign(working.value.rosterId, current.slotId, working.etag)
-      return `${name} ${Number(date.slice(8, 10))}일을 ${code ?? 'OFF'}(으)로 바꿨어요. 다시 확정하기 전까지 간호사에게는 공개본이 보여요.`
+      if (target) await this.api.assign(working.value.rosterId, target.slotId, nurseId, true, etag, roster ? key : this.key(), current?.slotId)
+      else if (current) await this.api.unassign(working.value.rosterId, current.slotId, etag)
+      return `${name} ${Number(date.slice(8, 10))}일을 ${code ?? '미배정'}(으)로 바꿨어요. 다시 확정하기 전까지 간호사에게는 공개본이 보여요.`
+    })
+  }
+
+  /**
+   * States OFF for the nurse's day, like any other shift type: the day's shift is released and an explicit OF saved.
+   * OFF is not a slot, so it never counts toward required staffing; the released slot shows as unfilled.
+   */
+  setOff(nurseId: string, date: string) {
+    const roster = this.state.roster
+    if (roster) {
+      const rest = this.state.restDays.find(d => d.nurseId === nurseId && d.date === date)
+      if (rest?.kind === 'OF' && !roster.value.slots.some(s => s.date === date && s.assignment?.nurseId === nurseId)) return Promise.resolve(true)
+    } else if (!(this.state.noDraft && this.state.publishedExists)) return Promise.resolve(false)
+    const name = this.state.nurses.find(n => n.nurseId === nurseId)?.displayName ?? '간호사'
+    return this.write(`off:${nurseId}:${date}:${roster?.etag ?? 'new'}`, 'OFF 지정', async key => {
+      const working = roster ?? await this.api.createRoster(this.state.month, key)
+      const current = working.value.slots.find(s => s.date === date && s.assignment?.nurseId === nurseId) ?? null
+      let etag = working.etag
+      if (current) etag = await this.api.unassign(working.value.rosterId, current.slotId, etag)
+      const rests = (await this.api.restDays(working.value.rosterId)).value.items.filter(d => !(d.nurseId === nurseId && d.date === date))
+      await this.api.saveRestDays(working.value.rosterId, [...rests, { nurseId, date, kind: 'OF' }], etag)
+      return `${name} ${Number(date.slice(8, 10))}일을 OFF로 지정했어요.${current ? ' 빠진 근무 칸은 미충원으로 남아요.' : ''}`
     })
   }
 

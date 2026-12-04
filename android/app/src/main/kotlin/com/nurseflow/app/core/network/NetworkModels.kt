@@ -54,7 +54,15 @@ data class PublishedWardCalendarDto(
     val slots: List<StaffingSlotDto>,
     val wardId: String? = null,
     val revision: Int? = null,
+    /** Stated rest days (OF, SOF). A nurse-day with neither a shift nor one of these is unassigned, never OFF. */
+    val restDays: List<PublishedRestDayDto> = emptyList(),
 )
+
+@Serializable
+data class PublishedRestDayDto(val nurseId: String, val displayName: String, val date: String, val kind: String)
+
+@Serializable
+data class PersonalRestDayDto(val date: String, val kind: String)
 
 @Serializable
 data class StaffingSlotDto(
@@ -66,6 +74,9 @@ data class StaffingSlotDto(
     val assignment: AssignmentDto? = null,
     /** Code stored with the published slot (D, E, N…); empty from an older server. */
     val shiftCode: String = "",
+    val teamId: String? = null,
+    /** The slot needs a senior-eligible nurse; false from an older server. */
+    val seniorRequired: Boolean = false,
 )
 
 @Serializable
@@ -78,6 +89,7 @@ data class PublishedPersonalCalendarDto(
     val assignments: List<PersonalAssignmentDto>,
     val wardId: String? = null,
     val revision: Int? = null,
+    val restDays: List<PersonalRestDayDto> = emptyList(),
 )
 
 @Serializable

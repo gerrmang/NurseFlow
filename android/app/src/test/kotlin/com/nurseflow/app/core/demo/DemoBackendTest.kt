@@ -51,6 +51,14 @@ class DemoBackendTest {
         val mine = call("GET", "/wards/$ward/published-rosters/mine?month=$next", nurse)
         assertEquals(200, mine.status)
         assertTrue(mine.body.obj()["assignments"]!!.jsonArray.isNotEmpty())
+        // Every day without a shift is a stated OF (or SOF), never a shift day; OFF is not a slot, so staffing ignores it.
+        val worked = mine.body.obj()["assignments"]!!.jsonArray.map { it.jsonObject["date"]!!.jsonPrimitive.content }.toSet()
+        val rests = mine.body.obj()["restDays"]!!.jsonArray.map { it.jsonObject["date"]!!.jsonPrimitive.content }.toSet()
+        assertTrue(rests.none { it in worked })
+        assertEquals(java.time.YearMonth.parse(next).lengthOfMonth(), (worked + rests).size)
+        val whole = call("GET", "/wards/$ward/published-rosters?month=$next", admin).body.obj()
+        assertTrue(whole["restDays"]!!.jsonArray.isNotEmpty())
+        assertEquals(whole["slots"]!!.jsonArray.size, whole["staffing"]!!.jsonObject["required"]!!.jsonPrimitive.int)
         // 공개 후 수정: a revision draft keeps the published version for nurses until it is published again.
         assertEquals(201, call("POST", "/wards/$ward/rosters", admin, """{"month":"$next"}""").status)
         val slot = call("GET", "/rosters/$rosterId", admin).body.obj()["slots"]!!.jsonArray.first { it.jsonObject["assignment"] !is JsonNull }.jsonObject
@@ -95,5 +103,20 @@ class DemoBackendTest {
         assertEquals("DEMO_READ_ONLY", call("POST", "/wards/$ward/teams", admin, """{"name":"x","sortOrder":9}""").body.obj()["code"]!!.jsonPrimitive.content)
         assertEquals(404, call("GET", "/wards/$ward/unknown", admin).status)
         assertEquals(403, call("GET", "/wards/$ward/staff?includeInactive=true", nurse).status)
+    }
+
+    @Test fun `a recorded published month without rest days answers OF on each nurse day without a shift`() {
+        val ward = withRecordedRests("/wards/w/published-rosters", buildJsonObject {
+            put("month", "2027-02")
+            putJsonArray("slots") {
+                addJsonObject { put("date", "2027-02-01"); putJsonObject("assignment") { put("nurseId", "a"); put("displayName", "가상 가") } }
+                addJsonObject { put("date", "2027-02-02"); put("assignment", JsonNull) }
+            }
+        }).obj()["restDays"]!!.jsonArray.map { it.jsonObject }
+        // The unfilled slot is not a nurse's day: only nurse a gets OF, on the 27 days without a shift.
+        assertEquals(27, ward.size)
+        assertTrue(ward.all { it["nurseId"]!!.jsonPrimitive.content == "a" && it["date"]!!.jsonPrimitive.content != "2027-02-01" })
+        val stated = buildJsonObject { put("month", "2027-02"); putJsonArray("assignments") {}; putJsonArray("restDays") {} }
+        assertSame(stated, withRecordedRests("/wards/w/published-rosters/mine", stated))
     }
 }

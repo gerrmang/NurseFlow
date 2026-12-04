@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import { useSearchParams } from 'react-router'
 import { ReturnToDraft, useDraftMonth } from '../ui/ReturnToDraft'
 import { createOffRequestApi, validDate, type Decision, type OffRequest } from '../api/offRequestApi'
-import { deadlinePassed, isAdmin, OffRequestStore, ownCount, type OffData } from '../offrequest/OffRequestStore'
+import { deadlinePassed, isAdmin, NOTE_MAX_LENGTH, noteValid, OffRequestStore, ownCount, type OffData } from '../offrequest/OffRequestStore'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 import { deadlineText, koreanDay, koreanMonth, monthDates } from '../roster/calendar'
 import { useSessionManager } from '../session/SessionContext'
@@ -72,7 +72,7 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
   const [now, setNow] = useState(Date.now)
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer) }, [])
   const late = deadlinePassed(data.list, now)
-  const { date, nurseId, filterNurse, filterStatus, exceptions } = store.getSnapshot().draft
+  const { date, nurseId, note, filterNurse, filterStatus, exceptions } = store.getSnapshot().draft
   const [pending, setPending] = useState<{ item: OffRequest; action: Decision } | null>(null)
   const confirmation = useRef<HTMLElement>(null)
   useEffect(() => { if (pending) confirmation.current?.focus() }, [pending])
@@ -83,13 +83,16 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
   const count = ownCount(data.list.items)
   const list = [...data.list.items].filter(item => (!filterNurse || item.nurseId === filterNurse) && (!filterStatus || item.status === filterStatus) && (!exceptions || item.afterDeadline))
     .sort((a, b) => a.date.localeCompare(b.date) || b.submittedAt.localeCompare(a.submittedAt) || a.requestId.localeCompare(b.requestId))
-  const submit = (event: FormEvent) => { event.preventDefault(); void store.submit(date, admin ? nurseId : undefined) }
+  const submit = (event: FormEvent) => { event.preventDefault(); void store.submit(date, admin ? nurseId : undefined, note) }
+  const noteOk = noteValid(note)
+  const noteField = <NoteField note={note} disabled={locked} onChange={value => store.updateDraft({ note: value })} />
   const limitValid = /^\d+$/.test(limit) && Number(limit) <= 31
   const dayValid = /^\d+$/.test(day) && Number(day) >= 1 && Number(day) <= 28
   const dateReady = validDate(date) && date.startsWith(`${month}-`)
   const confirmationCard = pending && <section ref={confirmation} tabIndex={-1} className="card off-confirmation" aria-label="요청 처리 확인">
     <h2>{koreanDay(pending.item.date)} {actionLabel[pending.action]} 확인</h2>
     {admin && <p>{name(pending.item.nurseId)}</p>}
+    {pending.item.note && <p className="off-note">사유: {pending.item.note}</p>}
     {admin && (pending.action === 'confirm' || pending.item.status === 'CONFIRMED') && <p>해당 월 초안은 재검증 대상이 됩니다. 공개 근무표는 재확정 전까지 유지돼요. 확정 희망 오프는 연속근무를 초기화하는 OF·SOF와 별도예요.</p>}
     {!admin && <p>철회하면 이 날은 다시 근무가 배치될 수 있어요.</p>}
     <p className="notice">최신 상태에 따라 서버가 처리를 거부할 수 있어요.</p>
@@ -106,17 +109,18 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
             <div><dt>한도</dt><dd><span className="off-limit-dots" aria-hidden="true">{Array.from({ length: Math.min(data.list.monthlyLimit, 10) }, (_, i) => <span key={i} className={i < count ? 'used' : ''} />)}</span><strong>{count}/{data.list.monthlyLimit}일</strong></dd></div>
           </dl>
           {late
-            ? <p role="status">마감됐어요. 지금 내는 신청은 예외 요청이 되고, 관리자가 확정하기 전에는 근무 편성에 반영되지 않아요. 마감 후에는 직접 철회할 수 없어요.</p>
+            ? <p role="status">마감됐어요. 지금 내는 희망 오프는 마감 후 신청으로 접수되고, 관리자가 확정하기 전에는 근무 편성에 반영되지 않아요. 마감 후에는 직접 철회할 수 없어요.</p>
             : <p className="notice">확정 전에는 근무가 배치될 수 있어요. 관리자가 확정한 날만 꼭 쉬어요.</p>}
         </section>
         <form className="off-entry off-entry-nurse" id="off-entry" aria-label="본인 신청" onSubmit={submit}>
-          <h2 className="sr-only">{late ? '예외 요청' : '희망 날짜 신청'}</h2>
+          <h2 className="sr-only">희망 오프 제출</h2>
           <fieldset className="admin-fields" disabled={locked}>
             <OffCalendar month={month} items={data.list.items} selected={date} disabled={locked} onSelect={date => store.updateDraft({ date })} />
             <label className="sr-only">희망 날짜<input type="date" required min={`${month}-01`} max={monthDates(month).at(-1)!} value={date} onChange={e => store.updateDraft({ date: e.target.value })} /></label>
+            {noteField}
             {count >= data.list.monthlyLimit && <p className="notice">이번 달 신청 한도를 모두 썼어요. 다른 날로 바꾸려면 내 신청 내역에서 철회해 주세요.</p>}
             <div className="off-submit-bar">
-              <button disabled={locked || !dateReady || count >= data.list.monthlyLimit}>{dateReady ? `${koreanDay(date)} ${late ? '예외 요청 제출' : '신청하기'}` : '날짜를 골라 주세요'}</button>
+              <button disabled={locked || !dateReady || !noteOk || count >= data.list.monthlyLimit}>{dateReady ? `${koreanDay(date)} 희망 오프 제출` : '날짜를 골라 주세요'}</button>
             </div>
           </fieldset>
         </form>
@@ -126,8 +130,8 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
         <h2 className="sr-only">{koreanMonth(month)} 신청 내역</h2>
         {mine.length === 0 ? <p role="status" className="card">{Number(month.slice(5))}월에 낸 희망 오프가 없어요.</p>
           : <ul className="card off-history-list">{mine.map(item => <li id={`off-request-${item.requestId}`} key={item.requestId}>
-            <span className="off-history-copy"><strong>{koreanDay(item.date)}</strong><span className="notice">{historyLine(item)}</span></span>
-            <span className={`badge off-status-${item.status.toLowerCase()}${item.afterDeadline && item.status === 'SUBMITTED' ? ' off-exception' : ''}`}>{item.afterDeadline && item.status === 'SUBMITTED' ? '예외 요청' : nurseStatus[item.status]}</span>
+            <span className="off-history-copy"><strong>{koreanDay(item.date)}</strong><span className="notice">{historyLine(item)}</span>{item.note && <span className="off-note">사유: {item.note}</span>}</span>
+            <span className={`badge off-status-${item.status.toLowerCase()}${item.afterDeadline && item.status === 'SUBMITTED' ? ' off-exception' : ''}`}>{item.afterDeadline && item.status === 'SUBMITTED' ? '마감 후 신청' : nurseStatus[item.status]}</span>
             {item.status === 'SUBMITTED' && !late && <button type="button" className="secondary compact-button" disabled={locked} onClick={() => setPending({ item, action: 'withdraw' })}>철회</button>}
           </li>)}</ul>}
         <p className="notice">반려 이유는 저장하지 않아요. 궁금하면 관리자에게 물어봐 주세요. 날짜를 바꾸려면 철회하고 다시 신청해 주세요. 확정됐거나 마감 후 낸 신청은 관리자에게 문의해 주세요.</p>
@@ -139,7 +143,7 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
       {/* Figma L4W-1: status chips filter the grid and the list; pressing the pressed one shows all again. */}
       <div className="off-filter-row">
         <div className="off-chips" role="group" aria-label="상태 필터">{(['SUBMITTED', 'CONFIRMED', 'REJECTED', 'WITHDRAWN'] as const).map(status => <button type="button" key={status} className={`off-chip off-status-${status.toLowerCase()}`} aria-pressed={filterStatus === status} onClick={() => store.updateDraft({ filterStatus: filterStatus === status ? '' : status })}>{offStatus[status]} {data.list.items.filter(item => item.status === status).length}</button>)}
-          <button type="button" className="off-chip off-exception" aria-pressed={exceptions} onClick={() => store.updateDraft({ exceptions: !exceptions })}>마감 후 예외 {data.list.items.filter(item => item.afterDeadline).length}</button>
+          <button type="button" className="off-chip off-exception" aria-pressed={exceptions} onClick={() => store.updateDraft({ exceptions: !exceptions })}>마감 후 신청 {data.list.items.filter(item => item.afterDeadline).length}</button>
         </div>
         <label className="off-nurse-filter"><span className="sr-only">간호사 필터</span><select aria-label="간호사 필터" value={filterNurse} onChange={e => store.updateDraft({ filterNurse: e.target.value })}><option value="">간호사 전체</option>{[...new Set(data.list.items.map(item => item.nurseId))].map(id => <option key={id} value={id}>{name(id)}</option>)}</select></label>
       </div>
@@ -149,7 +153,8 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
       </div> : <OffRequestGrid month={month} items={list} name={name} />}
       <ul className="history-list off-request-list">{list.map(item => <li id={`off-request-${item.requestId}`} key={item.requestId}>
         <strong>{item.date} · {name(item.nurseId)}</strong>
-        <span className={`off-request-state off-status-${item.status.toLowerCase()}`}>{offStatus[item.status]} · {item.source === 'ADMIN' ? '관리자 대리 입력' : '간호사 본인 입력'}{item.afterDeadline && ' · 마감 후 예외'}</span>
+        <span className={`off-request-state off-status-${item.status.toLowerCase()}`}>{offStatus[item.status]} · {item.source === 'ADMIN' ? '관리자 대리 입력' : '간호사 본인 입력'}{item.afterDeadline && ' · 마감 후 신청'}</span>
+        {item.note && <span className="off-note">사유: {item.note}</span>}
         <span className="notice">신청 {timestamp(item.submittedAt)}{item.decidedAt && ` · 판단 ${timestamp(item.decidedAt)}`}</span>
         <div className="actions">
           {item.status === 'SUBMITTED' && <><button type="button" disabled={locked} onClick={() => setPending({ item, action: 'confirm' })}>확정</button><button type="button" className="secondary" disabled={locked} onClick={() => setPending({ item, action: 'reject' })}>반려</button></>}
@@ -166,7 +171,8 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
         {!nurses.some(item => item.eligible) && <p>대리 입력 가능한 간호사가 없어요. 팀·구성원 관리에서 확인해 주세요.</p>}
         <OffCalendar month={month} items={data.list.items.filter(item => item.nurseId === nurseId)} selected={date} disabled={locked} onSelect={date => store.updateDraft({ date })} />
         <label className="field off-date-field">희망 날짜<input type="date" required min={`${month}-01`} max={monthDates(month).at(-1)!} value={date} onChange={e => store.updateDraft({ date: e.target.value })} /></label>
-        <button disabled={locked || !dateReady || !nurses.some(item => item.nurseId === nurseId && item.eligible)}>{late ? '예외 대리 접수' : '대리 입력'}</button>
+        {noteField}
+        <button disabled={locked || !dateReady || !noteOk || !nurses.some(item => item.nurseId === nurseId && item.eligible)}>{late ? '예외 대리 접수' : '대리 입력'}</button>
       </fieldset>
     </form>
     <details className="card off-policy-wrap"><summary>신청 한도·마감일 설정</summary>
@@ -174,16 +180,25 @@ function OffContent({ data, month, locked, store, tab }: { data: OffData; month:
       <fieldset className="admin-fields" disabled={locked}>
         <label className="field">월 한도 (0~31일)<input type="number" required min="0" max="31" step="1" value={limit} onChange={e => setLimit(e.target.value)} /></label>
         <label className="field">전달 마감일 (1~28일)<input type="number" required min="1" max="28" step="1" value={day} onChange={e => setDay(e.target.value)} /></label>
-        <p className="notice">마감일이 끝나는 병동 현지 자정부터 예외 접수예요. 간호사가 직접 낸 신청·확정만 한도에 들어가고 대리 입력은 빠져요. 변경은 이후 신청·철회에 적용되며 기존 요청과 초안은 바꾸지 않아요.</p>
+        <p className="notice">마감일이 끝나는 병동 현지 자정부터는 마감 후 신청으로 받아요. 간호사가 직접 낸 신청·확정만 한도에 들어가고 대리 입력은 빠져요. 변경은 이후 신청·철회에 적용되며 기존 요청과 초안은 바꾸지 않아요.</p>
         <button disabled={locked || !limitValid || !dayValid}>정책 저장</button>
       </fieldset>
     </form>
     </details>
     </aside>
   return <>
-    {late && <p role="status" className="draft-banner off-late-banner">마감이 지나 예외 접수 중이에요. 간호사 예외 요청은 확정하기 전에는 편성 선호에도 반영되지 않고, 간호사는 직접 철회할 수 없어요.</p>}
+    {late && <p role="status" className="draft-banner off-late-banner">마감이 지나 마감 후 신청을 받는 중이에요. 마감 후 신청은 확정하기 전에는 편성 선호에도 반영되지 않고, 간호사는 직접 철회할 수 없어요.</p>}
     <div className="off-workspace">{requestsPanel}{entryPanel}</div>
   </>
+}
+
+/** Optional short reason sent with the request; the server keeps it for the nurse and ward admins only. */
+function NoteField({ note, disabled, onChange }: { note: string; disabled: boolean; onChange: (value: string) => void }) {
+  const length = [...note.trim()].length
+  return <label className="field off-note-field">사유 (선택)
+    <input type="text" value={note} maxLength={NOTE_MAX_LENGTH + 20} disabled={disabled} placeholder="예: 가족 행사, 교육 참석" onChange={e => onChange(e.target.value)} aria-describedby="off-note-help" />
+    <span id="off-note-help" className={`notice${noteValid(note) ? '' : ' field-error'}`}>{noteValid(note) ? `건강·진단 같은 민감한 내용은 적지 마세요. 본인과 관리자만 봐요. ${length}/${NOTE_MAX_LENGTH}` : `사유는 한 줄, ${NOTE_MAX_LENGTH}자 이내로 적어 주세요.`}</span>
+  </label>
 }
 
 const nurseStatus = { SUBMITTED: '검토 중', CONFIRMED: '확정', REJECTED: '반려', WITHDRAWN: '철회' }

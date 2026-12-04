@@ -14,7 +14,7 @@ type Role = 'admin' | 'nurse'
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 type Recorded = Record<string, { status: number; etag: string | null; body: unknown }>
 
-interface OffRequest { requestId: string; nurseId: string; date: string; status: 'SUBMITTED' | 'CONFIRMED' | 'REJECTED' | 'WITHDRAWN'; source: 'NURSE' | 'ADMIN'; submittedAt: string; decidedAt: string | null; afterDeadline: boolean }
+interface OffRequest { requestId: string; nurseId: string; date: string; status: 'SUBMITTED' | 'CONFIRMED' | 'REJECTED' | 'WITHDRAWN'; source: 'NURSE' | 'ADMIN'; submittedAt: string; decidedAt: string | null; afterDeadline: boolean; note?: string | null }
 interface Term { termId: string; nurseId: string; startMonth: string; plannedEndMonth: string; endMonth: string; status: 'ACTIVE' | 'SHORTENED' | 'CANCELLED'; createdAt: string; endedAt: string | null }
 interface PlanRow { teamId: string | null; shiftTypeId: string; requiredCount: number; offdayCount: number | null }
 interface Plan { rows: PlanRow[]; overrides: { date: string; teamId: string | null; shiftTypeId: string; requiredCount: number }[] }
@@ -54,10 +54,10 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
   let revision = Number(draft.revision)
   let slots: DemoSlot[] = clone(draft.slots)
   let restDays: RestDay[] = clone(((admin[`${R}/rest-days`]?.body as Json | undefined)?.items ?? []) as RestDay[])
-  let published: { at: string; revision: number; slots: DemoSlot[] } | null = null
+  let published: { at: string; revision: number; slots: DemoSlot[]; restDays: RestDay[] } | null = null
   // Every publication of the month, oldest first; the last one is in force. An open draft is edited while the
   // published copy stays what nurses see (a revision draft after the first publication), like the server's A17.
-  const versions: { at: string; revision: number; slots: DemoSlot[] }[] = []
+  const versions: { at: string; revision: number; slots: DemoSlot[]; restDays: RestDay[] }[] = []
   let draftOpen = true
   let job: Json | null = null
   let jobPolls = 0
@@ -203,9 +203,19 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
   const hourBody = () => ({ ...(read(`${R}/hour-diagnostics`) ?? {}), rosterId: summary.rosterId, month: nextMonth, status: draftOpen ? 'DRAFT' : 'PUBLISHED', revision, policyRevision: policyRev.value, items: hours() })
 
   // ---- published views ----
-  const publishedBody = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone, staffing: staffingOf(published.slots), slots: clone(published.slots) })
+  // Published views carry the stated rest days (OF, SOF); a nurse-day with neither a shift nor one of these is unassigned.
+  const publishedBody = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone, staffing: staffingOf(published.slots), slots: clone(published.slots),
+    restDays: published.restDays.map(r => ({ nurseId: r.nurseId, displayName: nameOf(r.nurseId), date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)) })
   const mine = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone,
-    assignments: published.slots.filter(s => s.assignment?.nurseId === myNurseId).map(s => ({ date: s.date, shiftType: s.shiftCode, startsAt: s.startAt, endsAt: s.endAt })) })
+    assignments: published.slots.filter(s => s.assignment?.nurseId === myNurseId).map(s => ({ date: s.date, shiftType: s.shiftCode, startsAt: s.startAt, endsAt: s.endAt })),
+    restDays: published.restDays.filter(r => r.nurseId === myNurseId).map(r => ({ date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)) })
+  /** Ward-local (Asia/Seoul) dates an approved leave touches; a half day still leaves room for a shift. */
+  const leaveOn = (nurseId: string, date: string) => absences.some(a => a.nurseId === nurseId && a.kind === 'APPROVED_LEAVE' &&
+    Date.parse(a.startsAt) < Date.parse(`${date}T00:00:00+09:00`) + 86_400_000 && Date.parse(a.endsAt) > Date.parse(`${date}T00:00:00+09:00`))
+  /** Like the server, automatic placement states an OF on every day a nurse has no shift, rest day or approved leave. */
+  const fillOff = (list: DemoSlot[], rests: RestDay[]): RestDay[] => [...nurses().keys()].flatMap(nurseId => dates
+    .filter(date => !list.some(s => s.date === date && s.assignment?.nurseId === nurseId) && !rests.some(r => r.nurseId === nurseId && r.date === date) && !leaveOn(nurseId, date))
+    .map(date => ({ nurseId, date, kind: 'OF' as const, suggested: true })))
 
   // ---- writes ----
   const assign = (slotId: string, input: Json): Reply => {
@@ -240,8 +250,9 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     })
     slots = result.slots
     const kept = restDays.filter(r => !autoRests.has(restKey(r)))
-    autoRests = new Set(result.restDays.map(restKey))
-    restDays = [...kept, ...result.restDays.filter(r => !kept.some(k => restKey(k) === restKey(r)))]
+    const placed = [...kept, ...result.restDays.filter(r => !kept.some(k => restKey(k) === restKey(r)))]
+    restDays = [...placed, ...fillOff(slots, placed)]
+    autoRests = new Set(restDays.filter(r => !kept.includes(r)).map(restKey))
     bump()
     const s = staffing()
     const unfilled = slots.filter(x => !x.assignment)
@@ -255,7 +266,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
   const confirm = (): Reply => {
     if (!draftOpen) return fail(409, 'NOT_DRAFT')
     if (currentViolations(ctx(), slots).length) return fail(422, 'RULE_VIOLATION', { ruleViolations: confirmationCheck().blockingViolations })
-    published = { at: nowIso(), revision, slots: clone(slots) }
+    published = { at: nowIso(), revision, slots: clone(slots), restDays: clone(restDays) }
     versions.push(published)
     draftOpen = false
     return ok(rosterSummary(), etag())
@@ -273,6 +284,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     if (!draftOpen || !published) return fail(409, 'NOT_DRAFT')
     draftOpen = false
     slots = clone(published.slots)
+    restDays = clone(published.restDays); autoRests = new Set(restDays.filter(r => r.suggested).map(restKey))
     revision = published.revision
     job = null
     return { status: 204, body: null }
@@ -324,6 +336,8 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     const month = date.slice(0, 7)
     const nurseId = role === 'nurse' ? myNurseId : String(input?.nurseId ?? '')
     if (!nurseId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(400, 'INVALID_REQUEST')
+    const note = typeof input?.note === 'string' && input.note.trim() ? input.note.trim() : null
+    if (note && ([...note].length > 100 || [...note].some(c => c.codePointAt(0)! < 0x20 || (c.codePointAt(0)! >= 0x7f && c.codePointAt(0)! <= 0x9f)))) return fail(400, 'INVALID_REQUEST')
     let list = offLists.get(month)
     if (!list) offLists.set(month, list = { items: [] })
     Object.assign(list, offMeta(month))
@@ -331,7 +345,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     if (items.some(o => o.nurseId === nurseId && o.date === date && (o.status === 'SUBMITTED' || o.status === 'CONFIRMED'))) return fail(409, 'OFF_REQUEST_DUPLICATE')
     if (role === 'nurse' && items.filter(o => o.nurseId === nurseId && (o.status === 'SUBMITTED' || o.status === 'CONFIRMED')).length >= Number(offPolicy.monthlyLimit)) return fail(409, 'OFF_REQUEST_LIMIT_REACHED')
     const request: OffRequest = { requestId: uuid(), nurseId, date, status: 'SUBMITTED', source: role === 'nurse' ? 'NURSE' : 'ADMIN', submittedAt: nowIso(), decidedAt: null,
-      afterDeadline: Date.now() > Date.parse(String(list.deadline)) }
+      afterDeadline: Date.now() > Date.parse(String(list.deadline)), note }
     items.push(request)
     return ok(clone(request))
   }
@@ -444,8 +458,11 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
       }
       if (path === `${R}/demand-plan` && method === 'PUT') return savePlan(input)
       if (path === `${R}/rest-days` && method === 'PUT') {
-        restDays = ((input.items ?? []) as RestDay[]).filter(r => r.date.startsWith(nextMonth)).map(r => ({ nurseId: r.nurseId, date: r.date, kind: r.kind, suggested: false }))
-        autoRests = new Set()
+        // Like the server, an item saved unchanged keeps its suggested mark; anything else is the admin's own.
+        const next = ((input.items ?? []) as RestDay[]).filter(r => r.date.startsWith(nextMonth)).map(r => ({ nurseId: r.nurseId, date: r.date, kind: r.kind, suggested: autoRests.has(restKey(r)) }))
+        if (next.some(r => slots.some(s => s.date === r.date && s.assignment?.nurseId === r.nurseId))) return fail(409, 'REST_DAY_CONFLICT')
+        restDays = next
+        autoRests = new Set(restDays.filter(r => r.suggested).map(restKey))
         bump()
         return ok(restDayBody(), etag())
       }

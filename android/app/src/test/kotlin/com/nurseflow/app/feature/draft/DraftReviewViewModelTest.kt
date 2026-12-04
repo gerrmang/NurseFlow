@@ -190,6 +190,22 @@ class DraftReviewViewModelTest {
         assertFalse(model.s.confirmReady)
     }
 
+    @Test fun calendarDayShowsItsShortagesAndAnotherMonthsDateMovesTheMonth() {
+        val (_, model) = setup()
+        val month = model.s.month
+        model.selectDay("$month-02")
+        assertEquals("$month-02", model.s.focusDay)
+        val problems = draftProblems(model.s.check, model.s.roster, model.s.affected)
+        assertEquals(listOf("s-2"), dayShortages(model.s.roster, problems, "$month-02").map { it.slot.slotId })
+        assertEquals("배정되지 않은 칸이에요.", dayShortages(model.s.roster, problems, "$month-02").single().reason)
+        // A date of another month is not a day of this calendar; a published date to fill opens its own month.
+        model.selectDay("2000-01-01"); assertEquals("$month-02", model.s.focusDay)
+        model.selectSlot("s-2"); model.selectDay("$month-01"); assertNull(model.s.selectedSlotId)
+        val next = java.time.YearMonth.parse(month).plusMonths(1)
+        model.focusDate("$next-03")
+        assertEquals(next.toString(), model.s.month); assertEquals("$next-03", model.s.focusDay)
+        model.selectMonth(month); assertNull(model.s.focusDay)
+    }
     @Test fun refusesNonAdminsWithoutLoadingDrafts() {
         admin = false
         val (_, model) = setup()

@@ -173,8 +173,9 @@ class OffRequestViewModel(
             } finally { if (current()) mutable.value = mutable.value.copy(busy = false) }
         }
     }
-    fun submit(date: String, nurseId: String? = null) {
+    fun submit(date: String, nurseId: String? = null, note: String = "") {
         if (!mutable.value.editable) return
+        if (!offNoteValid(note)) { message("사유는 한 줄, ${OFF_NOTE_MAX_LENGTH}자 이내로 적어 주세요."); return }
         val day = runCatching { LocalDate.parse(date) }.getOrNull()
         if (day == null || day.toString() != date || YearMonth.from(day) != mutable.value.month) { message("선택한 월의 날짜를 골라 주세요."); return }
         val data = mutable.value.data ?: return
@@ -183,7 +184,7 @@ class OffRequestViewModel(
         if (!admin && ownCount(data.list) >= data.list.monthlyLimit) { message(offRequestError("OFF_REQUEST_LIMIT_REACHED")); return }
         if (data.list.items.any { it.date == date && it.holdsDate && (!admin || it.nurseId == nurseId) }) { message(offRequestError("OFF_REQUEST_DUPLICATE")); return }
         write(if (admin) "대리 입력" else "신청") {
-            val result = api.submit(wardId, OffRequestInput(date, nurseId)).checked()
+            val result = api.submit(wardId, OffRequestInput(date, nurseId, normalizedOffNote(note))).checked()
             require(result.date == date && result.status == "SUBMITTED" && result.source == if (admin) "ADMIN" else "NURSE")
             require(!admin || result.nurseId == nurseId)
         }

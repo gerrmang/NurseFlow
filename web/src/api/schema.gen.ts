@@ -1377,7 +1377,7 @@ export interface paths {
         /**
          * 관리자용 근무표 휴식일 조회
          * @description 병동 현지 근무일 기준으로 명시한 OF·SOF를 조회한다.
-         *     응답 ETag는 근무표 revision이다. 간호사용 공개 근무표 API는 이 목록을 반환하지 않는다.
+         *     응답 ETag는 근무표 revision이다. 공개된 근무표의 휴식일은 공개 근무표 API의 restDays로도 보인다.
          */
         get: operations["listRosterRestDays"];
         /**
@@ -2560,6 +2560,11 @@ export interface components {
              * @description 관리자 대리 입력에서 필수. 간호사는 생략하거나 본인 기록만 보낼 수 있다.
              */
             nurseId?: string;
+            /**
+             * @description 선택 사유 메모. 앞뒤 공백을 지우고 빈 값은 없음으로 저장한다. 줄바꿈·제어 문자나 100자 초과는 400. 건강·진단 정보는 적지 않도록 안내한다. 본인과 병동 관리자에게만 보이고 로그에 남기지 않는다.
+             * @example 가족 행사
+             */
+            note?: string | null;
         };
         OffRequest: {
             /** Format: uuid */
@@ -2587,6 +2592,8 @@ export interface components {
             decidedAt?: string | null;
             /** @description 마감 뒤 접수된 예외 요청 */
             afterDeadline: boolean;
+            /** @description 제출할 때 적은 선택 사유 메모. 없으면 null. */
+            note?: string | null;
         };
         OffRequestList: {
             items: components["schemas"]["OffRequest"][];
@@ -2940,7 +2947,9 @@ export interface components {
             /** @enum {string} */
             kind: "OF" | "SOF";
             /**
-             * @description A19b. 응답에서 true면 관리자가 SOF를 넣지 않아 자동배치가 제안 배치한 SOF다. 다음 자동배치가 다시 제안한다.
+             * @description A19b. 응답에서 true면 관리자가 넣지 않고 자동배치가 넣은 휴식일이다. SOF 제안, 연속근무 상한 OF,
+             *     그리고 자동배치 뒤 근무·휴식일·승인 연차가 없는 날을 채운 OF가 여기에 해당한다. 다음 자동배치가 다시 계산한다.
+             *     관리자가 그 날짜에 근무를 직접 배정하면 자동으로 넣은 OF는 지워지고, 관리자가 넣은 OF는 배정을 막는다.
              *     요청에서 보낸 값은 무시하며, 같은 간호사·날짜·종류로 그대로 저장하면 제안 표시가 유지된다.
              */
             suggested?: boolean;
@@ -3119,6 +3128,20 @@ export interface components {
             timeZone: string;
             staffing: components["schemas"]["StaffingSummary"];
             slots: components["schemas"]["StaffingSlot"][];
+            /**
+             * @description 근무표가 명시한 휴식일(OF·SOF). OFF는 근무 슬롯이 아니므로 필요 인원·미충원 계산에 들어가지 않는다.
+             *     근무도 휴식일도 없는 간호사·날짜는 미배정이며 OF로 추정하지 않는다.
+             */
+            restDays: components["schemas"]["PublishedRestDay"][];
+        };
+        PublishedRestDay: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "OF" | "SOF";
         };
         PublishedPersonalCalendar: {
             /** Format: uuid */
@@ -3127,6 +3150,14 @@ export interface components {
             revision: number;
             timeZone: string;
             assignments: components["schemas"]["PersonalAssignment"][];
+            /** @description 본인의 명시 휴식일(OF·SOF). 근무도 휴식일도 없는 날은 미배정이다. */
+            restDays: components["schemas"]["PersonalRestDay"][];
+        };
+        PersonalRestDay: {
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "OF" | "SOF";
         };
         PersonalAssignment: {
             /** Format: date */

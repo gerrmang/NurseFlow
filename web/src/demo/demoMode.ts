@@ -110,10 +110,36 @@ export function createDemoResponder(load: () => Promise<DemoRecording>, store: S
     }
     for (let stage = Math.min(state.stage, recording.stages.length - 1); stage >= 0; stage--) {
       const hit = recording.stages[stage]![path]
-      if (hit) return json(hit.status, hit.body, hit.etag)
+      if (hit) return json(hit.status, withRecordedRests(path, hit.body), hit.etag)
     }
     return json(404, { code: 'DEMO_NOT_RECORDED' })
   }
+}
+
+type Json = Record<string, unknown>
+const daysOf = (month: string) => Array.from({ length: new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate() }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
+/**
+ * The recorded published months come from a server before explicit rest days: like automatic placement does now,
+ * each nurse's day without a shift is answered as a stated OF. Recordings that carry `restDays` are left as they are.
+ */
+export function withRecordedRests(path: string, body: unknown): unknown {
+  if (!/\/published-rosters(\/mine)?\?/.test(path) || body === null || typeof body !== 'object' || 'restDays' in body) return body
+  const calendar = body as Json, month = String(calendar.month ?? '')
+  if (!/^\d{4}-\d{2}$/.test(month)) return body
+  if (Array.isArray(calendar.assignments)) {
+    const worked = new Set((calendar.assignments as Json[]).map(a => String(a.date)))
+    return { ...calendar, restDays: worked.size ? daysOf(month).filter(d => !worked.has(d)).map(date => ({ date, kind: 'OF' })) : [] }
+  }
+  if (!Array.isArray(calendar.slots)) return body
+  const nurses = new Map<string, { name: string; days: Set<string> }>()
+  for (const slot of calendar.slots as Json[]) {
+    const who = slot.assignment as { nurseId: string; displayName: string } | null
+    if (!who) continue
+    const nurse = nurses.get(who.nurseId) ?? { name: who.displayName, days: new Set<string>() }
+    nurse.days.add(String(slot.date)); nurses.set(who.nurseId, nurse)
+  }
+  const restDays = daysOf(month).flatMap(date => [...nurses].filter(([, n]) => !n.days.has(date)).map(([nurseId, n]) => ({ nurseId, displayName: n.name, date, kind: 'OF' })))
+  return { ...calendar, restDays }
 }
 
 let recording: Promise<DemoRecording> | null = null

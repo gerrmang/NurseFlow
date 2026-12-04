@@ -62,7 +62,7 @@ describe('demo world', () => {
 
   it('reflects Night-dedicated terms, a higher demand and support in the next auto-assign', () => {
     const { generateNow, call, ward, rosterId, staff } = world()
-    const a5 = staff.find(n => n.displayName.endsWith('A5'))!, b6 = staff.find(n => n.displayName.endsWith('B6'))!
+    const a5 = staff.find(n => n.displayName === '정하은')!, b6 = staff.find(n => n.displayName === '신예은')!
     for (const n of [a5, b6]) call('POST', `${ward}/night-dedicated-terms`, { nurseId: n.nurseId, startMonth: '2027-01', endMonth: null })
     let roster = generateNow()
     expect(roster.staffing.hardRuleViolations).toBe(0)
@@ -80,7 +80,7 @@ describe('demo world', () => {
     const saved = call('PUT', `/rosters/${rosterId}/demand-plan`, { plan, releaseSlotIds: [] })
     expect(saved.status).toBe(200)
     expect((call('GET', `/rosters/${rosterId}`).body as Json).staffing.required).toBe(558 + 31)
-    call('POST', `${ward}/support-allowances`, { nurseId: staff.find(n => n.displayName.endsWith('C8'))!.nurseId, teamId: b6.team.teamId, startDate: '2027-01-01', endDate: '2027-01-31', shiftTypeIds: [] })
+    call('POST', `${ward}/support-allowances`, { nurseId: staff.find(n => n.displayName === '양시은')!.nurseId, teamId: b6.team.teamId, startDate: '2027-01-01', endDate: '2027-01-31', shiftTypeIds: [] })
     roster = generateNow()
     expect(roster.staffing.hardRuleViolations).toBe(0)
   })
@@ -101,6 +101,9 @@ describe('demo world', () => {
     const again = generateNow()
     expect(again.staffing.hardRuleViolations).toBe(0)
     expect((again.slots as Json[]).some(s => s.assignment?.nurseId === me && s.date === working.date)).toBe(false)
+    // The confirmed preferred day off ends up as a stated rest day (OF, or SOF where Night compensation falls).
+    const rests = (call('GET', `/rosters/${rosterId}/rest-days`).body as Json).items as Json[]
+    expect(rests.some(r => r.nurseId === me && r.date === working.date)).toBe(true)
   })
 
   it('publishes the draft so the nurse sees the new month', () => {
@@ -109,6 +112,13 @@ describe('demo world', () => {
     expect(call('POST', `/rosters/${rosterId}/confirm`, { acknowledgements: {} }).status).toBe(200)
     const mine = call('GET', `${ward}/published-rosters/mine?month=2027-01`, undefined, 'nurse').body as Json
     expect(mine.assignments.length).toBeGreaterThanOrEqual(18)
+    // Every day without a shift is a stated OF (or SOF); OFF is never a slot, so it never counts toward staffing.
+    const days = new Set([...(mine.assignments as Json[]).map(a => a.date), ...(mine.restDays as Json[]).map(r => r.date)])
+    expect((mine.restDays as Json[]).every(r => !(mine.assignments as Json[]).some(a => a.date === r.date))).toBe(true)
+    expect(days.size).toBe(31)
+    const whole = call('GET', `${ward}/published-rosters?month=2027-01`).body as Json
+    expect((whole.restDays as Json[]).length).toBeGreaterThan(0)
+    expect(whole.staffing.required).toBe((whole.slots as Json[]).length)
     expect(call('POST', `/rosters/${rosterId}/generation-jobs`, {}).status).toBe(409)
   })
 

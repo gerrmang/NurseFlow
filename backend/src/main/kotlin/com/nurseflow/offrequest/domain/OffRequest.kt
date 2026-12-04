@@ -27,4 +27,10 @@ data class OffRequest(
     val decidedBy: String?,
     val decidedAt: Instant?,
     val afterDeadline: Boolean,
-)
+    /** Optional short note (at most [NOTE_MAX_LENGTH] characters). Not for health or diagnosis details. */
+    val note: String? = null,
+) {
+    companion object {
+        const val NOTE_MAX_LENGTH = 100
+    }
+}

@@ -30,6 +30,7 @@ export class FakeDraftServer {
   blocking: Diagnostic[] = []
   /** Fictional preferred days off for the month (B10 off-request cards). */
   offRequests: OffRequest[] = []
+  restDays: { nurseId: string; date: string; kind: 'OF' | 'SOF'; suggested?: boolean }[] = []
   /** When set, an off-request decision answers only after this resolves. */
   decisionGate: Promise<void> | null = null
   /** Placed slots the server names as breaking a hard rule, as GET /rosters/{id}/changes reports them. */
@@ -195,6 +196,15 @@ export class FakeDraftServer {
       const hard = this.blocked[nurseId] ?? []
       return json(200, { allowed: hard.length === 0, hardViolations: hard, softWarnings: [], rosterRevision: r.revision })
     }
+    if (path.endsWith('/rest-days')) {
+      if (method === 'GET') return this.tagged(200, { items: this.restDays })
+      const s = stale(); if (s) return s
+      const items = (body as { items: { nurseId: string; date: string; kind: 'OF' | 'SOF' }[] }).items
+      if (items.some(d => r.slots.some(x => x.date === d.date && x.assignment?.nurseId === d.nurseId))) return json(409, { code: 'REST_DAY_CONFLICT' })
+      // Like the server, an item saved unchanged keeps its suggested mark.
+      this.restDays = items.map(d => ({ ...d, suggested: this.restDays.find(o => o.nurseId === d.nurseId && o.date === d.date && o.kind === d.kind)?.suggested ?? false }))
+      this.bump(); return this.tagged(200, { items: this.restDays })
+    }
     const slotMatch = /\/slots\/([^/]+)\/assignment$/.exec(path)
     if (slotMatch) {
       const s = stale(); if (s) return s
@@ -202,6 +212,9 @@ export class FakeDraftServer {
       if (method === 'PUT') {
         const { nurseId, locked, moveFromSlotId } = body as { nurseId: string; locked: boolean; moveFromSlotId?: string }
         if (this.blocked[nurseId]) return json(422, { code: 'RULE_VIOLATION', ruleViolations: this.blocked[nurseId] })
+        // An OF the admin entered blocks the day; one automatic placement put in gives way to the shift.
+        if (this.restDays.some(d => d.nurseId === nurseId && d.date === slot.date && !d.suggested)) return json(422, { code: 'RULE_VIOLATION', ruleViolations: [{ code: 'REST_DAY_ASSIGNMENT_CONFLICT', severity: 'HARD', message: '휴식일로 지정된 날짜입니다.' }] })
+        this.restDays = this.restDays.filter(d => !(d.nurseId === nurseId && d.date === slot.date))
         if (moveFromSlotId) {
           const from = r.slots.find(x => x.slotId === moveFromSlotId)
           if (!from || from.assignment?.nurseId !== nurseId || from.date !== slot.date) return json(404, { code: 'SLOT_NOT_FOUND' })
