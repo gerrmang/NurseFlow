@@ -24,6 +24,13 @@ interface DraftRosterApi {
     @POST("api/v1/wards/{w}/off-requests/{id}/reject") suspend fun rejectOff(@Path("w") ward: String, @Path("id") id: String): OffRequest
     /** A17: the draft's assignments that break a hard rule now, each with its own slot. */
     @GET("api/v1/rosters/{r}/changes") suspend fun changes(@Path("r") roster: String): DraftChangesDto
+    /**
+     * A17: with the month's roster already published, the new draft is a revision draft copied from it. Nurses keep
+     * seeing the published roster until this draft is confirmed again.
+     */
+    @POST("api/v1/wards/{w}/rosters") suspend fun createRoster(@Path("w") ward: String, @Header("Idempotency-Key") key: String, @Body body: CreateRosterInput): Response<DraftRoster>
+    /** Drops a draft (revision drafts only from this app). The published roster stays in force, untouched. */
+    @DELETE("api/v1/rosters/{r}") suspend fun discard(@Path("r") roster: String, @Header("If-Match") etag: String): Response<Unit>
     @POST("api/v1/rosters/{r}/confirm") suspend fun confirm(@Path("r") roster: String, @Header("If-Match") etag: String, @Header("Idempotency-Key") key: String, @Body body: ConfirmInput): Response<RosterSummaryDto>
 }
 
@@ -47,6 +54,7 @@ interface DraftRosterApi {
 @Serializable data class RuleDiagnosticDto(val code: String, val severity: String, val message: String, val affectedDate: String? = null)
 @Serializable data class AffectedAssignmentDto(val slotId: String, val date: String, val shiftCode: String, val nurseId: String, val displayName: String? = null, val violations: List<RuleDiagnosticDto>)
 @Serializable data class DraftChangesDto(val rosterId: String, val revision: Int, val affectedAssignments: List<AffectedAssignmentDto> = emptyList())
+@Serializable data class CreateRosterInput(val month: String)
 @Serializable data class StartGeneration(val preserveLockedAssignments: Boolean)
 @Serializable data class GenerationJobDto(
     val jobId: String, val rosterId: String, val status: String, val progressPercent: Int? = null, val sourceRosterRevision: Int,
