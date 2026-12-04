@@ -125,7 +125,8 @@ fun PublishedRosterScreen(
                 is RosterContent.Mine -> MineContent(content.days, content.rests, state.month, today, now, viewModel, changedDates)
                 is RosterContent.Ward -> WardContent(content.days, content.rests, state.month, today, changedDates, onFillDay)
             }
-            Text("근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
+            Text(if (state.mode == RosterMode.WARD) "미충원은 사람이 배정되지 않은 근무 칸이에요. 오프(OF)는 근무 칸이 아니라 필요 인원에 들어가지 않아요."
+                else "OF·SOF는 관리자가 정한 오프예요. –는 근무도 오프도 아직 정해지지 않은 미배정 날이에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
         }
     }
 }
