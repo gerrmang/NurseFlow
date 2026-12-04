@@ -124,7 +124,12 @@ class DemoBackendTest {
         assertEquals(200, allowed.status)
         val id = allowed.body.obj()["allowanceId"]!!.jsonPrimitive.content
         assertEquals(1, call("GET", "/wards/$ward/support-allowances", admin).body.obj()["items"]!!.jsonArray.size)
-        assertEquals("REVOKED", call("POST", "/wards/$ward/support-allowances/$id/revoke", admin).body.obj()["status"]!!.jsonPrimitive.content)
+        val revoked = call("POST", "/wards/$ward/support-allowances/$id/revoke", admin).body!!
+        val response = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromJsonElement(
+            com.nurseflow.app.core.network.SupportAllowanceRevocation.serializer(), revoked)
+        assertEquals("REVOKED", response.allowance.status)
+        assertEquals(id, response.allowance.allowanceId)
+        assertEquals(0, response.flaggedDraftCount)
         assertEquals(0, call("GET", "/wards/$ward/support-allowances", admin).body.obj()["items"]!!.jsonArray.size)
     }
 

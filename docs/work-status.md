@@ -1,5 +1,12 @@
 # 공유 작업 현황
 
+## PR #124 리뷰 결함 수정 (2026-12-05, Codex)
+
+- 지원 허용 철회 응답을 서버의 `{ allowance, flaggedDraftCount }` 계약과 맞췄다. 데모·Fake 응답을 함께 수정하고 실제 DTO 역직렬화 회귀를 추가했다.
+- 검증: `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 독립 읽기 전용 재리뷰에서 추가 결함 없음. 실제 기기·실서버 동작은 미실행. `git diff --check` 통과.
+- 서버 API/DB/환경변수 변경 없음. Android·데모 응답 소비에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/android-rule-settings`에서 완료했으며 병합·배포 없음.
+
+
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
 
 - 기존 작업 브랜치 `feat/web-demo-mode`의 `df8bdbaa`에서 이어서 확인했다. GitHub 코멘트의 기존 P2 2건(연결 실패 시 세션 만료, 병원 정보 없는 병동 숨김)은 해당 커밋에서 해소됐으며 관련 회귀 테스트도 통과했다. 인라인 리뷰 스레드는 0개이고 기존 지적은 일반 PR 코멘트에 있다.

@@ -17,7 +17,7 @@ interface RuleSettingsApi {
     @PUT("api/v1/wards/{w}/consecutive-work-policy") suspend fun saveConsecutive(@Path("w") ward: String, @Header("If-Match") tag: String, @Body input: ConsecutivePolicyInput): Response<ConsecutivePolicy>
     @GET("api/v1/wards/{w}/support-allowances") suspend fun allowances(@Path("w") ward: String): Items<SupportAllowance>
     @POST("api/v1/wards/{w}/support-allowances") suspend fun createAllowance(@Path("w") ward: String, @Header("Idempotency-Key") key: String, @Body input: SupportAllowanceInput): SupportAllowance
-    @POST("api/v1/wards/{w}/support-allowances/{id}/revoke") suspend fun revokeAllowance(@Path("w") ward: String, @Path("id") id: String): SupportAllowance
+    @POST("api/v1/wards/{w}/support-allowances/{id}/revoke") suspend fun revokeAllowance(@Path("w") ward: String, @Path("id") id: String): SupportAllowanceRevocation
     @GET("api/v1/wards/{w}/roster-eligibility") suspend fun eligibility(@Path("w") ward: String): Items<RuleNurse>
     @GET("api/v1/wards/{w}/staff") suspend fun staff(@Path("w") ward: String): Items<AdminStaff>
     @GET("api/v1/wards/{w}/teams") suspend fun teams(@Path("w") ward: String): Items<AdminTeam>
@@ -44,3 +44,4 @@ interface RuleSettingsApi {
 )
 @Serializable data class SupportAllowanceInput(val nurseId: String, val teamId: String, val startDate: String, val endDate: String, val shiftTypeIds: List<String> = emptyList())
 @Serializable data class RuleNurse(val nurseId: String, val displayName: String, val eligible: Boolean)
+@Serializable data class SupportAllowanceRevocation(val allowance: SupportAllowance, val flaggedDraftCount: Int)

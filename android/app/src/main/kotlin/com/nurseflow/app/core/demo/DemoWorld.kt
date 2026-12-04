@@ -556,7 +556,7 @@ class DemoWorld private constructor(
                 val i = allowances.indexOfFirst { it.str("allowanceId") == m.groupValues[1] }
                 if (i < 0) return fail(404, "SUPPORT_ALLOWANCE_NOT_FOUND")
                 allowances[i] = JsonObject(allowances[i] + mapOf("status" to JsonPrimitive("REVOKED"), "revokedAt" to JsonPrimitive(now())))
-                return ok(allowances[i])
+                return ok(buildJsonObject { put("allowance", allowances[i]); put("flaggedDraftCount", 0) })
             }
         }
         if (path == "$W/off-requests/policy" && method == "PUT") { policyRevision++; offPolicy = JsonObject(offPolicy + input); return ok(withRevision(offPolicy), policyTag()) }

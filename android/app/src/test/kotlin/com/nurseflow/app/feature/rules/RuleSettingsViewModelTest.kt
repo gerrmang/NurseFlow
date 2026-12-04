@@ -49,8 +49,8 @@ class RuleSettingsViewModelTest {
             keys += key; check()
             return SupportAllowance("a${allowances.size}", input.nurseId, input.teamId, input.startDate, input.endDate, emptyList(), "ACTIVE", "2026-12-01T00:00:00Z").also { allowances += it }
         }
-        override suspend fun revokeAllowance(ward: String, id: String): SupportAllowance {
-            check(); val i = allowances.indexOfFirst { it.allowanceId == id }; allowances[i] = allowances[i].copy(status = "REVOKED"); return allowances[i]
+        override suspend fun revokeAllowance(ward: String, id: String): SupportAllowanceRevocation {
+            check(); val i = allowances.indexOfFirst { it.allowanceId == id }; allowances[i] = allowances[i].copy(status = "REVOKED"); return SupportAllowanceRevocation(allowances[i], 0)
         }
         override suspend fun eligibility(ward: String) = Items(listOf(RuleNurse("n1", "가상 간호사1", true), RuleNurse("n2", "가상 간호사2", false)))
         override suspend fun staff(ward: String) = Items(listOf(staff("n1", "가상 간호사1", team1), staff("n2", "가상 간호사2", team2)))
