@@ -1,5 +1,7 @@
 package com.nurseflow.app.feature.staff
 
+import com.nurseflow.app.core.ui.*
+import com.nurseflow.app.ui.theme.NurseFlowColors as NfC
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
@@ -46,7 +48,8 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
     val selected = data?.staff?.firstOrNull { it.nurseId == selectedId }
     val back = { if (selectedId != null) { selectedId = null; model.history(null) } else onBack() }
     BackHandler { back() }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    NfPage(if (selected != null) selected.displayName else "구성원", onBack = if (selected != null) back else null, caption = wardName, scroll = false, spacing = 8.dp,
+        trailing = { TextButton(onClick = model::reload, enabled = !state.busy && !state.loading) { Text("새로고침", color = NfC.brand) } }) {
         if (!state.forbidden) Text(
             when {
                 state.stale || data == null -> "자동배치 대상을 확인하고 있어요. 최신 목록을 불러와 주세요."
@@ -55,13 +58,7 @@ fun StaffAdminScreen(wardName: String, model: StaffAdminViewModel, onBack: () ->
                 else -> "직접 등록한 활성 간호사는 초대 수락 여부와 관계없이 자동배치돼요. 배치에서 빼려면 간호사 기록을 비활성화해 주세요."
             }, modifier = Modifier.testTag("staff-roster-targets"),
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = back) { Text("뒤로") }
-            TextButton(onClick = model::reload, enabled = !state.busy && !state.loading) { Text("새로고침") }
-        }
-        Text(wardName, style = MaterialTheme.typography.titleLarge)
-        Text("팀·간호사·구성원 관리", style = MaterialTheme.typography.titleMedium)
-        if (onScheduleSettings != null) OutlinedButton(onClick = onScheduleSettings, enabled = !state.busy) { Text("근무 설정") }
+        if (onScheduleSettings != null && selected == null) NfSecondaryButton("근무 설정 열기", onScheduleSettings, enabled = !state.busy)
         if (state.loading || state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.notice?.let { Text(it, Modifier.testTag("staff-notice")) }
         if (state.uncertain) {

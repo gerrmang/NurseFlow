@@ -1,5 +1,7 @@
 package com.nurseflow.app.feature.schedule
 
+import com.nurseflow.app.core.ui.*
+import com.nurseflow.app.ui.theme.NurseFlowColors as NfC
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -27,13 +29,9 @@ fun ScheduleSettingsScreen(wardName: String, model: ScheduleSettingsViewModel, o
     DisposableEffect(model) { model.activate(); onDispose { if (activity?.isChangingConfigurations != true) model.deactivate() } }
     LaunchedEffect(state.forbidden) { if (state.forbidden) onForbidden() }
     BackHandler { onBack() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row {
-            TextButton(onClick = onBack) { Text("뒤로") }
-            TextButton(onClick = model::reload, enabled = !state.busy && !state.loading) { Text("새로고침") }
-        }
-        Text("$wardName · 근무 설정", style = MaterialTheme.typography.titleLarge)
-        Text("저장한 설정은 서버에서 다시 조회해요. 공개된 근무표는 재확정 전까지 유지돼요.")
+    NfPage("근무 설정", onBack, caption = wardName, spacing = 10.dp,
+        trailing = { TextButton(onClick = model::reload, enabled = !state.busy && !state.loading) { Text("새로고침", color = NfC.brand) } }) {
+        Text("저장한 설정은 서버에서 다시 조회해요. 공개된 근무표는 재확정 전까지 유지돼요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
         if (state.busy || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.notice?.let { Text(it, modifier = Modifier.testTag("schedule-notice")) }
         if (state.uncertain) {

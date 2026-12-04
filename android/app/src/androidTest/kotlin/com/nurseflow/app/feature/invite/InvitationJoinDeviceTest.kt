@@ -57,7 +57,7 @@ class InvitationJoinDeviceTest {
             login(container, "admin")
             click("더보기")
             click("초대 관리")
-            waitText("$ward 초대 관리")
+            waitText("새 초대 발급")
             waitText("가상 미가입 간호사 · 초대 없음")
             click("새 초대 발급")
             waitText("연결할 간호사 기록 (선택)")

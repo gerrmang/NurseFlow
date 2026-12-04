@@ -52,7 +52,7 @@ class ScheduleSettingsScreenUiTest {
         val model = ScheduleSettingsViewModel(api, "w1", { listOf(MembershipDto("w1", "가상 병동", listOf("WARD_ADMIN"), true)) })
         model.setMonth("2026-11")
         rule.setContent { NurseFlowTheme { ScheduleSettingsScreen("가상 병동", model, {}, {}) } }
-        rule.onNodeWithText("가상 병동 · 근무 설정").assertExists()
+        rule.onNodeWithText("근무 설정").assertExists(); rule.onNodeWithText("가상 병동").assertExists()
     }
     private fun tab(name: String) {
         rule.onNodeWithText("설정 항목: 근무 유형").performScrollTo().performClick()

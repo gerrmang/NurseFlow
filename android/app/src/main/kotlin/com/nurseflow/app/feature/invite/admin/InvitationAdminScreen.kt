@@ -1,5 +1,7 @@
 package com.nurseflow.app.feature.invite.admin
 
+import com.nurseflow.app.core.ui.*
+import com.nurseflow.app.ui.theme.NurseFlowColors as NfC
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -42,14 +44,10 @@ fun InvitationAdminScreen(
         if (state.forbidden) { viewModel.acknowledgeForbidden(); onForbidden() }
     }
 
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onBack) { Text("‹ 병동 목록") }
-        Text("$wardName 초대 관리", style = MaterialTheme.typography.titleLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { issuing = true }, enabled = state.canIssue && !state.busy && !state.loading) { Text("새 초대 발급") }
-            TextButton(onClick = viewModel::reload, enabled = !state.loading) { Text("새로고침") }
-        }
-        Text("초대 링크는 1회용이며 발급 후 24시간 동안 유효해요. 링크는 발급 직후에만 볼 수 있어요.")
+    NfPage("초대 관리", onBack, caption = wardName, scroll = false,
+        trailing = { TextButton(onClick = viewModel::reload, enabled = !state.loading) { Text("새로고침", color = NfC.brand) } }) {
+        NfPrimaryButton("새 초대 발급", { issuing = true }, Modifier.fillMaxWidth(), enabled = state.canIssue && !state.busy && !state.loading)
+        Text("초대 링크는 1회용이며 발급 후 24시간 동안 유효해요. 링크는 발급 직후에만 볼 수 있어요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
         if (!state.canIssue) Text("이 빌드는 초대 링크 주소가 설정되지 않아 발급·재발급할 수 없어요. 기존 초대 조회·철회는 가능해요.")
         state.notice?.let { notice ->
             Card(Modifier.fillMaxWidth()) {

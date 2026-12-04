@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -236,5 +237,23 @@ fun NfLoading(text: String = "불러오고 있어요…") {
         CircularProgressIndicator(Modifier.size(20.dp), color = C.brand, strokeWidth = 2.dp)
         Spacer(Modifier.width(10.dp))
         Text(text, color = C.secondary, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * A page opened from a tab or 더보기: [NfPageHeader] over the canvas, then the body column. [scroll] false is for
+ * bodies holding their own lazy list.
+ */
+@Composable
+fun NfPage(
+    title: String, onBack: (() -> Unit)?, caption: String? = null, trailing: (@Composable () -> Unit)? = null,
+    scroll: Boolean = true, spacing: Dp = 12.dp, content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxSize().background(C.canvas)) {
+        NfPageHeader(title, onBack, caption, trailing)
+        Column(
+            Modifier.fillMaxSize().then(if (scroll) Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing), content = content,
+        )
     }
 }
