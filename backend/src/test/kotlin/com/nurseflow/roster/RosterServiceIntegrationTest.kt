@@ -377,6 +377,31 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `published calendars include long leave from another active published month and keep it private`() {
+        val september = newRoster("2026-09", LocalDate.parse("2026-09-15"), dayTypeId)
+        service.addAbsence(september.rosterId, tag(september), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-09-29T15:00:00Z"), Instant.parse("2026-11-02T15:00:00Z")), admin)
+        val saved = service.getRoster(september.rosterId, admin)
+        service.confirm(saved.rosterId, tag(saved), UUID.randomUUID(), acknowledgeAll(saved.rosterId), admin)
+        val november = newRoster("2026-11", LocalDate.parse("2026-11-15"), dayTypeId)
+        service.addAbsence(november.rosterId, tag(november), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_HALF_DAY", Instant.parse("2026-11-02T00:00:00Z"), Instant.parse("2026-11-02T04:00:00Z")), admin)
+        val current = service.getRoster(november.rosterId, admin)
+        service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+        val expected = listOf(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-02"))
+        val mine = service.publishedMine(wardId, "2026-11", "test-nurse").leaveDays
+        assertEquals(expected, mine.map { it.date })
+        assertTrue(mine.all { it.kind == "APPROVED_LEAVE" }) // full leave wins, duplicate dates collapse
+        val ward = service.publishedWard(wardId, "2026-11", admin).leaveDays
+        assertEquals(expected, ward.filter { it.nurseId == nurseId }.map { it.date })
+        assertEquals(expected, service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
+    }
+
+    @Test
     fun `a manual assignment replaces an OF placement put in but not one the admin entered`() {
         val draft = newRoster("2026-11", listOf(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 5)), dayTypeId)
         jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)

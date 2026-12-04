@@ -740,7 +740,8 @@ class RosterService(
     private fun leaveDays(roster: DbRoster): List<Pair<UUID, Pair<LocalDate, String>>> {
         val month = YearMonth.parse(roster.month)
         val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
-        return repo.absences(roster.id).flatMap { a -> days.filter { dateOverlaps(it, roster.zone, a.startsAt, a.endsAt) }.map { Triple(a.nurseId, it, a.kind) } }
+        val absences = repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month)
+        return absences.flatMap { a -> days.filter { dateOverlaps(it, roster.zone, a.startsAt, a.endsAt) }.map { Triple(a.nurseId, it, a.kind) } }
             .groupBy { it.first to it.second }
             .map { (key, list) -> key.first to (key.second to (if (list.any { it.third == ApprovedAbsenceKind.APPROVED_LEAVE.name }) ApprovedAbsenceKind.APPROVED_LEAVE.name else list.first().third)) }
             .sortedWith(compareBy({ it.second.first }, { it.first.toString() }))
