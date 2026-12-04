@@ -53,7 +53,7 @@ it('offers published roster entry from the ward home tab bar', async () => {
   const app = setup(); act(() => app.navigate(path.replace('/published-roster', '')))
   expect(await screen.findByRole('link', { name: '내 근무표' })).toHaveAttribute('href', path)
 })
-it('renders own night shift with ward timezone, selected date details and no inferred off', async () => {
+it('renders own night shift with ward timezone, selected date details and OF on days without a shift', async () => {
   setup()
   const section = await screen.findByRole('region', { name: '본인 공개 근무표' })
   expect(section).not.toHaveTextContent('Asia/Seoul')
@@ -62,7 +62,11 @@ it('renders own night shift with ward timezone, selected date details and no inf
   // Today is selected first when it falls in the month, so pick the fixture day explicitly.
   await userEvent.setup().click(screen.getByRole('button', { name: `${month}-01 보기` }))
   expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByText(`22:00 → ${month}-02 07:00`)).toBeInTheDocument()
-  expect(section).toHaveTextContent('근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.')
+  expect(section).toHaveTextContent('OF는 공개된 근무가 없는 쉬는 날이에요.')
+  expect(screen.getByRole('button', { name: `${month}-01 보기` })).not.toHaveTextContent('OF')
+  expect(screen.getByRole('button', { name: `${month}-03 보기` })).toHaveTextContent('OF')
+  await userEvent.setup().click(screen.getByRole('button', { name: `${month}-03 보기` }))
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('쉬는 날이에요.')
 })
 it('renders full roster for admin including unfilled slots and supports date selection', async () => {
   const app = setup({ admin: true }); const user = userEvent.setup()

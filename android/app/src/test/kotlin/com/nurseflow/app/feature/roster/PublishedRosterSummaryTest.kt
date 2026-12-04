@@ -57,6 +57,14 @@ class PublishedRosterSummaryTest {
         assertEquals(listOf("N" to 2, "D" to 1), shiftCounts(days))
     }
 
+    @Test fun daysWithoutAShiftCountAsOffOncePerDate() {
+        // Two shifts on one date still leave that date a work day; a shift outside the month is not counted.
+        val days = listOf(day("2026-12-01", "D"), day("2026-12-01", "N"), day("2026-12-05", "E"), day("2027-01-01", "D"))
+        assertEquals(29, offDayCount(days, YearMonth.of(2026, 12)))
+        assertEquals(31, offDayCount(emptyList(), YearMonth.of(2026, 12)))
+        assertEquals("OF", OFF_CODE)
+    }
+
     @Test fun wardGroupsCarryThePublishedShiftCode() {
         val calendar = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(
             StaffingSlotDto("2026-12-01", "t-n", "2026-12-01T14:00:00Z", "2026-12-01T22:00:00Z", "FILLED", AssignmentDto("가상 간호사 둘"), "N"),

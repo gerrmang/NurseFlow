@@ -102,6 +102,8 @@ function useNow(items: readonly { start: string; end: string }[]): Date {
 }
 
 const SHIFT_NAMES: Record<string, string> = { D: 'Day', E: 'Evening', N: 'Night' }
+/** Shown for a day without a published shift, as the draft roster grid. */
+const OFF_CODE = 'OF'
 
 function RosterContent({ result, crew, selected, onSelect, changedDates }: { result: RosterResult; crew: WardCalendar | null; selected: string; onSelect: (date: string) => void; changedDates: string[] }) {
   const { calendar } = result
@@ -116,6 +118,11 @@ function RosterContent({ result, crew, selected, onSelect, changedDates }: { res
   // Everyone on the same published shift, the nurse included: the own calendar carries no nurse id to leave out.
   const crewOf = (item: (typeof items)[number]) => crew?.slots.filter(slot => slot.assignment && slot.date === item.date && slot.shiftCode === item.code && slot.startAt === item.start).map(slot => slot.assignment!) ?? null
   const own = result.mode === 'mine' && onDay.length === 1 ? onDay[0]! : null
+  // In the own calendar a day without a published shift is a rest day (OF), once the nurse has any shift that month.
+  const dayCodes = (date: string) => {
+    const codes = [...new Set(items.filter(item => item.date === date).map(item => item.code))]
+    return codes.length === 0 && result.mode === 'mine' && items.length > 0 ? [OFF_CODE] : codes
+  }
   return <section className="roster-content" aria-label={result.mode === 'mine' ? '본인 공개 근무표' : '병동 전체 공개 근무표'}>
     <h2 className="sr-only">{koreanMonth(calendar.month)} 근무표</h2>
     {result.mode === 'mine' && items.length === 0 && <p role="status">{Number(calendar.month.slice(5))}월에 배정된 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.</p>}
@@ -128,17 +135,17 @@ function RosterContent({ result, crew, selected, onSelect, changedDates }: { res
       {monthDates(calendar.month).map((date, i) => date === null ? <span key={`blank-${i}`} /> : <button type="button" key={date} className={`roster-day weekday-${new Date(`${date}T00:00:00Z`).getUTCDay()}${date === today ? ' is-today' : ''}${changedDates.includes(date) ? ' revision-changed' : ''}`} aria-label={`${date} 보기${changedDates.includes(date) ? ' · 변경됨' : ''}`} aria-pressed={date === selected} aria-current={date === today ? 'date' : undefined} onClick={() => onSelect(date)}>
         <span className="roster-day-number">{Number(date.slice(-2))}</span>
         {changedDates.includes(date) && <span className="revision-marker">변경</span>}
-        <span className="roster-day-code">{[...new Set(items.filter(item => item.date === date).map(item => item.code))].map(code => <ShiftChip key={code} code={code} />)}</span>
+        <span className="roster-day-code">{dayCodes(date).map(code => <ShiftChip key={code} code={code} />)}</span>
         {result.mode === 'mine' && <span className="desktop-shift-times">{items.filter(item => item.date === date).map(item => <span key={item.id}>{shiftTime(item.start, item.end, calendar.timeZone).replace(/\d{4}-\d{2}-\d{2} /, '')}</span>)}</span>}
       </button>)}
     </div>
-    <p className="notice roster-note">근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.</p>
+    <p className="notice roster-note">{result.mode === 'mine' ? 'OF는 공개된 근무가 없는 쉬는 날이에요.' : '근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.'}</p>
     </div>
     {result.mode === 'ward' && <WardMonthTable calendar={result.calendar} selected={selected} onSelect={onSelect} changedDates={changedDates} />}
     <aside className="roster-day-panel">
     <section className="card roster-day-card" aria-label="선택 날짜 근무">
       <h2>{own && <ShiftChip code={own.code} />}{koreanDay(selected)}{own && ` · ${SHIFT_NAMES[own.code] ?? own.code}`}</h2>
-      {onDay.length === 0 && <p>표시할 근무가 없습니다.</p>}
+      {onDay.length === 0 && (result.mode === 'mine' && items.length > 0 ? <p className="roster-day-off"><ShiftChip code={OFF_CODE} /> 쉬는 날이에요. 배정된 근무가 없어요.</p> : <p>표시할 근무가 없습니다.</p>)}
       {own ? <OwnShift time={shiftTime(own.start, own.end, calendar.timeZone)} crew={crewOf(own)} />
         : <ul className="roster-shifts">{onDay.map(item => <li key={item.id}>
           <ShiftChip code={item.code} />{item.name !== null && <span className="person-chip">{item.name}</span>}
@@ -174,10 +181,10 @@ function WardMonthTable({ calendar, selected, onSelect, changedDates }: { calend
       </th>)}</tr></thead>
       <tbody>{[...nurses].sort(([idA, a], [idB, b]) => a.name.localeCompare(b.name, 'ko') || idA.localeCompare(idB)).map(([id, nurse]) => <tr key={id}>
         <th scope="row">{nurse.name}</th>{dates.map(date => <td key={date} className={date === selected ? 'selected-column' : ''}>
-          {nurse.days.get(date)?.map(slot => <ShiftChip key={slot.slotId} code={slot.shiftCode} />)}
+          {nurse.days.get(date)?.map(slot => <ShiftChip key={slot.slotId} code={slot.shiftCode} />) ?? <ShiftChip code={OFF_CODE} />}
         </td>)}
       </tr>)}</tbody>
     </table>
-    <p className="notice">공개된 근무 배정이 있는 간호사만 이름순으로 표시합니다.</p>
+    <p className="notice">공개된 근무 배정이 있는 간호사만 이름순으로 표시합니다. OF는 그날 공개된 근무가 없는 날이에요.</p>
   </div>
 }

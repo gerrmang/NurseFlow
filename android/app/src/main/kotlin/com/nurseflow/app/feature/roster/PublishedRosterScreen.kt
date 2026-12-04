@@ -286,21 +286,24 @@ private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate,
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("${month.monthValue}월 근무", style = MaterialTheme.typography.titleSmall, color = C.text)
-        shiftCounts(days).forEach { (code, n) ->
+        (shiftCounts(days) + (OFF_CODE to offDayCount(days, month))).filter { it.second > 0 }.forEach { (code, n) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "$code ${n}번" }) {
                 ShiftChip(code, size = 22.dp); Text("$n", style = MaterialTheme.typography.labelMedium, color = C.secondary)
             }
         }
     }
-    MonthGrid(month, today, selectedDate, codes = { d -> days.filter { it.date == d }.map { it.shiftCode }.distinct() },
+    // A day with no published shift reads as OF, so the nurse sees rest days instead of blanks.
+    MonthGrid(month, today, selectedDate, codes = { d -> days.filter { it.date == d }.map { it.shiftCode }.distinct().ifEmpty { listOf(OFF_CODE) } },
         changed = { it.toString() in changedDates }) { selected = it.toString() }
     val onDay = days.filter { it.date == selectedDate }
     NfCard {
         Text(dateLabel(selectedDate) + if (selectedDate == today) " · 오늘" else "", style = MaterialTheme.typography.titleMedium, color = C.text)
         if (selected in changedDates) { Spacer(Modifier.height(4.dp)); NfBadge("변경 · 직전 공개본과 달라졌어요", Tone.Info) }
         Spacer(Modifier.height(10.dp))
-        if (onDay.isEmpty()) Text("이날은 배정된 근무가 없어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+        if (onDay.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ShiftChip(OFF_CODE); Text("쉬는 날이에요. 배정된 근무가 없어요.", style = MaterialTheme.typography.bodyLarge, color = C.text)
+        }
         onDay.forEach { day ->
             Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ShiftChip(day.shiftCode); Text(day.timeLabel, style = MaterialTheme.typography.bodyLarge, color = C.text)

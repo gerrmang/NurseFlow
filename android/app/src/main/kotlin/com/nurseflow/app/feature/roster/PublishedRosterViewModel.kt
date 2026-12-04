@@ -243,5 +243,12 @@ fun nextRefreshDelay(days: List<MineDay>, now: Instant): java.time.Duration {
 }
 
 /** Shift counts in the order the codes first appear in the month, e.g. D 8 · E 6 · N 4. No hours: those are for admins. */
+/** Code shown for a published-month day without any shift of the nurse (rest day), as the web roster grid. */
+const val OFF_CODE = "OF"
+
+/** Days of [month] on which the nurse has no published shift. */
+fun offDayCount(days: List<MineDay>, month: java.time.YearMonth): Int =
+    month.lengthOfMonth() - days.map { it.date }.filter { java.time.YearMonth.from(it) == month }.distinct().size
+
 fun shiftCounts(days: List<MineDay>): List<Pair<String, Int>> =
     days.groupingBy { it.shiftCode }.eachCount().entries.sortedBy { e -> days.indexOfFirst { it.shiftCode == e.key } }.map { it.key to it.value }
