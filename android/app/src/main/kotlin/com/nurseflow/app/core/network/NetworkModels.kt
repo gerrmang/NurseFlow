@@ -56,6 +56,8 @@ data class PublishedWardCalendarDto(
     val revision: Int? = null,
     /** Stated rest days (OF, SOF). A nurse-day with neither a shift nor one of these is unassigned, never OFF. */
     val restDays: List<PublishedRestDayDto> = emptyList(),
+    /** Approved leave by date: every nurse's for an admin, only the viewer's own for a nurse; empty from an older server. */
+    val leaveDays: List<PublishedRestDayDto> = emptyList(),
 )
 
 @Serializable
@@ -90,6 +92,8 @@ data class PublishedPersonalCalendarDto(
     val wardId: String? = null,
     val revision: Int? = null,
     val restDays: List<PersonalRestDayDto> = emptyList(),
+    /** Own approved leave (APPROVED_LEAVE: VY, APPROVED_HALF_DAY: 반차) by date; empty from an older server. */
+    val leaveDays: List<PersonalRestDayDto> = emptyList(),
 )
 
 @Serializable

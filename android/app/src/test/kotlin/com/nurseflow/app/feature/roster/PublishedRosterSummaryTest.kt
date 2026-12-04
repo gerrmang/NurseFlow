@@ -94,6 +94,17 @@ class PublishedRosterSummaryTest {
         assertEquals(emptyList<String>(), mineDayCodes(emptyList(), emptyMap(), LocalDate.parse("2026-12-02")))
     }
 
+    @Test fun approvedLeaveShowsAsVyOrHalfDayNotUnassigned() {
+        val mine = PublishedPersonalCalendarDto("2026-12", "Asia/Seoul", listOf(PersonalAssignmentDto("2026-12-05", "D", "2026-12-04T22:00:00Z", "2026-12-05T06:00:00Z")),
+            leaveDays = listOf(PersonalRestDayDto("2026-12-02", "APPROVED_LEAVE"), PersonalRestDayDto("2026-12-05", "APPROVED_HALF_DAY"))).toContent() as RosterContent.Mine
+        assertEquals(listOf("VY"), mineDayCodes(mine.days, mine.rests, LocalDate.parse("2026-12-02"), mine.leaves))
+        assertEquals(listOf("D", "반차"), mineDayCodes(mine.days, mine.rests, LocalDate.parse("2026-12-05"), mine.leaves))
+        assertEquals(listOf(UNASSIGNED_MARK), mineDayCodes(mine.days, mine.rests, LocalDate.parse("2026-12-03"), mine.leaves))
+        val ward = PublishedWardCalendarDto("2026-12", "Asia/Seoul", emptyList(),
+            leaveDays = listOf(PublishedRestDayDto("n2", "가상 나", "2026-12-02", "APPROVED_LEAVE"), PublishedRestDayDto("n1", "가상 가", "2026-12-02", "APPROVED_HALF_DAY"))).toContent() as RosterContent.Ward
+        assertEquals(listOf(WardRest("가상 가", "반차"), WardRest("가상 나", "VY")), ward.leaves[LocalDate.parse("2026-12-02")])
+    }
+
     @Test fun publishedRestDaysMapApartFromUnfilledSlots() {
         val mine = PublishedPersonalCalendarDto("2026-12", "Asia/Seoul", emptyList(), restDays = listOf(PersonalRestDayDto("2026-12-03", "OF"))).toContent() as RosterContent.Mine
         assertEquals(mapOf(LocalDate.parse("2026-12-03") to "OF"), mine.rests)

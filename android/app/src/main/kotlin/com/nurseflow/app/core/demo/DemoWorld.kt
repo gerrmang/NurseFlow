@@ -62,7 +62,7 @@ class DemoWorld private constructor(
     private var restDays: MutableList<DemoRestDay> = demoJson.decodeFromJsonElement<List<DemoRestDay>>(read("$R/rest-days")?.get("items") ?: JsonArray(emptyList())).toMutableList()
     private val prevRests: List<DemoRestDay> = read("$W/rosters?month=$prevMonth")?.get("items").arr().firstOrNull().o()?.str("rosterId")
         ?.let { read("/rosters/$it/rest-days")?.get("items") }?.let { demoJson.decodeFromJsonElement<List<DemoRestDay>>(it) } ?: emptyList()
-    private class Version(val at: String, val revision: Int, val slots: List<DemoSlot>, val restDays: List<DemoRestDay> = emptyList())
+    private class Version(val at: String, val revision: Int, val slots: List<DemoSlot>, val restDays: List<DemoRestDay> = emptyList(), val absences: List<DemoAbsence> = emptyList())
     private var published: Version? = null
     private val versions = mutableListOf<Version>()
     private var draftOpen = true
@@ -231,13 +231,30 @@ class DemoWorld private constructor(
     private fun restDayBody() = buildJsonObject { put("items", enc(restDays.sortedBy { it.date })) }
 
     // ---- published views ----
-    private fun publishedBody() = published?.let { p ->
+    /** The published copy's approved leave by ward-local date; a VY wins over a half-day on the same date. */
+    private fun publishedLeave(p: Version): List<Triple<String, String, String>> {
+        val zone = java.time.ZoneId.of(timeZone)
+        val days = linkedMapOf<Pair<String, String>, String>()
+        for (a in p.absences) for (date in dates) {
+            val start = LocalDate.parse(date).atStartOfDay(zone).toInstant()
+            if (java.time.Instant.parse(a.startsAt) < start.plusSeconds(86_400) && java.time.Instant.parse(a.endsAt) > start) {
+                val key = a.nurseId to date
+                if (days[key] != "APPROVED_LEAVE") days[key] = a.kind
+            }
+        }
+        return days.map { (k, kind) -> Triple(k.first, k.second, kind) }.sortedBy { it.second }
+    }
+    /** Other nurses' absences stay private: a nurse's ward view carries only their own leave. */
+    private fun publishedBody(asAdmin: Boolean) = published?.let { p ->
         buildJsonObject {
             put("wardId", summary.str("wardId")); put("month", nextMonth); put("revision", p.revision); put("timeZone", timeZone)
             put("staffing", staffingOf(p.slots)); put("slots", enc(p.slots))
             // Stated rest days (OF, SOF); a nurse-day with neither a shift nor one of these is unassigned.
             put("restDays", JsonArray(p.restDays.sortedBy { it.date }.map { r ->
                 buildJsonObject { put("nurseId", r.nurseId); put("displayName", nameOf(r.nurseId)); put("date", r.date); put("kind", r.kind) }
+            }))
+            put("leaveDays", JsonArray(publishedLeave(p).filter { asAdmin || it.first == myNurseId }.map { (nurse, date, kind) ->
+                buildJsonObject { put("nurseId", nurse); put("displayName", nameOf(nurse)); put("date", date); put("kind", kind) }
             }))
         }
     }
@@ -249,6 +266,9 @@ class DemoWorld private constructor(
             }))
             put("restDays", JsonArray(p.restDays.filter { it.nurseId == myNurseId }.sortedBy { it.date }.map { r ->
                 buildJsonObject { put("date", r.date); put("kind", r.kind) }
+            }))
+            put("leaveDays", JsonArray(publishedLeave(p).filter { it.first == myNurseId }.map { (_, date, kind) ->
+                buildJsonObject { put("date", date); put("kind", kind) }
             }))
         }
     }
@@ -336,7 +356,7 @@ class DemoWorld private constructor(
         if (!draftOpen) return fail(409, "NOT_DRAFT")
         val blocking = currentViolations(ctx(), slots)
         if (blocking.isNotEmpty()) return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(blocking.flatMap { it.second })))
-        val version = Version(now(), revision, slots.map { it.copy(assignment = it.assignment?.copy()) }, restDays.toList())
+        val version = Version(now(), revision, slots.map { it.copy(assignment = it.assignment?.copy()) }, restDays.toList(), absences.toList())
         published = version
         versions += version
         draftOpen = false
@@ -509,7 +529,7 @@ class DemoWorld private constructor(
                     return null
                 }
                 when (path) {
-                    "$W/published-rosters" -> return ok(publishedBody())
+                    "$W/published-rosters" -> return ok(publishedBody(isAdmin))
                     "$W/published-rosters/history" -> return ok(buildJsonObject {
                         put("wardId", summary.str("wardId")); put("month", nextMonth)
                         put("items", JsonArray(versions.reversed().map { v ->

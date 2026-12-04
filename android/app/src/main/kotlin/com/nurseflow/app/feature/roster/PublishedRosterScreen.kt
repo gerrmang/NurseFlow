@@ -122,11 +122,11 @@ fun PublishedRosterScreen(
                 is RosterContent.Failed -> Notice("근무표를 불러오지 못했어요", content.message) {
                     NfPrimaryButton("다시 불러오기", viewModel::retry)
                 }
-                is RosterContent.Mine -> MineContent(content.days, content.rests, state.month, today, now, viewModel, changedDates)
-                is RosterContent.Ward -> WardContent(content.days, content.rests, state.month, today, changedDates, onFillDay)
+                is RosterContent.Mine -> MineContent(content.days, content.rests, content.leaves, state.month, today, now, viewModel, changedDates)
+                is RosterContent.Ward -> WardContent(content.days, content.rests, content.leaves, state.month, today, changedDates, onFillDay)
             }
             Text(if (state.mode == RosterMode.WARD) "미충원은 사람이 배정되지 않은 근무 칸이에요. 오프(OF)는 근무 칸이 아니라 필요 인원에 들어가지 않아요."
-                else "OF·SOF는 관리자가 정한 오프예요. –는 근무도 오프도 아직 정해지지 않은 미배정 날이에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
+                else "OF·SOF는 관리자가 정한 오프, VY·반차는 승인된 휴가예요. –는 근무도 오프도 아직 정해지지 않은 미배정 날이에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
         }
     }
 }
@@ -269,8 +269,8 @@ private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, c
 private fun initialSelection(month: YearMonth, today: LocalDate) = if (YearMonth.from(today) == month) today else month.atDay(1)
 
 @Composable
-private fun MineContent(days: List<MineDay>, rests: Map<LocalDate, String>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel, changedDates: Set<String>) {
-    if (days.isEmpty() && rests.isEmpty()) {
+private fun MineContent(days: List<MineDay>, rests: Map<LocalDate, String>, leaves: Map<LocalDate, String>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel, changedDates: Set<String>) {
+    if (days.isEmpty() && rests.isEmpty() && leaves.isEmpty()) {
         Notice("${month.monthValue}월에 배정된 근무가 없어요", "근무표는 공개됐지만 내 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.") {
             if (viewModel.canViewWard) NfSecondaryButton("병동 전체 보기", { viewModel.selectMode(RosterMode.WARD) })
         }
@@ -293,22 +293,26 @@ private fun MineContent(days: List<MineDay>, rests: Map<LocalDate, String>, mont
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("${month.monthValue}월 근무", style = MaterialTheme.typography.titleSmall, color = C.text)
-        (shiftCounts(days) + rests.values.groupingBy { it }.eachCount().toList()).forEach { (code, n) ->
+        (shiftCounts(days) + rests.values.groupingBy { it }.eachCount().toList() + leaves.values.groupingBy { it }.eachCount().toList()).forEach { (code, n) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "$code ${n}번" }) {
                 ShiftChip(code, size = 22.dp); Text("$n", style = MaterialTheme.typography.labelMedium, color = C.secondary)
             }
         }
     }
-    MonthGrid(month, today, selectedDate, codes = { d -> mineDayCodes(days, rests, d) },
+    MonthGrid(month, today, selectedDate, codes = { d -> mineDayCodes(days, rests, d, leaves) },
         changed = { it.toString() in changedDates }) { selected = it.toString() }
     val onDay = days.filter { it.date == selectedDate }
     val rest = rests[selectedDate]
+    val leave = leaves[selectedDate]
     NfCard {
         Text(dateLabel(selectedDate) + if (selectedDate == today) " · 오늘" else "", style = MaterialTheme.typography.titleMedium, color = C.text)
         if (selected in changedDates) { Spacer(Modifier.height(4.dp)); NfBadge("변경 · 직전 공개본과 달라졌어요", Tone.Info) }
         Spacer(Modifier.height(10.dp))
-        if (onDay.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (leave != null) Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ShiftChip(leave); Text(if (leave == "반차") "승인된 반차가 있는 날이에요." else "승인된 휴가(VY)예요.", style = MaterialTheme.typography.bodyLarge, color = C.text)
+        }
+        if (onDay.isEmpty() && leave == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // OFF only where the roster states it; otherwise the day is unassigned, not a day off.
             if (rest != null) { ShiftChip(rest); Text(if (rest == "SOF") "Night 보상 오프예요." else "오프예요. 쉬는 날이에요.", style = MaterialTheme.typography.bodyLarge, color = C.text) }
             else { UnassignedChip(); Text("미배정이에요. 근무도 오프도 아직 정해지지 않았어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary) }
@@ -322,7 +326,7 @@ private fun MineContent(days: List<MineDay>, rests: Map<LocalDate, String>, mont
 }
 
 @Composable
-private fun WardContent(days: List<WardDay>, rests: Map<LocalDate, List<WardRest>>, month: YearMonth, today: LocalDate, changedDates: Set<String>, onFillDay: ((LocalDate) -> Unit)? = null) {
+private fun WardContent(days: List<WardDay>, rests: Map<LocalDate, List<WardRest>>, leaves: Map<LocalDate, List<WardRest>>, month: YearMonth, today: LocalDate, changedDates: Set<String>, onFillDay: ((LocalDate) -> Unit)? = null) {
     if (days.isEmpty()) {
         Notice("이번 달 병동 근무가 없어요", "공개된 근무표에 배치된 근무가 없어요.") {}
         return
@@ -370,6 +374,14 @@ private fun WardContent(days: List<WardDay>, rests: Map<LocalDate, List<WardRest
             }
             Spacer(Modifier.height(6.dp))
             Text(off.joinToString(", ") { if (it.kind == "OF") it.name else "${it.name}(${it.kind})" }, style = MaterialTheme.typography.bodyLarge, color = C.text)
+        }
+        leaves[selectedDate]?.takeIf { it.isNotEmpty() }?.let { away ->
+            Spacer(Modifier.height(8.dp)); NfDivider(); Spacer(Modifier.height(8.dp))
+            Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShiftChip("VY"); Text("휴가 ${away.size}명", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(away.joinToString(", ") { if (it.kind == "VY") it.name else "${it.name}(${it.kind})" }, style = MaterialTheme.typography.bodyLarge, color = C.text)
         }
     }
 }

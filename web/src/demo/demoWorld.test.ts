@@ -122,6 +122,22 @@ describe('demo world', () => {
     expect(call('POST', `/rosters/${rosterId}/generation-jobs`, {}).status).toBe(409)
   })
 
+  it('publishes approved leave as VY to the nurse and the admin but not to colleagues', () => {
+    const { generateNow, call, ward, rosterId, staff } = world()
+    const myId = (recording.roles.nurse.stages[0]![`${ward}/my-profile`]!.body as Json).nurseId as string
+    const other = staff.find(s => s.nurseId !== myId)!.nurseId as string
+    call('POST', `/rosters/${rosterId}/absences`, { nurseId: myId, kind: 'APPROVED_LEAVE', startsAt: '2027-01-11T15:00:00Z', endsAt: '2027-01-12T15:00:00Z' })
+    call('POST', `/rosters/${rosterId}/absences`, { nurseId: other, kind: 'APPROVED_LEAVE', startsAt: '2027-01-13T15:00:00Z', endsAt: '2027-01-14T15:00:00Z' })
+    generateNow()
+    expect(call('POST', `/rosters/${rosterId}/confirm`, { acknowledgements: {} }).status).toBe(200)
+    const mine = call('GET', `${ward}/published-rosters/mine?month=2027-01`, undefined, 'nurse').body as Json
+    expect(mine.leaveDays).toEqual([{ date: '2027-01-12', kind: 'APPROVED_LEAVE' }])
+    const asAdmin = (call('GET', `${ward}/published-rosters?month=2027-01`).body as Json).leaveDays as Json[]
+    expect(asAdmin.map(l => [l.nurseId, l.date])).toEqual([[myId, '2027-01-12'], [other, '2027-01-14']])
+    const asNurse = (call('GET', `${ward}/published-rosters?month=2027-01`, undefined, 'nurse').body as Json).leaveDays as Json[]
+    expect(asNurse.map(l => l.nurseId)).toEqual([myId])
+  })
+
   it('edits a published month in a revision draft that nurses do not see until it is confirmed again', () => {
     const { generateNow, call, ward, rosterId, roster } = world()
     generateNow()

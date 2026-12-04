@@ -710,7 +710,12 @@ class RosterService(
         val v = view(roster)
         val names = repo.nurseNames(wardId)
         val rests = repo.restDays(roster.id).map { PublishedRestDay(it.nurseId, names[it.nurseId] ?: "간호사", it.date, it.kind.name) }
-        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests)
+        // Other nurses' absences stay private to admins; a nurse sees only their own leave in the ward table.
+        val admin = "WARD_ADMIN" in repo.memberships(wardId, subject)
+        val viewer = if (admin) null else repo.findNurseIdBySubject(wardId, subject)
+        val leave = leaveDays(roster).filter { admin || (viewer != null && it.first == viewer) }
+            .map { (nurse, day) -> PublishedLeaveDay(nurse, names[nurse] ?: "간호사", day.first, day.second) }
+        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests, leave)
     }
 
     @Transactional(readOnly = true)
@@ -724,7 +729,22 @@ class RosterService(
         val own = repo.slots(roster.id).filter { it.nurseId == nurseId }
             .map { PersonalAssignment(it.date, it.shiftCode, it.startsAt, it.endsAt) }
         val rests = repo.restDays(roster.id).filter { it.nurseId == nurseId }.map { PersonalRestDay(it.date, it.kind.name) }
-        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own, rests)
+        val leave = leaveDays(roster).filter { it.first == nurseId }.map { PersonalLeaveDay(it.second.first, it.second.second) }
+        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own, rests, leave)
+    }
+
+    /**
+     * The month's dates each approved absence covers in the ward's time zone, one per nurse and date. A date with both a
+     * VY and a half-day shows VY.
+     */
+    private fun leaveDays(roster: DbRoster): List<Pair<UUID, Pair<LocalDate, String>>> {
+        val month = YearMonth.parse(roster.month)
+        val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
+        val absences = repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month)
+        return absences.flatMap { a -> days.filter { dateOverlaps(it, roster.zone, a.startsAt, a.endsAt) }.map { Triple(a.nurseId, it, a.kind) } }
+            .groupBy { it.first to it.second }
+            .map { (key, list) -> key.first to (key.second to (if (list.any { it.third == ApprovedAbsenceKind.APPROVED_LEAVE.name }) ApprovedAbsenceKind.APPROVED_LEAVE.name else list.first().third)) }
+            .sortedWith(compareBy({ it.second.first }, { it.first.toString() }))
     }
 
     /** A17: every publication of the month, newest first. Any ward member; no draft and no content. */

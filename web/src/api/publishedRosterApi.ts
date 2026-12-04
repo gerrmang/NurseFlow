@@ -19,6 +19,7 @@ export function createPublishedRosterApi(fetch: AuthorizedFetch): PublishedRoste
   }
 }
 
-function withRests<T extends { restDays?: unknown[] }>(calendar: T): T {
-  return Array.isArray(calendar.restDays) ? calendar : { ...calendar, restDays: [] }
+// A server from before leave days omits that list too: no VY is shown, the day stays as the server stated it.
+function withRests<T extends { restDays?: unknown[]; leaveDays?: unknown[] }>(calendar: T): T {
+  return { ...calendar, restDays: Array.isArray(calendar.restDays) ? calendar.restDays : [], leaveDays: Array.isArray(calendar.leaveDays) ? calendar.leaveDays : [] }
 }
