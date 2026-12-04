@@ -16,7 +16,7 @@ import { enterDemo, type DemoRole } from '../demo/demoMode'
  */
 export const DEMO_ACCOUNTS = [
   { id: 'admin', role: 'admin', label: '병동 관리자', hint: '근무표 작성·확정·공개' },
-  { id: 'nurse-a2', role: 'nurse', label: '간호사 A2', hint: '내 근무·희망 오프' },
+  { id: 'nurse-a2', role: 'nurse', label: '간호사 이하늘', hint: '내 근무·희망 오프' },
 ] as const satisfies readonly { id: string; role: DemoRole; label: string; hint: string }[]
 
 const PREVIEW = [

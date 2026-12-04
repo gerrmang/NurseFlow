@@ -137,7 +137,7 @@ try {
   const admin0 = await open('admin', 'admin', '가상 병동 관리자');
   await browseAdmin(admin0, months);
   await page0Extras(admin0);
-  const nurse0 = await open('nurse', 'nurse-a2', '가상 간호사 A2');
+  const nurse0 = await open('nurse', 'nurse-a2', '이하늘');
   await browseNurse(nurse0, months);
   await nurse0.context.close();
 
@@ -166,7 +166,7 @@ try {
   await browseAdmin(admin0, [nextMonth]);
   await admin0.visit('');
   await admin0.context.close();
-  const nurse2 = await open('nurse', 'nurse-a2', '가상 간호사 A2');
+  const nurse2 = await open('nurse', 'nurse-a2', '이하늘');
   await browseNurse(nurse2, [nextMonth]);
   await nurse2.context.close();
 
