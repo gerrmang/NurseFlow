@@ -1,5 +1,12 @@
 # 공유 작업 현황
 
+## B12·시연 초대 수정 PR #125 게시 (2026-12-05, Codex)
+
+- 사용자 요청에 따라 초대 시연 실패 수정·기기 재검증·독립 리뷰 및 지적 수정 재확인을 마친 코드 `6031fbc0f2b169512f0699447a2ca66ecdd97d41`을 `origin/codex/cross-client-e2e`에 푸시하고 [PR #125](https://github.com/gerrmang/NurseFlow/pull/125)를 일반 PR(`draft=false`), `codex/cross-client-e2e` → `dev`로 게시했다. GitHub 연결 도구의 생성은 403 권한 부족으로 실패해 인증된 `gh pr create --body-file`로 게시했다. 임시 본문 파일은 제거했다.
+- 독립 코드리뷰는 아래 스냅샷에서 완료됐고 P3 3건 수정 후 추가 조치할 P1~P3는 없었다. 실제 사람의 GitHub 승인·독립 동적 검사로 표시하지 않는다. 로컬 B12·디자인 시연·서버/Android/웹 전체 검증 및 생략 항목은 아래 기록과 PR 본문을 따른다. 이 게시 기록은 문서만 변경하며 제품 코드를 다시 바꾸지 않는다.
+- 게시 직후 원격 Verify `47410635210`의 Demo seed checks·Backend tests·Android debug build·Web checks는 진행 중이었다. Vercel은 대기, Vercel Preview Comments는 성공으로 조회됐다. 이 기록 푸시 후 최신 HEAD의 상태는 별도로 확인하며, 완료 전 CI 통과·브랜치 보호 강제를 주장하지 않는다.
+- 공유 인계: 같은 `C:\Users\jjang\IdeaProjects\NurseFlow`, `codex/cross-client-e2e`에서 PR 후속을 이어간다. 사용자 DB 두 파일만 미추적 상태로 보존했다. PR 병합·자동 병합·운영 배포는 하지 않았다. 실제 Kakao·물리 기기·운영 DB 인수는 별도 후속이다.
+
 ## B12·Android 시연 실패 수정·독립 리뷰·PR 준비 (2026-12-05, Codex)
 
 - 최종 독립 리뷰 지점: 2026-12-05 04:38:26 KST, `C:\Users\jjang\IdeaProjects\NurseFlow`/`codex/cross-client-e2e`, HEAD `47c50bd3`, staged binary diff SHA-256 `d06510aa1dd142b5aa324435d65fb574da97e8fc118694fb4081f656f5061290`, 리뷰 주체 `/root/b12_independent_review`. 3건 수정 및 결과 원문/JSON/문서 재확인 완료, 추가 조치할 P1~P3 없음. 이 리뷰 지점 메타데이터만 확인 후 추가했다.
