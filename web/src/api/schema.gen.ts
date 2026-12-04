@@ -2560,6 +2560,11 @@ export interface components {
              * @description 관리자 대리 입력에서 필수. 간호사는 생략하거나 본인 기록만 보낼 수 있다.
              */
             nurseId?: string;
+            /**
+             * @description 선택 사유 메모. 앞뒤 공백을 지우고 빈 값은 없음으로 저장한다. 줄바꿈·제어 문자나 100자 초과는 400. 건강·진단 정보는 적지 않도록 안내한다. 본인과 병동 관리자에게만 보이고 로그에 남기지 않는다.
+             * @example 가족 행사
+             */
+            note?: string | null;
         };
         OffRequest: {
             /** Format: uuid */
@@ -2587,6 +2592,8 @@ export interface components {
             decidedAt?: string | null;
             /** @description 마감 뒤 접수된 예외 요청 */
             afterDeadline: boolean;
+            /** @description 제출할 때 적은 선택 사유 메모. 없으면 null. */
+            note?: string | null;
         };
         OffRequestList: {
             items: components["schemas"]["OffRequest"][];

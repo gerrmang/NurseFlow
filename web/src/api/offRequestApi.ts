@@ -20,7 +20,8 @@ const id = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 export function checkRequest(v: OffRequest): OffRequest {
   if (!v || !id(v.requestId) || !id(v.nurseId) || typeof v.date !== 'string' || !validDate(v.date) ||
     !['SUBMITTED', 'CONFIRMED', 'REJECTED', 'WITHDRAWN'].includes(v.status) || !['NURSE', 'ADMIN'].includes(v.source) ||
-    !instant(v.submittedAt) || (v.decidedAt != null && !instant(v.decidedAt)) || typeof v.afterDeadline !== 'boolean') throw invalid()
+    !instant(v.submittedAt) || (v.decidedAt != null && !instant(v.decidedAt)) || typeof v.afterDeadline !== 'boolean' ||
+    (v.note != null && typeof v.note !== 'string')) throw invalid()
   return v
 }
 const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
@@ -43,8 +44,8 @@ export function createOffRequestApi(fetch: AuthorizedFetch, wardId: string) {
       if (new Set(value.items.map(item => item.requestId)).size !== value.items.length) throw invalid()
       return value
     },
-    submit: async (date: string, nurseId?: string) => {
-      const value = checkRequest(await readJson<OffRequest>(await fetch(base, json('POST', { date, ...(nurseId ? { nurseId } : {}) }))))
+    submit: async (date: string, nurseId?: string, note?: string) => {
+      const value = checkRequest(await readJson<OffRequest>(await fetch(base, json('POST', { date, ...(nurseId ? { nurseId } : {}), ...(note?.trim() ? { note: note.trim() } : {}) }))))
       if (value.date !== date || value.status !== 'SUBMITTED' || value.source !== (nurseId ? 'ADMIN' : 'NURSE') || (nurseId && value.nurseId !== nurseId)) throw invalid()
       return value
     },

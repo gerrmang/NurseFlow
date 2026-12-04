@@ -14,7 +14,7 @@ type Role = 'admin' | 'nurse'
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 type Recorded = Record<string, { status: number; etag: string | null; body: unknown }>
 
-interface OffRequest { requestId: string; nurseId: string; date: string; status: 'SUBMITTED' | 'CONFIRMED' | 'REJECTED' | 'WITHDRAWN'; source: 'NURSE' | 'ADMIN'; submittedAt: string; decidedAt: string | null; afterDeadline: boolean }
+interface OffRequest { requestId: string; nurseId: string; date: string; status: 'SUBMITTED' | 'CONFIRMED' | 'REJECTED' | 'WITHDRAWN'; source: 'NURSE' | 'ADMIN'; submittedAt: string; decidedAt: string | null; afterDeadline: boolean; note?: string | null }
 interface Term { termId: string; nurseId: string; startMonth: string; plannedEndMonth: string; endMonth: string; status: 'ACTIVE' | 'SHORTENED' | 'CANCELLED'; createdAt: string; endedAt: string | null }
 interface PlanRow { teamId: string | null; shiftTypeId: string; requiredCount: number; offdayCount: number | null }
 interface Plan { rows: PlanRow[]; overrides: { date: string; teamId: string | null; shiftTypeId: string; requiredCount: number }[] }
@@ -336,6 +336,8 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     const month = date.slice(0, 7)
     const nurseId = role === 'nurse' ? myNurseId : String(input?.nurseId ?? '')
     if (!nurseId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(400, 'INVALID_REQUEST')
+    const note = typeof input?.note === 'string' && input.note.trim() ? input.note.trim() : null
+    if (note && ([...note].length > 100 || [...note].some(c => c.codePointAt(0)! < 0x20 || (c.codePointAt(0)! >= 0x7f && c.codePointAt(0)! <= 0x9f)))) return fail(400, 'INVALID_REQUEST')
     let list = offLists.get(month)
     if (!list) offLists.set(month, list = { items: [] })
     Object.assign(list, offMeta(month))
@@ -343,7 +345,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     if (items.some(o => o.nurseId === nurseId && o.date === date && (o.status === 'SUBMITTED' || o.status === 'CONFIRMED'))) return fail(409, 'OFF_REQUEST_DUPLICATE')
     if (role === 'nurse' && items.filter(o => o.nurseId === nurseId && (o.status === 'SUBMITTED' || o.status === 'CONFIRMED')).length >= Number(offPolicy.monthlyLimit)) return fail(409, 'OFF_REQUEST_LIMIT_REACHED')
     const request: OffRequest = { requestId: uuid(), nurseId, date, status: 'SUBMITTED', source: role === 'nurse' ? 'NURSE' : 'ADMIN', submittedAt: nowIso(), decidedAt: null,
-      afterDeadline: Date.now() > Date.parse(String(list.deadline)) }
+      afterDeadline: Date.now() > Date.parse(String(list.deadline)), note }
     items.push(request)
     return ok(clone(request))
   }

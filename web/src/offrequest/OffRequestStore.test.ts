@@ -27,7 +27,7 @@ it('counts only active nurse sourced entries and makes the exact deadline exclus
 it('allows late exception submission but blocks nurse withdrawal at the deadline and confirmed withdrawal', async () => {
   const { store, api } = setup(); api.list.mockResolvedValue({ ...OFF_LIST, deadline: '2000-01-01T00:00:00Z' })
   await store.reload(); await store.submit(OFF_ITEM.date)
-  expect(api.submit).toHaveBeenCalledWith(OFF_ITEM.date, undefined)
+  expect(api.submit).toHaveBeenCalledWith(OFF_ITEM.date, undefined, '')
   await store.decide(OFF_ITEM.requestId, 'withdraw'); await store.decide(OFF_ITEM.requestId, 'confirm')
   expect(api.decide).not.toHaveBeenCalled()
   api.list.mockResolvedValue({ ...OFF_LIST, items: [{ ...OFF_ITEM, status: 'CONFIRMED' }] }); await store.reload()
@@ -151,13 +151,18 @@ it('discards a late snapshot retry after another month is selected', async () =>
 })
 it('preserves request inputs and filters on rejection and clears only inputs on success', async () => {
   const { store, api } = setup(true); await store.reload()
-  const draft = { date: OFF_ITEM.date, nurseId: OFF_ITEM.nurseId, filterNurse: OFF_ITEM.nurseId, filterStatus: 'SUBMITTED', exceptions: true }
+  const draft = { date: OFF_ITEM.date, nurseId: OFF_ITEM.nurseId, note: '교육 참석', filterNurse: OFF_ITEM.nurseId, filterStatus: 'SUBMITTED', exceptions: true }
   store.updateDraft(draft)
   api.submit.mockRejectedValueOnce(new ApiError(409, 'OFF_REQUEST_DUPLICATE'))
-  await store.submit(draft.date, draft.nurseId)
+  await store.submit(draft.date, draft.nurseId, draft.note)
   expect(store.getSnapshot().draft).toEqual(draft)
-  await store.submit(draft.date, draft.nurseId)
-  expect(store.getSnapshot().draft).toEqual({ ...draft, date: '', nurseId: '' })
+  await store.submit(draft.date, draft.nurseId, draft.note)
+  expect(api.submit).toHaveBeenLastCalledWith(draft.date, draft.nurseId, '교육 참석')
+  expect(store.getSnapshot().draft).toEqual({ ...draft, date: '', nurseId: '', note: '' })
+  // A note over 100 characters or with a line break never reaches the server.
+  const calls = api.submit.mock.calls.length
+  await store.submit(draft.date, draft.nurseId, '가'.repeat(101)); await store.submit(draft.date, draft.nurseId, '첫 줄\n둘째 줄')
+  expect(api.submit).toHaveBeenCalledTimes(calls)
   await store.reload()
   expect(store.getSnapshot().draft.filterNurse).toBe(draft.nurseId)
 })

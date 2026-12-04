@@ -105,6 +105,27 @@ class OffRequestHttpTest : ApiTestBase() {
     }
 
     @Test
+    fun `an optional short note is kept trimmed and shown to the nurse and the admin`() {
+        val w = ward()
+        val noted = http.post(path(w), mapOf("date" to "$openMonth-02", "note" to "  가족 행사  "), w.nurseToken)
+        assertEquals(201, noted.status, noted.body)
+        assertEquals("가족 행사", noted.json!!.get("note").asString())
+        val blank = http.post(path(w), mapOf("date" to "$openMonth-03", "note" to "   "), w.nurseToken)
+        assertTrue(blank.json!!.get("note").isNull)
+        assertTrue(http.post(path(w), mapOf("date" to "$openMonth-04"), w.nurseToken).json!!.get("note").isNull)
+        val admin = http.post(path(w), mapOf("date" to "$openMonth-05", "nurseId" to w.nurse, "note" to "교육 일정"), w.adminToken)
+        assertEquals("교육 일정", admin.json!!.get("note").asString())
+        // 100 characters is the limit; line breaks are refused so a note stays one short line.
+        assertEquals(201, http.post(path(w), mapOf("date" to "$openMonth-06", "nurseId" to w.nurse, "note" to "가".repeat(100)), w.adminToken).status)
+        assertEquals("INVALID_REQUEST", http.post(path(w), mapOf("date" to "$openMonth-07", "nurseId" to w.nurse, "note" to "가".repeat(101)), w.adminToken).code)
+        assertEquals("INVALID_REQUEST", http.post(path(w), mapOf("date" to "$openMonth-07", "nurseId" to w.nurse, "note" to "첫 줄\n둘째 줄"), w.adminToken).code)
+        val items = http.get("${path(w)}?month=$openMonth", w.nurseToken).json!!.get("items")
+        val notes = (0 until items.size()).map { items.get(it).get("note") }.map { if (it.isNull) null else it.asString() }
+        assertEquals(listOf("가족 행사", null, null, "교육 일정", "가".repeat(100)), notes)
+        assertEquals("가족 행사", http.get("${path(w)}?month=$openMonth", w.adminToken).json!!.get("items").first().get("note").asString())
+    }
+
+    @Test
     fun `requests stay inside their ward and need a rosterable nurse`() {
         val w = ward()
         val other = ward()

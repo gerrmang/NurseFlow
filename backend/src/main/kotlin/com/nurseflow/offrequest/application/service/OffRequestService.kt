@@ -52,7 +52,8 @@ class OffRequestService(
 
     /** [nurseId] is required from an admin and must be omitted, or be the caller's own record, from a nurse. */
     @Transactional
-    fun submit(wardId: UUID, nurseId: UUID?, date: LocalDate, actor: String): OffRequest {
+    fun submit(wardId: UUID, nurseId: UUID?, date: LocalDate, actor: String, note: String? = null): OffRequest {
+        val cleanNote = normalizeNote(note)
         wards.lockAsMember(wardId, actor)
         val admin = ADMIN in roster.memberships(wardId, actor)
         val target = if (admin) {
@@ -78,6 +79,7 @@ class OffRequestService(
             status = OffRequestStatus.SUBMITTED, source = if (admin) OffRequestSource.ADMIN else OffRequestSource.NURSE,
             submittedBy = actor, submittedAt = now, decidedBy = null, decidedAt = null,
             afterDeadline = !now.isBefore(policy.deadline(month, zone)),
+            note = cleanNote,
         )
         requests.insert(request)
         return request
@@ -164,5 +166,14 @@ class OffRequestService(
 
     private companion object {
         const val ADMIN = "WARD_ADMIN"
+    }
+
+    /** Blank means no note. Line breaks and other control characters, or more than 100 characters, are rejected. */
+    private fun normalizeNote(note: String?): String? {
+        val trimmed = note?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.codePointCount(0, trimmed.length) > OffRequest.NOTE_MAX_LENGTH || trimmed.any { it.isISOControl() }) {
+            throw BusinessException(ErrorCode.INVALID_REQUEST, safeDetail = "사유는 줄바꿈 없이 ${OffRequest.NOTE_MAX_LENGTH}자 이내로 적어 주세요.")
+        }
+        return trimmed
     }
 }

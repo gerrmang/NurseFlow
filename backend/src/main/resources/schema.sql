@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS off_requests (
     after_deadline BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX IF NOT EXISTS ix_off_requests_ward_date ON off_requests(ward_id, off_date);
+-- Optional short note the nurse or admin adds to a preferred day off. Shown only to the nurse and ward admins, never logged.
+ALTER TABLE off_requests ADD COLUMN IF NOT EXISTS note VARCHAR(100);
 
 CREATE TABLE IF NOT EXISTS roster_slots (
     slot_id UUID PRIMARY KEY,
