@@ -710,7 +710,10 @@ class RosterService(
         val v = view(roster)
         val names = repo.nurseNames(wardId)
         val rests = repo.restDays(roster.id).map { PublishedRestDay(it.nurseId, names[it.nurseId] ?: "간호사", it.date, it.kind.name) }
-        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests)
+        val shown = v.slots.mapNotNull { it.assignment?.nurseId }.toSet() + rests.map { it.nurseId }
+        val members = repo.calendarMembers(wardId).filter { it.rosterable || it.nurseId in shown }
+            .map { PublishedMember(it.nurseId, it.displayName, it.teamId, it.teamName) }
+        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests, members)
     }
 
     @Transactional(readOnly = true)

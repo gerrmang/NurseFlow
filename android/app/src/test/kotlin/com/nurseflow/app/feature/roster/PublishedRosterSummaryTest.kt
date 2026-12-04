@@ -94,6 +94,21 @@ class PublishedRosterSummaryTest {
         assertEquals(emptyList<String>(), mineDayCodes(emptyList(), emptyMap(), LocalDate.parse("2026-12-02")))
     }
 
+    @Test fun wardDayListsPeopleByTeamInTheServersOrder() {
+        val slot = { id: String, name: String -> StaffingSlotDto("2026-12-01", "t-d", "2026-12-01T00:00:00Z", "2026-12-01T08:00:00Z", "FILLED", AssignmentDto(name, id), "D") }
+        val members = listOf(PublishedMemberDto("n3", "가상 하", "t-b", "가상 B팀"), PublishedMemberDto("n1", "가상 다", "t-a", "가상 A팀"),
+            PublishedMemberDto("n2", "가상 가", "t-a", "가상 A팀"), PublishedMemberDto("n4", "가상 나"))
+        val ward = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(slot("n2", "가상 가"), slot("n4", "가상 나"), slot("n1", "가상 다"), slot("n3", "가상 하")),
+            members = members).toContent() as RosterContent.Ward
+        val group = ward.days.single().groups.single()
+        assertEquals(listOf("가상 하", "가상 다", "가상 가", "가상 나"), group.names)
+        assertEquals(listOf("가상 B팀" to listOf("가상 하"), "가상 A팀" to listOf("가상 다", "가상 가"), "팀 없음" to listOf("가상 나")), group.byTeam)
+        // An older server sends no members: names stay in name order, without team lines.
+        val old = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(slot("n1", "가상 다"), slot("n2", "가상 가"))).toContent() as RosterContent.Ward
+        assertEquals(listOf("가상 가", "가상 다"), old.days.single().groups.single().names)
+        assertTrue(old.days.single().groups.single().byTeam.isEmpty())
+    }
+
     @Test fun publishedRestDaysMapApartFromUnfilledSlots() {
         val mine = PublishedPersonalCalendarDto("2026-12", "Asia/Seoul", emptyList(), restDays = listOf(PersonalRestDayDto("2026-12-03", "OF"))).toContent() as RosterContent.Mine
         assertEquals(mapOf(LocalDate.parse("2026-12-03") to "OF"), mine.rests)

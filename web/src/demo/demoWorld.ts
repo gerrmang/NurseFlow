@@ -204,8 +204,14 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
 
   // ---- published views ----
   // Published views carry the stated rest days (OF, SOF); a nurse-day with neither a shift nor one of these is unassigned.
+  // Ward table rows like the server: by team order (no team last), then the admin's order in the team, then name.
+  const members = (shown: Set<string>) => staff.filter(n => n.active || shown.has(n.nurseId as string))
+    .sort((a, b) => (a.team ? 0 : 1) - (b.team ? 0 : 1) || (a.team?.sortOrder ?? 0) - (b.team?.sortOrder ?? 0)
+      || (a.teamOrder == null ? 1 : 0) - (b.teamOrder == null ? 1 : 0) || (a.teamOrder ?? 0) - (b.teamOrder ?? 0) || String(a.displayName).localeCompare(String(b.displayName), 'ko'))
+    .map(n => ({ nurseId: n.nurseId, displayName: n.displayName, teamId: n.team?.teamId ?? null, teamName: n.team?.name ?? null }))
   const publishedBody = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone, staffing: staffingOf(published.slots), slots: clone(published.slots),
-    restDays: published.restDays.map(r => ({ nurseId: r.nurseId, displayName: nameOf(r.nurseId), date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)) })
+    restDays: published.restDays.map(r => ({ nurseId: r.nurseId, displayName: nameOf(r.nurseId), date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)),
+    members: members(new Set([...published.slots.flatMap(s => s.assignment ? [s.assignment.nurseId] : []), ...published.restDays.map(r => r.nurseId)])) })
   const mine = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone,
     assignments: published.slots.filter(s => s.assignment?.nurseId === myNurseId).map(s => ({ date: s.date, shiftType: s.shiftCode, startsAt: s.startAt, endsAt: s.endAt })),
     restDays: published.restDays.filter(r => r.nurseId === myNurseId).map(r => ({ date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)) })

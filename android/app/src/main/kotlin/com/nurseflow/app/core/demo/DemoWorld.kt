@@ -231,6 +231,15 @@ class DemoWorld private constructor(
     private fun restDayBody() = buildJsonObject { put("items", enc(restDays.sortedBy { it.date })) }
 
     // ---- published views ----
+    /** Ward table rows like the server: by team order (no team last), then the admin's order in the team, then name. */
+    private fun members(shown: Set<String>): JsonArray = JsonArray(staff
+        .filter { (it["active"] as? JsonPrimitive)?.booleanOrNull != false || it.str("nurseId") in shown }
+        .sortedWith(compareBy<JsonObject>({ if (it["team"].o() == null) 1 else 0 }, { it["team"].o()?.int("sortOrder") ?: 0 },
+            { if (it.int("teamOrder") == null) 1 else 0 }, { it.int("teamOrder") ?: 0 }, { it.str("displayName") ?: "" }))
+        .map { n -> buildJsonObject {
+            put("nurseId", n.str("nurseId")); put("displayName", n.str("displayName"))
+            put("teamId", n["team"].o()?.str("teamId")); put("teamName", n["team"].o()?.str("name"))
+        } })
     private fun publishedBody() = published?.let { p ->
         buildJsonObject {
             put("wardId", summary.str("wardId")); put("month", nextMonth); put("revision", p.revision); put("timeZone", timeZone)
@@ -239,6 +248,7 @@ class DemoWorld private constructor(
             put("restDays", JsonArray(p.restDays.sortedBy { it.date }.map { r ->
                 buildJsonObject { put("nurseId", r.nurseId); put("displayName", nameOf(r.nurseId)); put("date", r.date); put("kind", r.kind) }
             }))
+            put("members", members(p.slots.mapNotNull { it.assignment?.nurseId }.toSet() + p.restDays.map { it.nurseId }))
         }
     }
     private fun mine() = published?.let { p ->

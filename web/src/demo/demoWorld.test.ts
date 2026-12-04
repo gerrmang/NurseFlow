@@ -119,6 +119,10 @@ describe('demo world', () => {
     const whole = call('GET', `${ward}/published-rosters?month=2027-01`).body as Json
     expect((whole.restDays as Json[]).length).toBeGreaterThan(0)
     expect(whole.staffing.required).toBe((whole.slots as Json[]).length)
+    // Rows come grouped by team in team order, each team's nurses together.
+    const teams = (whole.members as Json[]).map(m => m.teamName as string | null)
+    expect(teams.filter((t, i) => i === 0 || t !== teams[i - 1])).toEqual([...new Set(teams)])
+    expect(teams[0]).toBe('가상 A팀')
     expect(call('POST', `/rosters/${rosterId}/generation-jobs`, {}).status).toBe(409)
   })
 

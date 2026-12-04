@@ -122,7 +122,15 @@ data class PublishedWardCalendar(
     val slots: List<SlotView>,
     /** Rest days (OF, SOF) the roster states explicitly; a date with neither a shift nor one of these is unassigned. */
     val restDays: List<PublishedRestDay> = emptyList(),
+    /**
+     * The nurses of the ward table in display order: by team (team order, no team last), then the admin's seniority
+     * order inside the team, then name. Everyone with a shift or rest day this month, plus every nurse rostering places.
+     */
+    val members: List<PublishedMember> = emptyList(),
 )
+
+/** A row of the published ward table; [teamId] and [teamName] are null for a nurse without a team. */
+data class PublishedMember(val nurseId: UUID, val displayName: String, val teamId: UUID?, val teamName: String?)
 
 /** An explicit rest day of a published roster: OF (off) or SOF (Night compensation off). */
 data class PublishedRestDay(val nurseId: UUID, val displayName: String, val date: LocalDate, val kind: String)

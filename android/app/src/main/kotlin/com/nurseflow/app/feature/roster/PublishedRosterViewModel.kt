@@ -22,7 +22,12 @@ enum class RosterMode { MINE, WARD }
 /** One own shift; [start] and [end] are the published instants, so "next" never relies on the date alone. */
 data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String, val start: Instant? = null, val end: Instant? = null)
 data class NextShift(val day: MineDay, val inProgress: Boolean)
-data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "", val seniorUnfilled: Int = 0)
+/**
+ * One shift of a day in the ward view. [names] follow the ward table's order (team, then the admin's order in it);
+ * [byTeam] splits them by team when the ward has more than one, so a nurse finds their team at a glance.
+ */
+data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "", val seniorUnfilled: Int = 0,
+    val byTeam: List<Pair<String, List<String>>> = emptyList())
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
 /** A nurse's stated rest day in the ward view: OF or SOF. */
 data class WardRest(val name: String, val kind: String)
@@ -209,16 +214,22 @@ internal fun PublishedPersonalCalendarDto.toContent(): RosterContent {
 /** Groups by date, then by shift type; the code comes from the published slot, never guessed from times. */
 internal fun PublishedWardCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
+    val position = members.withIndex().associate { (i, m) -> m.nurseId to i }
+    val teamOf = members.associate { it.nurseId to (if (it.teamId == null) "팀 없음" else it.teamName ?: "팀") }
+    val grouped = teamOf.values.toSet().size > 1
+    fun order(list: List<AssignmentDto>) = list.sortedWith(compareBy<AssignmentDto> { position[it.nurseId] ?: Int.MAX_VALUE }.thenBy { it.displayName })
     val days = slots.groupBy { LocalDate.parse(it.date) }.toSortedMap().map { (date, daySlots) ->
         val groups = daySlots.groupBy { it.shiftTypeId }.values
             .sortedBy { Instant.parse(it.first().startAt) }
             .map { group ->
+                val people = order(group.mapNotNull { it.assignment })
                 WardShiftGroup(
                     timeRange(group.first().startAt, group.first().endAt, zone),
-                    group.mapNotNull { it.assignment?.displayName }.sorted(),
+                    people.map { it.displayName },
                     group.count { it.assignment == null },
                     group.first().shiftCode,
                     group.count { it.assignment == null && it.seniorRequired },
+                    if (grouped) people.groupBy { teamOf[it.nurseId] ?: "팀 없음" }.map { (team, list) -> team to list.map { it.displayName } } else emptyList(),
                 )
             }
         WardDay(date, groups)

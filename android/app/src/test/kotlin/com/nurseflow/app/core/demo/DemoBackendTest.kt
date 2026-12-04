@@ -59,6 +59,9 @@ class DemoBackendTest {
         val whole = call("GET", "/wards/$ward/published-rosters?month=$next", admin).body.obj()
         assertTrue(whole["restDays"]!!.jsonArray.isNotEmpty())
         assertEquals(whole["slots"]!!.jsonArray.size, whole["staffing"]!!.jsonObject["required"]!!.jsonPrimitive.int)
+        // Rows come grouped by team, in team order.
+        val teams = whole["members"]!!.jsonArray.map { (it.jsonObject["teamName"] as? JsonPrimitive)?.contentOrNull }
+        assertEquals(teams.distinct(), teams.filterIndexed { i, t -> i == 0 || t != teams[i - 1] })
         // 공개 후 수정: a revision draft keeps the published version for nurses until it is published again.
         assertEquals(201, call("POST", "/wards/$ward/rosters", admin, """{"month":"$next"}""").status)
         val slot = call("GET", "/rosters/$rosterId", admin).body.obj()["slots"]!!.jsonArray.first { it.jsonObject["assignment"] !is JsonNull }.jsonObject

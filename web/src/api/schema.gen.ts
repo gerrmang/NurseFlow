@@ -3133,6 +3133,19 @@ export interface components {
              *     근무도 휴식일도 없는 간호사·날짜는 미배정이며 OF로 추정하지 않는다.
              */
             restDays: components["schemas"]["PublishedRestDay"][];
+            /**
+             * @description 병동 전체 표의 간호사 줄 순서. 팀 순서(팀 없는 간호사는 마지막) → 팀 안 관리자 순서(선임순) → 이름 순.
+             *     이번 달 근무나 휴식일이 있는 간호사와 지금 배치 대상인 간호사를 모두 포함한다. 팀은 현재 설정을 따른다.
+             */
+            members?: components["schemas"]["PublishedMember"][];
+        };
+        PublishedMember: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: uuid */
+            teamId?: string | null;
+            teamName?: string | null;
         };
         PublishedRestDay: {
             /** Format: uuid */
