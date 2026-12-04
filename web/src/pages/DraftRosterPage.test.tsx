@@ -65,16 +65,15 @@ it('shows candidate reasons and assigns from the calendar', async () => {
   const app = setup(); const user = userEvent.setup()
   app.draft.roster!.slots[1]!.assignment = { nurseId: 'n-2', displayName: '가상 간호사 둘', locked: false }; app.draft.roster!.slots[1]!.status = 'FILLED'; app.draft.bump()
   const month = app.draft.month
-  await user.click(await screen.findByRole('button', { name: `${dayLabel(`${month}-01`)} D 빈 칸 선임 필요` }))
+  await user.click(await screen.findByRole('button', { name: `${dayLabel(`${month}-01`)} 인원 D 0/1` }))
   const panel = screen.getByRole('region', { name: '선택한 근무 칸' })
   const allowed = await within(panel).findByRole('list', { name: '배치 가능한 간호사' })
   expect(allowed).toHaveTextContent('가상 간호사 하나')
   await user.click(within(panel).getByRole('button', { name: '배치할 수 없는 1명 이유 보기' }))
   expect(within(panel).getByRole('list', { name: '배치할 수 없는 간호사' })).toHaveTextContent('Night 다음 날에는 휴식이 필요합니다.')
   await user.click(within(allowed).getByRole('button', { name: '배치' }))
-  expect(await screen.findByRole('button', { name: `${dayLabel(`${month}-01`)} D 가상 간호사 하나 선임 필요` })).toBeInTheDocument()
-  expect(screen.getByRole('region', { name: '초안 요약' })).toHaveTextContent('배치 2')
-  expect(document.querySelector('[aria-current=step]')).toHaveTextContent('문제 칸 수정')
+  expect(await screen.findByLabelText(`${dayLabel(`${month}-01`)} 인원 D 1/1`)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `가상 간호사 하나 ${dayLabel(`${month}-01`)} D` })).toBeInTheDocument()
 })
 
 it('lists problem slots and moves to the next one', async () => {
@@ -89,15 +88,17 @@ it('lists problem slots and moves to the next one', async () => {
   expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent(dayLabel(`${month}-02`))
   await user.click(screen.getByRole('button', { name: '다음 문제 칸' }))
   expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent(dayLabel(`${month}-03`))
-  await user.click(screen.getByRole('checkbox', { name: '문제 칸만 보기' }))
-  expect(screen.queryByRole('button', { name: `${dayLabel(`${month}-01`)} D 가상 간호사 하나 선임 필요` })).toBeNull()
+  // Only the dates with empty slots stay in the grid.
+  await user.click(screen.getByRole('button', { name: '미충원 2칸만 보기' }))
+  expect(screen.queryByLabelText(`${dayLabel(`${month}-01`)} 인원 D 1/1`)).toBeNull()
+  expect(screen.getByRole('button', { name: `${dayLabel(`${month}-02`)} 인원 D 0/1` })).toBeInTheDocument()
 })
 
 it('explains a conflict in plain words and requires checking the latest roster', async () => {
   const app = setup(); const user = userEvent.setup()
   app.draft.roster!.slots[0]!.assignment = { nurseId: 'n-1', displayName: '가상 간호사 하나', locked: false }; app.draft.roster!.slots[0]!.status = 'FILLED'; app.draft.bump()
   const month = app.draft.month
-  await user.click(await screen.findByRole('button', { name: `${dayLabel(`${month}-02`)} D 빈 칸` }))
+  await user.click(await screen.findByRole('button', { name: `${dayLabel(`${month}-02`)} 인원 D 0/1` }))
   const panel = screen.getByRole('region', { name: '선택한 근무 칸' })
   const allowed = await within(panel).findByRole('list', { name: '배치 가능한 간호사' })
   app.draft.bump()
@@ -132,8 +133,8 @@ it('lists what to check after a finished run, such as suggested SOF days', async
   expect(review).toHaveTextContent('공개하기 전에 아래 날짜를 한 번 살펴봐 주세요.')
   expect(review).toHaveTextContent(dayLabel(`${app.draft.month}-03`))
   expect(review).toHaveTextContent('SOF 휴무를 넣었습니다')
-  expect(screen.getByRole('button', { name: '다시 자동배치' })).toHaveClass('secondary')
-  expect(screen.getByRole('button', { name: '공개 전 확인' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '자동 배치' })).toHaveClass('secondary')
+  expect(screen.getByRole('button', { name: '검토·확정' })).toBeInTheDocument()
 }, 10000)
 
 it('tells non-admins the page is admin only', async () => {
@@ -151,8 +152,9 @@ it('shows team names on slots, the panel and accessible labels', async () => {
   r.slots[0]!.seniorRequired = false
   r.slots[1]!.assignment = { nurseId: 'n-2', displayName: '가상 간호사 둘', locked: false }; r.slots[1]!.status = 'FILLED'; app.draft.bump()
   const user = userEvent.setup()
-  const a = await screen.findByRole('button', { name: `${dayLabel(`${month}-01`)} 가상 A팀 D 빈 칸` })
-  expect(screen.getByRole('button', { name: `${dayLabel(`${month}-01`)} 가상 B팀 D 가상 간호사 둘` })).toHaveTextContent('가상 B팀')
+  const a = await screen.findByRole('button', { name: `${dayLabel(`${month}-01`)} 인원 D 1/2` })
+  expect(screen.getByRole('rowheader', { name: /가상 간호사 둘/ })).toHaveTextContent('가상 B팀')
+  expect(screen.getByRole('button', { name: '가상 B팀' })).toHaveAttribute('aria-pressed', 'false')
   await user.click(a)
   expect(screen.getByRole('region', { name: '선택한 근무 칸' })).toHaveTextContent('가상 A팀')
 })
@@ -161,14 +163,14 @@ it('keeps the calendar and publish check when nobody is placed, so the first pla
   const app = setup(); const user = userEvent.setup()
   const month = app.draft.month
   expect(await screen.findByRole('region', { name: '자동배치' })).toHaveTextContent('직접 배치할 수도 있어요')
-  expect(screen.getByRole('button', { name: '공개 전 확인' })).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: `${dayLabel(`${month}-02`)} D 빈 칸` }))
+  expect(screen.getByRole('button', { name: '검토·확정' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: `${dayLabel(`${month}-02`)} 인원 D 0/1` }))
   const allowed = await within(screen.getByRole('region', { name: '선택한 근무 칸' })).findByRole('list', { name: '배치 가능한 간호사' })
   await user.click(within(allowed).getByRole('button', { name: '배치' }))
-  expect(await screen.findByRole('button', { name: `${dayLabel(`${month}-02`)} D 가상 간호사 하나` })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: `가상 간호사 하나 ${dayLabel(`${month}-02`)} D` })).toBeInTheDocument()
   // Unassigning the last placement leaves the calendar where it is.
   await user.click(screen.getByRole('button', { name: '배치 해제' }))
-  expect(await screen.findByRole('button', { name: `${dayLabel(`${month}-02`)} D 빈 칸` })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: `${dayLabel(`${month}-02`)} 인원 D 0/1` })).toBeInTheDocument()
   expect(screen.getByRole('region', { name: '문제 칸' })).toHaveTextContent('문제 칸 2개')
 })
 
@@ -182,7 +184,7 @@ it('keeps the calendar after an auto placement that fills nobody', async () => {
   app.draft.job = { ...app.draft.job!, status: 'PARTIAL', progressPercent: 100, resultRosterRevision: r.revision, staffing: r.staffing, finishedAt: '2026-11-30T00:00:10Z' }
   expect(await screen.findByText(/채우지 못한 칸이 있어요/, undefined, { timeout: 5000 })).toBeInTheDocument()
   expect(screen.getByRole('region', { name: '문제 칸' })).toHaveTextContent('문제 칸 2개')
-  expect(screen.getByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} D 빈 칸` })).toBeEnabled()
+  expect(screen.getByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} 인원 D 0/1` })).toBeEnabled()
 }, 10000)
 
 it('saves next month defaults without changing the current draft',async()=>{

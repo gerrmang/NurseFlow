@@ -17,6 +17,8 @@ export class FakeDraftServer {
   month: string
   roster: Roster | null = null
   published = false
+  /** nurseId → teamId served on GET /staff; null serves no staff list (the store then falls back). */
+  staffTeams: Record<string, string | null> | null = null
   job: GenerationJob | null = null
   requests: { method: string; path: string; headers: Record<string, string>; body?: unknown; month?: string | null }[] = []
   /** Next response override for a path fragment, used once. */
@@ -78,6 +80,7 @@ export class FakeDraftServer {
 
   handle = async (input: string, init: RequestInit = {}): Promise<Response | null> => {
     const url = new URL(input, 'http://local'), path = url.pathname.replace('/api/v1', ''), method = init.method ?? 'GET'
+    if (path.endsWith('/staff') && method === 'GET' && this.staffTeams) return json(200, { items: Object.entries(this.staffTeams).map(([nurseId, teamId]) => ({ nurseId, team: teamId ? { teamId, name: teamId } : null })) })
     if (!/\/demand-template|\/rosters|\/generation-jobs|\/roster-eligibility|\/off-requests|\/teams$|\/setup-readiness$|\/shift-types$|\/holiday-calendar$/.test(path)) return null
     const headers = Object.fromEntries(new Headers(init.headers).entries())
     const body = init.body ? JSON.parse(String(init.body)) as unknown : undefined
@@ -125,6 +128,10 @@ export class FakeDraftServer {
     const r = this.roster
     if (!r) return json(404, { code: 'ROSTER_NOT_FOUND' })
     if (path === `/rosters/${r.rosterId}` && method === 'GET') return this.tagged(200, r)
+    if (path === `/rosters/${r.rosterId}` && method === 'DELETE') {
+      const s = stale(); if (s) return s
+      this.roster = null; return new Response(null, { status: 204 })
+    }
     if (path.endsWith('/requirements') && method === 'PUT') {
       const s = stale(); if (s) return s
       if (r.slots.some(x => x.assignment)) return json(409, { code: 'ASSIGNMENTS_EXIST' })
@@ -193,8 +200,13 @@ export class FakeDraftServer {
       const s = stale(); if (s) return s
       const slot = r.slots.find(x => x.slotId === slotMatch[1])!
       if (method === 'PUT') {
-        const { nurseId, locked } = body as { nurseId: string; locked: boolean }
+        const { nurseId, locked, moveFromSlotId } = body as { nurseId: string; locked: boolean; moveFromSlotId?: string }
         if (this.blocked[nurseId]) return json(422, { code: 'RULE_VIOLATION', ruleViolations: this.blocked[nurseId] })
+        if (moveFromSlotId) {
+          const from = r.slots.find(x => x.slotId === moveFromSlotId)
+          if (!from || from.assignment?.nurseId !== nurseId || from.date !== slot.date) return json(404, { code: 'SLOT_NOT_FOUND' })
+          from.assignment = null; from.status = 'UNFILLED'
+        }
         slot.assignment = { nurseId, displayName: NURSES.find(n => n.nurseId === nurseId)!.displayName, locked }; slot.status = 'FILLED'
         this.bump(); return this.tagged(200, r)
       }

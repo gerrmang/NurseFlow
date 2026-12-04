@@ -15,9 +15,13 @@ export interface DraftState {
   /** True when the month has only a published roster (or none) and no editable draft. */
   noDraft: boolean
   publishedExists: boolean
+  /** The month's published roster in force, if any: what nurses see while a revision draft is edited. */
+  publishedRosterId: string | null
   nurses: Eligibility['items']
   /** teamId → name, for telling apart same-time slots of different teams. */
   teams: Record<string, string>
+  /** nurseId → the nurse's own team from the staff list (null: no team); empty when the list could not be read. */
+  nurseTeams: Record<string, string | null>
   pendingStart: PendingStart | null
   job: GenerationJob | null
   selectedSlotId: string | null
@@ -54,6 +58,7 @@ export const messages: Record<string, string> = {
   ASSIGNMENTS_EXIST: '이미 배치된 칸이 있어 필요 인원을 한 번에 바꿀 수 없어요. 근무 설정에서 고쳐 주세요.',
   IDEMPOTENCY_KEY_REUSED: '같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.',
   TOO_MANY_SLOTS: '생성할 근무 칸이 너무 많아요.',
+  NO_OPEN_SLOT: '그날 이 근무의 필요 인원이 이미 다 찼어요. 같은 근무의 다른 간호사를 먼저 빼거나 날짜별 인원을 늘려 주세요.',
 }
 const conflictCodes = ['STALE_ROSTER_REVISION', 'NOT_DRAFT', 'DRAFT_EXISTS']
 const accessError = (e: ApiError) => e.status === 401 || e.status === 403 || ['WARD_NOT_FOUND', 'USER_NOT_FOUND', 'SESSION_EXPIRED', 'ABORTED'].includes(e.code)
@@ -116,8 +121,8 @@ export class DraftRosterStore {
     this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
-      month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false,
-      nurses: [], teams: {}, pendingStart: null, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
+      month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false, publishedRosterId: null,
+      nurses: [], teams: {}, nurseTeams: {}, pendingStart: null, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
     }
   }
@@ -158,7 +163,7 @@ export class DraftRosterStore {
     this.pendingKeys.clear()
     const loaded = await this.reload(true)
     if (this.disposed) return
-    this.patch({ notice: loaded ? notice : `${notice} 최신 상태는 불러오지 못했어요. 새로고침해 주세요.`, error: !loaded, conflict: false, uncertain: false })
+    this.patch({ notice: loaded ? notice : `${notice} 최신 상태는 불러오지 못했어요. 새로고침해 주세요.`, error: !loaded, conflict: false, uncertain: false, review: [] })
   }
 
   selectMonth(month: string) {
@@ -185,7 +190,7 @@ export class DraftRosterStore {
       const ward = items.find(item => item.wardId === this.wardId)
       if (!ward) throw new ApiError(404, 'WARD_NOT_FOUND')
       if (!ward.roles.includes('WARD_ADMIN')) throw new ApiError(403, 'WARD_ADMIN_REQUIRED')
-      const [summaries, eligibility, teams] = await Promise.all([this.api.rosters(month), this.api.eligibility(), this.api.teams()])
+      const [summaries, eligibility, teams, nurseTeams] = await Promise.all([this.api.rosters(month), this.api.eligibility(), this.api.teams(), this.api.staffTeams().catch(() => ({}))])
       if (!this.current(ticket)) return false
       const draft = summaries.find(item => item.status === 'DRAFT' && item.month === month)
       const roster = draft ? await this.api.roster(draft.rosterId) : null
@@ -193,8 +198,8 @@ export class DraftRosterStore {
       if (roster && roster.value.status !== 'DRAFT') throw new ApiError(409, 'NOT_DRAFT')
       const selected = roster?.value.slots.some(s => s.slotId === this.state.selectedSlotId) ? this.state.selectedSlotId : null
       this.patch({
-        ward, roster, noDraft: !roster, publishedExists: summaries.some(item => item.status === 'PUBLISHED'),
-        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), loading: false, selectedSlotId: selected, candidates: null,
+        ward, roster, noDraft: !roster, publishedExists: summaries.some(item => item.status === 'PUBLISHED'), publishedRosterId: summaries.find(item => item.status === 'PUBLISHED')?.rosterId ?? null,
+        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), nurseTeams, loading: false, selectedSlotId: selected, candidates: null,
       })
       if (selected) void this.loadCandidates(selected)
       return true
@@ -416,6 +421,46 @@ export class DraftRosterStore {
     })
   }
 
+  /**
+   * Grid editing: sets one nurse's shift on one date (code null = off). The server stays the authority: the nurse is
+   * moved out of their slot that day and into an empty slot of the chosen shift, preferring their own team; a refused
+   * move puts the earlier assignment back. With only a published roster, the first edit opens a revision draft (a copy
+   * of it), so nurses keep seeing the published roster until the draft is confirmed again. Edited cells are locked so
+   * a later automatic placement that keeps locks leaves them as they are.
+   */
+  setCell(nurseId: string, date: string, code: string | null) {
+    const roster = this.state.roster
+    const nurseSlot = (r: Roster) => r.slots.find(s => s.date === date && s.assignment?.nurseId === nurseId) ?? null
+    if (roster) {
+      const current = nurseSlot(roster.value)
+      if ((current?.shiftCode ?? null) === code) return Promise.resolve(true)
+    } else if (!(this.state.noDraft && this.state.publishedExists)) return Promise.resolve(false)
+    const name = this.state.nurses.find(n => n.nurseId === nurseId)?.displayName ?? '간호사'
+    return this.write(`cell:${nurseId}:${date}:${code ?? 'OFF'}:${roster?.etag ?? 'new'}`, '근무 변경', async key => {
+      const working = roster ?? await this.api.createRoster(this.state.month, key)
+      const current = nurseSlot(working.value)
+      if ((current?.shiftCode ?? null) === code) return `${name}의 근무는 이미 ${code ?? 'OFF'}예요.`
+      // The nurse's own team from the staff list; only without one, the team they work for this month.
+      const team = nurseId in this.state.nurseTeams ? this.state.nurseTeams[nurseId]! : current?.teamId ?? homeTeam(working.value.slots, nurseId)
+      const target = code === null ? null : pickOpenSlot(working.value.slots, date, code, team)
+      if (code !== null && !target) throw new ApiError(409, 'NO_OPEN_SLOT')
+      // A move releases the old slot and places in one server transaction: a refused move keeps the old shift.
+      if (target) await this.api.assign(working.value.rosterId, target.slotId, nurseId, true, working.etag, roster ? key : this.key(), current?.slotId)
+      else if (current) await this.api.unassign(working.value.rosterId, current.slotId, working.etag)
+      return `${name} ${Number(date.slice(8, 10))}일을 ${code ?? 'OFF'}(으)로 바꿨어요. 다시 확정하기 전까지 간호사에게는 공개본이 보여요.`
+    })
+  }
+
+  /** Drops the revision draft: the published roster is what nurses saw all along and stays in force. */
+  discardDraft() {
+    const roster = this.state.roster
+    if (!roster) return Promise.resolve(false)
+    return this.write(`discard:${roster.etag}`, '수정 취소', async () => {
+      await this.api.discard(roster.value.rosterId, roster.etag)
+      return '수정한 내용을 버렸어요. 공개본이 그대로 유지돼요.'
+    })
+  }
+
   selectedSlot(): Slot | null {
     return this.state.roster?.value.slots.find(s => s.slotId === this.state.selectedSlotId) ?? null
   }
@@ -466,4 +511,18 @@ export class DraftRosterStore {
     this.patch({ notice: loaded ? notice : `${notice} 최신 근무표는 불러오지 못했어요. 새로고침해 주세요.`, error: !loaded })
     return true
   }
+}
+
+/** The team a nurse usually works for this month, from their assignments; null when they have none. */
+export function homeTeam(slots: readonly Slot[], nurseId: string): string | null {
+  const counts = new Map<string, number>()
+  for (const s of slots) if (s.assignment?.nurseId === nurseId && s.teamId) counts.set(s.teamId, (counts.get(s.teamId) ?? 0) + 1)
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+}
+
+/** An empty slot of that shift on that date: the nurse's team first, then a slot with no team, then any team. */
+export function pickOpenSlot(slots: readonly Slot[], date: string, code: string, teamId: string | null): Slot | null {
+  const open = slots.filter(s => s.date === date && s.shiftCode === code && !s.assignment)
+  const rank = (s: Slot) => (teamId && s.teamId === teamId ? 0 : !s.teamId ? 1 : 2) + (s.seniorRequired ? 0.5 : 0)
+  return [...open].sort((a, b) => rank(a) - rank(b) || slotOrder(a, b))[0] ?? null
 }

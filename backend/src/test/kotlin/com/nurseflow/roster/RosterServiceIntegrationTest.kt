@@ -17,6 +17,7 @@ import com.nurseflow.staff.application.service.StaffService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -1293,6 +1294,60 @@ class RosterServiceIntegrationTest @Autowired constructor(
         service.confirm(third.rosterId, tag(third), UUID.randomUUID(), acknowledgeAll(third.rosterId), admin)
         val revisions = service.publishedHistory(wardId, "2026-11", admin).items.map { it.revision }
         assertEquals(revisions.size, revisions.toSet().size)
+    }
+
+    @Test
+    fun `moving a nurse to another shift that day is one step, and a refused move keeps the old shift`() {
+        val date = LocalDate.parse("2026-11-12")
+        val created = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        val draft = service.replaceRequirements(created.rosterId, tag(created), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(date, dayTypeId, 1, emptyList()), StaffingRequirement(date, nightTypeId, 1, emptyList()),
+        )), admin).let { service.getRoster(created.rosterId, admin) }
+        val day = draft.slots.first { it.shiftTypeId == dayTypeId }.slotId
+        val night = draft.slots.first { it.shiftTypeId == nightTypeId }.slotId
+        val placed = service.assign(draft.rosterId, day, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId, true), admin)
+        jdbc.update("UPDATE nurses SET work_pattern='DAY_EVENING_ONLY' WHERE nurse_id=?", nurseId)
+        val refused = assertThrows(BusinessException::class.java) {
+            service.assign(placed.rosterId, night, tag(placed), UUID.randomUUID(), AssignNurseRequest(nurseId, true, day), admin)
+        }
+        assertEquals("RULE_VIOLATION", refused.errorCode.name)
+        val kept = service.getRoster(placed.rosterId, admin)
+        assertEquals(nurseId, kept.slots.first { it.slotId == day }.assignment?.nurseId)
+        assertEquals(placed.revision, kept.revision)
+        // Only the same nurse's slot on the same date can be released this way.
+        val wrong = assertThrows(BusinessException::class.java) {
+            service.assign(kept.rosterId, night, tag(kept), UUID.randomUUID(), AssignNurseRequest(UUID.randomUUID(), true, day), admin)
+        }
+        assertEquals("SLOT_NOT_FOUND", wrong.errorCode.name)
+        jdbc.update("UPDATE nurses SET work_pattern='GENERAL' WHERE nurse_id=?", nurseId)
+        val moved = service.assign(kept.rosterId, night, tag(kept), UUID.randomUUID(), AssignNurseRequest(nurseId, true, day), admin)
+        assertNull(moved.slots.first { it.slotId == day }.assignment)
+        assertEquals(nurseId, moved.slots.first { it.slotId == night }.assignment?.nurseId)
+        assertEquals(kept.revision + 1, moved.revision)
+    }
+
+    @Test
+    fun `discarding a revision draft keeps the published roster and lets the next edit start a fresh copy`() {
+        val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        val slotId = draft.slots.first { it.assignment != null }.slotId
+        val edited = service.getRoster(draft.rosterId, admin).let { service.unassign(it.rosterId, slotId, tag(it), admin) }
+        assertTrue(edited > draft.revision)
+        // Only an admin, only with the current revision.
+        val nurse = assertThrows(BusinessException::class.java) { service.discardDraft(draft.rosterId, tag(service.getRoster(draft.rosterId, admin)), "test-nurse") }
+        assertEquals("WARD_ADMIN_REQUIRED", nurse.errorCode.name)
+        val stale = assertThrows(BusinessException::class.java) { service.discardDraft(draft.rosterId, tag(draft), admin) }
+        assertEquals("STALE_ROSTER_REVISION", stale.errorCode.name)
+        service.discardDraft(draft.rosterId, tag(service.getRoster(draft.rosterId, admin)), admin)
+        assertEquals(listOf("PUBLISHED"), service.listRosters(wardId, "2026-11", admin).map { it.status })
+        assertEquals(1, service.publishedWard(wardId, "2026-11", admin).slots.count { it.assignment != null })
+        // A published roster itself is never discarded.
+        val published = service.getRoster(first.rosterId, admin)
+        val notDraft = assertThrows(BusinessException::class.java) { service.discardDraft(first.rosterId, tag(published), admin) }
+        assertEquals("NOT_DRAFT", notDraft.errorCode.name)
+        val again = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        assertEquals(1, again.slots.count { it.assignment != null })
     }
 
     @Test

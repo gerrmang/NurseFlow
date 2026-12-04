@@ -44,6 +44,17 @@ class RosterController(private val service: RosterService, private val generatio
         return ResponseEntity.ok().eTag(service.etag(result.rosterId, result.revision)).body(result.toResponse())
     }
 
+    /** Discards a draft; a published roster of the month stays in force untouched. */
+    @DeleteMapping("/rosters/{rosterId}")
+    fun discard(
+        @PathVariable rosterId: UUID,
+        @RequestHeader("If-Match") ifMatch: String,
+        @CurrentSubject subject: String,
+    ): ResponseEntity<Void> {
+        service.discardDraft(rosterId, ifMatch, subject)
+        return ResponseEntity.noContent().build()
+    }
+
     @PutMapping("/rosters/{rosterId}/requirements")
     fun requirements(
         @PathVariable rosterId: UUID,

@@ -1266,7 +1266,13 @@ export interface paths {
         get: operations["getRosterDraft"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * 초안 버리기 (공개본으로 되돌리기)
+         * @description DRAFT roster만 버린다. 수정 초안(공개본에서 복사한 초안)을 버리면 그 달의 공개본은 그대로 간호사에게 보이고,
+         *     다음 편집에서 공개본을 다시 복사한 새 수정 초안이 만들어진다. 자동배치가 대기·진행 중이면 GENERATION_ALREADY_RUNNING,
+         *     공개본이면 NOT_DRAFT로 거부한다.
+         */
+        delete: operations["discardRosterDraft"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2534,6 +2540,13 @@ export interface components {
             nurseId: string;
             /** @default false */
             locked: boolean;
+            /**
+             * Format: uuid
+             * @description 근무표 그리드 편집(같은 날 D→E 등)용. 같은 간호사가 같은 날짜에 배정된 다른 슬롯 ID를 주면,
+             *     그 배정 해제와 이 슬롯 배정을 한 트랜잭션으로 처리한다. 새 배정이 규칙에 거절되면 기존 배정은 그대로 남는다.
+             *     슬롯이 없거나 다른 간호사·다른 날짜면 SLOT_NOT_FOUND.
+             */
+            moveFromSlotId?: string | null;
         };
         ConsecutiveWorkPolicyInput: {
             /** @example 5 */
@@ -6425,6 +6438,44 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    discardRosterDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Strong ETag of the roster revision loaded by the client.
+                 * @example "roster-70c0e496-r12"
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                rosterId: components["parameters"]["RosterId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 초안과 그 초안에만 속한 배치·휴가·휴식일·필요 인원 계획을 삭제함 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            /** @description 자동배치가 진행 중이라 버릴 수 없음 (GENERATION_ALREADY_RUNNING) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     replaceRosterRequirements: {

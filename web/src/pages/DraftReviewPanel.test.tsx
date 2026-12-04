@@ -29,7 +29,7 @@ function setup(options: { draft?: boolean } = {}) {
 }
 
 async function openConfirm(user: ReturnType<typeof userEvent.setup>) {
-  const open = await screen.findByRole('button', { name: '공개 전 확인' })
+  const open = await screen.findByRole('button', { name: '검토·확정' })
   await waitFor(() => expect(open).toBeEnabled())
   await user.click(open)
   return screen.getByRole('dialog', { name: '확정 전 확인' })
@@ -85,7 +85,6 @@ it('publishes only after each item is checked and then shows the published resul
   const app = setup(); const user = userEvent.setup()
   const m = Number(app.draft.month.slice(5, 7))
   const dialog = await openConfirm(user)
-  expect(document.querySelector('[aria-current=step]')).toHaveTextContent('확정·공개')
   const publish = within(dialog).getByRole('button', { name: `${m}월 근무표 공개하기` })
   expect(publish).toBeDisabled()
   await user.click(within(dialog).getByRole('checkbox', { name: /^빈 칸 모두 확인/ }))
@@ -99,7 +98,7 @@ it('publishes only after each item is checked and then shows the published resul
   expect(result).not.toHaveTextContent('revision')
   expect(within(result).getByRole('link', { name: '공개 근무표 보기' })).toHaveAttribute('href', `/wards/${WARD_1.wardId}/published-roster?month=${app.draft.month}`)
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.getByText('공개됨')).toBeInTheDocument()
+  expect(await screen.findByText(/공개 중$/)).toBeInTheDocument()
   expect(app.draft.published).toBe(true)
   expect(app.draft.requests.filter(r => r.path.endsWith('/confirm'))).toHaveLength(1)
 })
@@ -151,9 +150,9 @@ it('keeps the publish recovery after a reload shows the draft already published'
   await screen.findByRole('region', { name: '공개 결과 확인 필요' })
   await user.click(screen.getByRole('button', { name: '새로고침' }))
   // The server already published, so the draft is gone; the recovery must stay and creating a new draft must wait.
-  expect(await screen.findByRole('region', { name: '준비 확인' })).toBeInTheDocument()
+  expect(await screen.findByText(/공개 중$/)).toBeInTheDocument()
   const pending = screen.getByRole('region', { name: '공개 결과 확인 필요' })
-  expect(screen.getByRole('button', { name: /초안 만들기$/ })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '자동 배치' })).toBeDisabled()
   await user.click(within(pending).getByRole('button', { name: '확정 결과 다시 확인' }))
   expect(await screen.findByRole('region', { name: '공개 완료' })).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '공개 결과 확인 필요' })).toBeNull()
@@ -164,7 +163,7 @@ it('re-reads a failed confirmation check on refresh even when the revision is un
   const app = setup(); const user = userEvent.setup()
   app.draft.failures.push({ match: '/confirmation-check', status: 500, body: { code: 'INTERNAL_ERROR' } })
   expect(await screen.findByText('공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요.')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '공개 전 확인' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '검토·확정' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: '새로고침' }))
   const dialog = await openConfirm(user)
   expect(within(dialog).getByRole('checkbox', { name: /^빈 칸 모두 확인/ })).toBeInTheDocument()
@@ -179,8 +178,7 @@ it('lists the slot the server names for a rule violation as a problem slot, also
   const rules = await within(problems).findByRole('list', { name: '규칙 위반 칸' })
   expect(problems).toHaveTextContent('꼭 고쳐야 할 규칙 위반 1건')
   const row = within(rules).getByRole('button', { name: /가상 간호사 하나.*규칙 위반/ })
-  await user.click(screen.getByRole('checkbox', { name: '문제 칸만 보기' }))
-  expect(screen.getByRole('button', { name: `${dayLabel(`${app.draft.month}-02`)} D 가상 간호사 하나` })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `가상 간호사 하나 ${dayLabel(`${app.draft.month}-02`)} D` })).toBeInTheDocument()
   await user.click(row)
   const panel = screen.getByRole('region', { name: '선택한 근무 칸' })
   expect(panel).toHaveTextContent(dayLabel(`${app.draft.month}-02`))
@@ -254,7 +252,7 @@ it('drops the admin-only draft when a review read is refused for access', async 
   expect(await screen.findByText('초안 편집은 병동 관리자만 할 수 있어요.')).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '문제 칸' })).toBeNull()
   expect(screen.queryByRole('button', { name: /가상 간호사 하나/ })).toBeNull()
-  expect(screen.queryByRole('button', { name: '공개 전 확인' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '검토·확정' })).toBeNull()
 })
 
 it.each([['희망 오프 검토하기'], ['휴일 달력 확인하기']])('opens monthly settings (%s) on the draft month, not the page default', async link => {

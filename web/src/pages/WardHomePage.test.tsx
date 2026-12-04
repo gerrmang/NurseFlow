@@ -65,7 +65,7 @@ it('shows an admin the month cards, to-dos and today’s headcount with links in
   const thisCard = await screen.findByRole('region', { name: `${Number(month.slice(5))}월 근무표` })
   expect(thisCard).toHaveTextContent('초안')
   expect(thisCard).toHaveTextContent('미충원 3칸 · 필수 규칙 위반 0')
-  expect(within(thisCard).getByRole('link', { name: '검토하고 확정' })).toHaveAttribute('href', `${home}/draft-roster?month=${month}`)
+  expect(within(thisCard).getByRole('link', { name: '근무표 편집·확정' })).toHaveAttribute('href', `${home}/draft-roster?month=${month}`)
   const next = moveMonth(month, 1)
   const nextCard = screen.getByRole('region', { name: `${Number(next.slice(5))}월 근무표` })
   expect(nextCard).toHaveTextContent('시작 전')

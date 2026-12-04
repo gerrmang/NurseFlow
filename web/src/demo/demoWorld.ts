@@ -55,6 +55,10 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
   let slots: DemoSlot[] = clone(draft.slots)
   let restDays: RestDay[] = clone(((admin[`${R}/rest-days`]?.body as Json | undefined)?.items ?? []) as RestDay[])
   let published: { at: string; revision: number; slots: DemoSlot[] } | null = null
+  // Every publication of the month, oldest first; the last one is in force. An open draft is edited while the
+  // published copy stays what nurses see (a revision draft after the first publication), like the server's A17.
+  const versions: { at: string; revision: number; slots: DemoSlot[] }[] = []
+  let draftOpen = true
   let job: Json | null = null
   let jobPolls = 0
   let maxConsecutive = Number((admin[`${W}/consecutive-work-policy`]?.body as Json | undefined)?.maxConsecutiveWorkDays ?? 5)
@@ -111,14 +115,16 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
   const bump = () => { revision++ }
 
   // ---- derived views ----
-  const staffing = () => {
-    const required = slots.length, assigned = slots.filter(s => s.assignment).length
-    return { required, assigned, unfilled: required - assigned, hardRuleViolations: currentViolations(ctx(), slots).length, seniorUnfilled: slots.filter(s => s.seniorRequired && !s.assignment).length }
+  const staffingOf = (list: DemoSlot[]) => {
+    const required = list.length, assigned = list.filter(s => s.assignment).length
+    return { required, assigned, unfilled: required - assigned, hardRuleViolations: currentViolations(ctx(), list).length, seniorUnfilled: list.filter(s => s.seniorRequired && !s.assignment).length }
   }
+  const staffing = () => staffingOf(slots)
   const rosterSummary = (): Json => ({
-    rosterId: summary.rosterId, wardId: summary.wardId, month: nextMonth, status: published ? 'PUBLISHED' : 'DRAFT', revision, timeZone: summary.timeZone,
-    staffing: staffing(), publishedAt: published?.at ?? null, needsRevalidation: false,
+    rosterId: summary.rosterId, wardId: summary.wardId, month: nextMonth, status: draftOpen ? 'DRAFT' : 'PUBLISHED', revision, timeZone: summary.timeZone,
+    staffing: staffing(), publishedAt: draftOpen ? null : published?.at ?? null, needsRevalidation: false,
   })
+  const publishedSummary = (): Json | null => published && ({ ...rosterSummary(), status: 'PUBLISHED', revision: published.revision, publishedAt: published.at, staffing: staffingOf(published.slots) })
   const rosterBody = (): Json => ({ ...rosterSummary(), slots: clone(slots) })
   const unfilledItem = (s: DemoSlot, senior: boolean) => ({ slotId: s.slotId, date: s.date, shiftTypeId: s.shiftTypeId, shiftCode: s.shiftCode, teamId: s.teamId ?? null,
     reason: senior ? 'SENIOR_UNFILLED' : 'UNFILLED_SLOT', message: senior ? '선임 자격자가 배치되지 않은 선임 필수 칸입니다.' : '배치된 간호사가 없는 근무 칸입니다.' })
@@ -151,7 +157,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     const senior = slots.filter(s => !s.assignment && s.seniorRequired).map(s => unfilledItem(s, true))
     const short = hours().filter(h => h.shortfallMinutes > 0).map(h => ({ nurseId: h.nurseId, displayName: h.displayName, targetMinutes: h.targetMinutes, creditMinutes: h.creditMinutes,
       shortfallMinutes: h.shortfallMinutes, message: `목표보다 ${Math.round(h.shortfallMinutes / 60)}시간 부족합니다.` }))
-    return { rosterId: summary.rosterId, status: published ? 'PUBLISHED' : 'DRAFT', revision, confirmable: blocking.length === 0 && !published, blockingViolations: blocking,
+    return { rosterId: summary.rosterId, status: draftOpen ? 'DRAFT' : 'PUBLISHED', revision, confirmable: blocking.length === 0 && draftOpen, blockingViolations: blocking,
       generalUnfilled: { count: general.length, items: general }, seniorUnfilled: { count: senior.length, items: senior },
       hourShortfalls: { count: short.length, totalShortfallMinutes: short.reduce((n, h) => n + h.shortfallMinutes, 0), items: short } }
   }
@@ -175,7 +181,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     })
     const serving = [...ded].filter(id => nurses().has(id))
     const required = Number(nightPolicy.dedicatedHeadcount)
-    return { rosterId: summary.rosterId, month: nextMonth, status: published ? 'PUBLISHED' : 'DRAFT', revision, policyRevision: policyRev.value, policy: { ...nightPolicy, policyRevision: policyRev.value }, nightAttribution: 'SHIFT_DATE',
+    return { rosterId: summary.rosterId, month: nextMonth, status: draftOpen ? 'DRAFT' : 'PUBLISHED', revision, policyRevision: policyRev.value, policy: { ...nightPolicy, policyRevision: policyRev.value }, nightAttribution: 'SHIFT_DATE',
       dedicatedHeadcount: { required, assigned: serving.length, status: serving.length < required ? 'SHORTAGE' : serving.length > required ? 'EXCESS' : 'MET', nurseIds: serving }, items }
   }
   const precheck = () => {
@@ -194,22 +200,30 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     return body
   }
   const restDayBody = () => ({ items: clone(restDays).sort((a, b) => a.date.localeCompare(b.date)) })
-  const hourBody = () => ({ ...(read(`${R}/hour-diagnostics`) ?? {}), rosterId: summary.rosterId, month: nextMonth, status: published ? 'PUBLISHED' : 'DRAFT', revision, policyRevision: policyRev.value, items: hours() })
+  const hourBody = () => ({ ...(read(`${R}/hour-diagnostics`) ?? {}), rosterId: summary.rosterId, month: nextMonth, status: draftOpen ? 'DRAFT' : 'PUBLISHED', revision, policyRevision: policyRev.value, items: hours() })
 
   // ---- published views ----
-  const publishedBody = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone, staffing: staffing(), slots: clone(published.slots) })
+  const publishedBody = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone, staffing: staffingOf(published.slots), slots: clone(published.slots) })
   const mine = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone,
     assignments: published.slots.filter(s => s.assignment?.nurseId === myNurseId).map(s => ({ date: s.date, shiftType: s.shiftCode, startsAt: s.startAt, endsAt: s.endAt })) })
 
   // ---- writes ----
   const assign = (slotId: string, input: Json): Reply => {
-    if (published) return fail(409, 'NOT_DRAFT')
+    if (!draftOpen) return fail(409, 'NOT_DRAFT')
     const slot = slots.find(s => s.slotId === slotId)
     if (!slot) return fail(404, 'SLOT_NOT_FOUND')
     const nurseId = String(input?.nurseId ?? '')
     if (!nurses().has(nurseId)) return fail(404, 'NURSE_NOT_FOUND')
+    // A grid move releases the nurse's own slot that day only if the new placement is allowed (one transaction).
+    const from = input?.moveFromSlotId ? slots.find(s => s.slotId === input.moveFromSlotId) : undefined
+    if (input?.moveFromSlotId && (!from || from.assignment?.nurseId !== nurseId || from.date !== slot.date || from === slot)) return fail(404, 'SLOT_NOT_FOUND')
+    const held = from?.assignment ?? null
+    if (from) { from.assignment = null; from.status = 'UNFILLED' }
     const violations = validate(ctx(), slot, nurseId, workMap(slots, slot.slotId))
-    if (violations.length) return fail(422, 'RULE_VIOLATION', { ruleViolations: violations })
+    if (violations.length) {
+      if (from) { from.assignment = held; from.status = 'FILLED' }
+      return fail(422, 'RULE_VIOLATION', { ruleViolations: violations })
+    }
     restDays = restDays.filter(r => !(r.nurseId === nurseId && r.date === slot.date && autoRests.has(restKey(r))))
     slot.assignment = { nurseId, displayName: nameOf(nurseId), locked: !!input?.locked }
     slot.status = 'FILLED'
@@ -217,7 +231,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     return ok(rosterBody(), etag())
   }
   const startJob = (input: Json): Reply => {
-    if (published) return fail(409, 'NOT_DRAFT')
+    if (!draftOpen) return fail(409, 'NOT_DRAFT')
     const source = revision
     const result = generate({
       month: nextMonth, slots, ctx: ctx(), preserveLocked: input?.preserveLockedAssignments !== false,
@@ -239,14 +253,32 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     return { status: 202, body: { ...job, status: 'RUNNING', progressPercent: 10, staffing: undefined, diagnostics: undefined, finishedAt: undefined, resultRosterRevision: undefined } }
   }
   const confirm = (): Reply => {
-    if (published) return fail(409, 'NOT_DRAFT')
+    if (!draftOpen) return fail(409, 'NOT_DRAFT')
     if (currentViolations(ctx(), slots).length) return fail(422, 'RULE_VIOLATION', { ruleViolations: confirmationCheck().blockingViolations })
-    bump()
     published = { at: nowIso(), revision, slots: clone(slots) }
+    versions.push(published)
+    draftOpen = false
     return ok(rosterSummary(), etag())
   }
+  // A revision draft: a copy of the published roster above every revision so far; nurses keep the published one.
+  const openRevision = (): Reply => {
+    if (draftOpen) return fail(409, 'DRAFT_EXISTS')
+    draftOpen = true
+    revision = Math.max(...versions.map(v => v.revision)) + 1
+    job = null
+    return ok(rosterBody(), etag())
+  }
+  // Back to the published roster: the draft's edits are dropped and nothing nurses see changes.
+  const discard = (): Reply => {
+    if (!draftOpen || !published) return fail(409, 'NOT_DRAFT')
+    draftOpen = false
+    slots = clone(published.slots)
+    revision = published.revision
+    job = null
+    return { status: 204, body: null }
+  }
   const savePlan = (input: Json): Reply => {
-    if (published) return fail(409, 'NOT_DRAFT')
+    if (!draftOpen) return fail(409, 'NOT_DRAFT')
     const next = input?.plan as Plan | undefined
     if (!next || !Array.isArray(next.rows)) return fail(400, 'INVALID_REQUEST')
     const release = new Set<string>(input?.releaseSlotIds ?? [])
@@ -328,7 +360,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
       const input = (body ?? {}) as Json
       const isAdmin = role === 'admin'
       if (method === 'GET') {
-        if (path === `${W}/rosters` && q.get('month') === nextMonth && isAdmin) return ok({ items: [rosterSummary()] })
+        if (path === `${W}/rosters` && q.get('month') === nextMonth && isAdmin) return ok({ items: draftOpen ? [rosterSummary(), ...(published ? [publishedSummary()] : [])] : [publishedSummary()] })
         if (path === R && isAdmin) return ok(rosterBody(), etag())
         if (path === `${R}/confirmation-check` && isAdmin) return ok(confirmationCheck())
         if (path === `${R}/changes` && isAdmin) return ok(changes())
@@ -353,7 +385,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
         if (patternOf) return ok({ workPattern: patterns.get(patternOf) ?? 'GENERAL' })
         if (published && q.get('month') === nextMonth) {
           if (path === `${W}/published-rosters`) return ok(publishedBody())
-          if (path === `${W}/published-rosters/history`) return ok({ wardId: summary.wardId, month: nextMonth, items: [{ revision: published.revision, publishedAt: published.at, current: true }] })
+          if (path === `${W}/published-rosters/history`) return ok({ wardId: summary.wardId, month: nextMonth, items: [...versions].reverse().map(v => ({ revision: v.revision, publishedAt: v.at, current: v === published })) })
           if (path === `${W}/published-rosters/changes`) return ok({ wardId: summary.wardId, month: nextMonth, timeZone: summary.timeZone, revision: published.revision, previousRevision: null, changedDates: [], changes: [] })
           if (path === `${W}/published-rosters/mine` && myNurseId && role === 'nurse') return ok(mine())
           if (path === `${W}/published-rosters/mine/changes` && role === 'nurse') return ok({ wardId: summary.wardId, month: nextMonth, timeZone: summary.timeZone, revision: published.revision, previousRevision: null, changes: [] })
@@ -367,6 +399,8 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
       if (decision && decision[1] === W && method === 'POST') return decideOff(role, decision[2]!, decision[3]!)
       if (!isAdmin) return null
 
+      if (path === `${W}/rosters` && method === 'POST' && input.month === nextMonth) return openRevision()
+      if (path === R && method === 'DELETE') return discard()
       if (path === `${R}/generation-jobs` && method === 'POST') return startJob(input)
       if (job && path === `/generation-jobs/${job.jobId}/cancel` && method === 'POST') return fail(409, 'GENERATION_NOT_CANCELLABLE')
       if (path === `${R}/assignments/validate` && method === 'POST') {
@@ -381,7 +415,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
       if (slotPath && path.startsWith(R)) {
         if (method === 'PUT') return assign(slotPath[1]!, input)
         if (method === 'DELETE') {
-          if (published) return fail(409, 'NOT_DRAFT')
+          if (!draftOpen) return fail(409, 'NOT_DRAFT')
           const slot = slots.find(s => s.slotId === slotPath[1])
           if (!slot) return fail(404, 'SLOT_NOT_FOUND')
           slot.assignment = null; slot.status = 'UNFILLED'; bump()
@@ -391,7 +425,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
       if (path === `${R}/confirm` && method === 'POST') return confirm()
       const absencePath = path.match(/^\/rosters\/[^/]+\/absences(?:\/([^/]+))?$/)
       if (absencePath && path.startsWith(R)) {
-        if (published) return fail(409, 'NOT_DRAFT')
+        if (!draftOpen) return fail(409, 'NOT_DRAFT')
         const id = absencePath[1]
         if (method === 'DELETE' && id) {
           const at = absences.findIndex(a => a.absenceId === id)

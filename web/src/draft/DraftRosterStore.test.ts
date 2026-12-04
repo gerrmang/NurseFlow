@@ -298,3 +298,74 @@ it('drops a placement answer that arrives after access was lost', async () => {
   expect(await placing).toBe(false)
   expect(store.getSnapshot()).toMatchObject({ roster: null, ward: null, busy: false, notice: '초안 편집은 병동 관리자만 할 수 있어요.' })
 })
+
+describe('grid editing', () => {
+  const eSlot = (server: FakeDraftServer, date: string, id: string) => server.roster!.slots.push({ ...server.roster!.slots[0]!, slotId: id, date, shiftTypeId: 't-e', shiftCode: 'E', shiftKind: 'EVENING', seniorRequired: false, status: 'UNFILLED', assignment: null })
+  const place = (server: FakeDraftServer, slot: number, nurseId: string) => { const s = server.roster!.slots[slot]!; s.assignment = { nurseId, displayName: nurseId, locked: false }; s.status = 'FILLED'; server.bump() }
+
+  it('moves a nurse from D to E on that date and locks the edited cell', async () => {
+    const { server, store, writes } = setup()
+    eSlot(server, `${MONTH}-01`, 's-e1'); place(server, 0, 'n-1')
+    await store.reload()
+    expect(await store.setCell('n-1', `${MONTH}-01`, 'E')).toBe(true)
+    // One request: the server releases s-1 and places on s-e1 together.
+    expect(writes().map(w => `${w.method} ${w.path.replace(/^.*\/slots\//, '')}`)).toEqual(['PUT s-e1/assignment'])
+    expect(writes()[0]!.body).toEqual({ nurseId: 'n-1', locked: true, moveFromSlotId: 's-1' })
+    const slots = store.getSnapshot().roster!.value.slots
+    expect(slots.find(s => s.slotId === 's-e1')!.assignment?.nurseId).toBe('n-1')
+    expect(slots.find(s => s.slotId === 's-1')!.assignment).toBeNull()
+    expect(store.getSnapshot().notice).toContain('간호사에게는 공개본이 보여요')
+  })
+
+  it('turns a cell off, refuses a shift with no empty slot, and does nothing for the same code', async () => {
+    const { server, store, writes } = setup()
+    place(server, 0, 'n-1')
+    await store.reload()
+    expect(await store.setCell('n-1', `${MONTH}-01`, 'D')).toBe(true)
+    expect(writes()).toHaveLength(0)
+    expect(await store.setCell('n-1', `${MONTH}-01`, 'E')).toBe(false)
+    expect(store.getSnapshot().notice).toContain('필요 인원이 이미 다 찼어요')
+    expect(writes()).toHaveLength(0)
+    expect(await store.setCell('n-1', `${MONTH}-01`, null)).toBe(true)
+    expect(writes().map(w => w.method)).toEqual(['DELETE'])
+  })
+
+  it('keeps the old shift when the server refuses the new one', async () => {
+    const { server, store, writes } = setup()
+    eSlot(server, `${MONTH}-01`, 's-e1'); place(server, 0, 'n-1')
+    await store.reload()
+    server.blocked['n-1'] = [{ code: 'NIGHT_REST', severity: 'HARD', message: 'Night 다음 날에는 휴식이 필요합니다.' }]
+    expect(await store.setCell('n-1', `${MONTH}-01`, 'E')).toBe(false)
+    expect(store.getSnapshot().violations[0]?.message).toContain('휴식')
+    // Nothing was released: no DELETE, and the reloaded draft still has the nurse on D.
+    expect(writes().map(w => w.method)).toEqual(['PUT'])
+    expect(store.getSnapshot().roster!.value.slots.find(s => s.slotId === 's-1')!.assignment?.nurseId).toBe('n-1')
+  })
+
+  it('picks an empty slot of the nurse\'s own team from the staff list, even with no shift yet this month', async () => {
+    const { server, store, writes } = setup()
+    eSlot(server, `${MONTH}-01`, 's-eb'); eSlot(server, `${MONTH}-01`, 's-ea')
+    server.roster!.slots.find(s => s.slotId === 's-eb')!.teamId = 't-b'
+    server.roster!.slots.find(s => s.slotId === 's-ea')!.teamId = 't-a'
+    server.bump()
+    server.staffTeams = { 'n-1': 't-a' }
+    await store.reload()
+    expect(store.getSnapshot().nurseTeams).toEqual({ 'n-1': 't-a' })
+    expect(await store.setCell('n-1', `${MONTH}-01`, 'E')).toBe(true)
+    expect(writes()[0]!.path).toMatch(/\/slots\/s-ea\/assignment$/)
+  })
+
+  it('opens a revision draft on the first edit of a published month, and drops it on discard', async () => {
+    const { server, store, writes } = setup({ draft: false })
+    server.published = true
+    await store.reload()
+    expect(store.getSnapshot()).toMatchObject({ noDraft: true, publishedExists: true, publishedRosterId: 'p-1' })
+    await store.setCell('n-1', `${MONTH}-01`, null)
+    expect(writes()[0]).toMatchObject({ method: 'POST' })
+    expect(store.getSnapshot().roster?.value.rosterId).toBe('r-1')
+    expect(await store.discardDraft()).toBe(true)
+    expect(writes().at(-1)).toMatchObject({ method: 'DELETE', path: expect.stringMatching(/\/rosters\/r-1$/) })
+    expect(store.getSnapshot()).toMatchObject({ roster: null, noDraft: true, publishedExists: true })
+    expect(store.getSnapshot().notice).toContain('공개본이 그대로 유지돼요')
+  })
+})

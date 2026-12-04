@@ -171,8 +171,8 @@ function MonthCard({ wardId, status, staffCount }: { wardId: string; status: Mon
   if (roster?.status === 'PUBLISHED') {
     return <section className="card home-card" aria-label={title}>
       <div className="home-card-title"><h2>{title}</h2><span className="badge">공개됨</span></div>
-      <p className="home-card-meta">간호사에게 공개된 근무표예요.</p>
-      <Link className="button secondary" to={`${wardPath(wardId, 'published-roster')}?${new URLSearchParams({ month: status.month })}`}>공개 근무표 보기</Link>
+      <p className="home-card-meta">간호사에게 공개된 근무표예요. 고친 내용은 다시 확정하기 전까지 간호사에게 보이지 않아요.</p>
+      <div className="actions"><Link className="button" to={draftLink}>근무표 수정</Link><Link className="button secondary" to={`${wardPath(wardId, 'published-roster')}?${new URLSearchParams({ month: status.month })}`}>공개 근무표 보기</Link></div>
     </section>
   }
   if (roster) {
@@ -180,7 +180,7 @@ function MonthCard({ wardId, status, staffCount }: { wardId: string; status: Mon
     return <section className="card home-card" aria-label={title}>
       <div className="home-card-title"><h2>{title}</h2><span className="badge badge-warning">초안</span></div>
       <p className="home-card-meta">미충원 {unfilled}칸 · 필수 규칙 위반 {hardRuleViolations}</p>
-      <Link className="button" to={draftLink}>검토하고 확정</Link>
+      <Link className="button" to={draftLink}>근무표 편집·확정</Link>
     </section>
   }
   const off = status.offRequests.ok ? status.offRequests.value : null
