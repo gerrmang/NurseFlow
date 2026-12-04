@@ -60,7 +60,7 @@ export function createOffRequestApi(fetch: AuthorizedFetch, wardId: string) {
     })),
     eligibility: async (): Promise<OffEligibility> => {
       const value = await readJson<OffEligibility>(await fetch(`${ward}/roster-eligibility`))
-      if (!value || typeof value.demoMode !== 'boolean' || !integer(value.policyRevision, 0, Number.MAX_SAFE_INTEGER) || !Array.isArray(value.items) ||
+      if (!value || !integer(value.policyRevision, 0, Number.MAX_SAFE_INTEGER) || !Array.isArray(value.items) ||
         value.items.some(item => !item || !id(item.nurseId) || typeof item.displayName !== 'string' || typeof item.eligible !== 'boolean' || typeof item.reason !== 'string') ||
         new Set(value.items.map(item => item.nurseId)).size !== value.items.length) throw invalid()
       return value

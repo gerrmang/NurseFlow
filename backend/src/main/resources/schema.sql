@@ -13,7 +13,8 @@ ALTER TABLE wards ADD COLUMN IF NOT EXISTS hospital_name VARCHAR(200);
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS hospital_address VARCHAR(500);
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS created_by VARCHAR(255);
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS created_at VARCHAR(40);
--- A7: fictional, unlinked staff are rosterable only when the ward explicitly enables demo mode.
+-- A7: formerly the ward demo mode that made unlinked staff rosterable. Unlinked active staff are now always
+-- rosterable, so the column is no longer read or written; it stays so older databases need no migration.
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS demo_mode BOOLEAN DEFAULT FALSE NOT NULL;
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS max_consecutive_work_days INT DEFAULT 5 NOT NULL
     CHECK (max_consecutive_work_days BETWEEN 1 AND 31);

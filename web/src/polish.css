@@ -34,7 +34,6 @@ p[role="status"].notice::before, p[role="status"]:not([class])::before, .notice.
 p[role="alert"].error::before, .error.draft-banner::before { content: '!'; flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--error); color: #fff; font-weight: 800; font-size: 12px; line-height: 20px; text-align: center; }
 p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--success); color: #fff; font-weight: 800; font-size: 12px; line-height: 20px; text-align: center; }
 .staff-mode.notice, .staff-mode.error { align-items: center; flex-wrap: wrap; }
-.staff-mode-switch { margin-left: auto !important; min-height: 32px; }
 
 /* Empty state */
 .empty-state { margin: 16px 0; padding: 20px; border: 1px dashed var(--border-strong); border-radius: 14px; background: #fafbff; color: var(--muted); text-align: center; }

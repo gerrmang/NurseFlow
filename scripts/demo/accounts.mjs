@@ -18,7 +18,6 @@ export async function verifyAccounts(admin, member, seedWardId) {
   await assert.rejects(member('GET', `${root}/staff`), /HTTP 403/);
   await assert.rejects(member('GET', `${root}/roster-eligibility`), /HTTP 403/);
   const eligibility = (await admin('GET', `${root}/roster-eligibility`)).data;
-  assert.equal(eligibility.demoMode, false);
   assert.equal(eligibility.items.length, 1);
   assert.equal(eligibility.items[0].eligible, true);
   const staff = (await admin('GET', `${root}/staff`)).data.items;

@@ -23,7 +23,6 @@ export interface DraftState {
   /** nurseId → the nurse's own team from the staff list (null: no team); empty when the list could not be read. */
   nurseTeams: Record<string, string | null>
   pendingStart: PendingStart | null
-  demoMode: boolean
   job: GenerationJob | null
   selectedSlotId: string | null
   candidates: CandidateList | null
@@ -123,7 +122,7 @@ export class DraftRosterStore {
     this.clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.state = {
       month: options.month && validMonth(options.month) ? options.month : moveMonth(currentMonth(options.now ?? new Date()), 1), ward: null, roster: null, noDraft: false, publishedExists: false, publishedRosterId: null,
-      nurses: [], teams: {}, nurseTeams: {}, pendingStart: null, demoMode: false, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
+      nurses: [], teams: {}, nurseTeams: {}, pendingStart: null, job: null, selectedSlotId: null, candidates: null, candidatesLoading: false,
       loading: true, busy: false, uncertain: false, conflict: false, notice: null, error: false, violations: [], review: [], held: false,
     }
   }
@@ -200,7 +199,7 @@ export class DraftRosterStore {
       const selected = roster?.value.slots.some(s => s.slotId === this.state.selectedSlotId) ? this.state.selectedSlotId : null
       this.patch({
         ward, roster, noDraft: !roster, publishedExists: summaries.some(item => item.status === 'PUBLISHED'), publishedRosterId: summaries.find(item => item.status === 'PUBLISHED')?.rosterId ?? null,
-        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), nurseTeams, demoMode: eligibility.demoMode, loading: false, selectedSlotId: selected, candidates: null,
+        nurses: eligibility.items, teams: Object.fromEntries(teams.map(t => [t.teamId, t.name])), nurseTeams, loading: false, selectedSlotId: selected, candidates: null,
       })
       if (selected) void this.loadCandidates(selected)
       return true

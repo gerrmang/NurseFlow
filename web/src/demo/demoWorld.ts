@@ -181,7 +181,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     })
     const serving = [...ded].filter(id => nurses().has(id))
     const required = Number(nightPolicy.dedicatedHeadcount)
-    return { rosterId: summary.rosterId, month: nextMonth, status: draftOpen ? 'DRAFT' : 'PUBLISHED', revision, policyRevision: policyRev.value, policy: nightPolicy, nightAttribution: 'SHIFT_DATE',
+    return { rosterId: summary.rosterId, month: nextMonth, status: draftOpen ? 'DRAFT' : 'PUBLISHED', revision, policyRevision: policyRev.value, policy: { ...nightPolicy, policyRevision: policyRev.value }, nightAttribution: 'SHIFT_DATE',
       dedicatedHeadcount: { required, assigned: serving.length, status: serving.length < required ? 'SHORTAGE' : serving.length > required ? 'EXCESS' : 'MET', nurseIds: serving }, items }
   }
   const precheck = () => {
@@ -310,9 +310,12 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
       endAt: new Date(end).toISOString().replace('.000', ''), status: 'UNFILLED', assignment: null, teamId, seniorRequired: senior }
   }
 
+  // A month's deadline and limit always follow the current off-request policy, also after it is saved.
+  const offMeta = (month: string) => ({ deadline: `${monthAfter(month, -1)}-${String(offPolicy.deadlineDay).padStart(2, '0')}T15:00:00Z`, monthlyLimit: Number(offPolicy.monthlyLimit) })
   const offList = (role: Role, month: string): Json | null => {
     const list = offLists.get(month)
     if (!list) return null
+    Object.assign(list, offMeta(month))
     const items = role === 'nurse' ? (list.items as OffRequest[]).filter(o => o.nurseId === myNurseId) : list.items
     return { ...list, items: clone(items) }
   }
@@ -322,7 +325,8 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     const nurseId = role === 'nurse' ? myNurseId : String(input?.nurseId ?? '')
     if (!nurseId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(400, 'INVALID_REQUEST')
     let list = offLists.get(month)
-    if (!list) offLists.set(month, list = { items: [], deadline: `${monthAfter(month, -1)}-${String(offPolicy.deadlineDay).padStart(2, '0')}T15:00:00Z`, monthlyLimit: offPolicy.monthlyLimit })
+    if (!list) offLists.set(month, list = { items: [] })
+    Object.assign(list, offMeta(month))
     const items = list.items as OffRequest[]
     if (items.some(o => o.nurseId === nurseId && o.date === date && (o.status === 'SUBMITTED' || o.status === 'CONFIRMED'))) return fail(409, 'OFF_REQUEST_DUPLICATE')
     if (role === 'nurse' && items.filter(o => o.nurseId === nurseId && (o.status === 'SUBMITTED' || o.status === 'CONFIRMED')).length >= Number(offPolicy.monthlyLimit)) return fail(409, 'OFF_REQUEST_LIMIT_REACHED')
@@ -371,8 +375,8 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
           return ok(jobPolls < 2 ? { ...job, status: 'RUNNING', progressPercent: 60, staffing: undefined, diagnostics: undefined, finishedAt: undefined, resultRosterRevision: undefined } : job)
         }
         if (path === `${W}/off-requests` && q.get('month')) { const list = offList(role, q.get('month')!); if (list) return ok(list) }
-        if (path === `${W}/off-requests/policy`) return ok(clone(offPolicy), policyTag())
-        if (path === `${W}/night-policy`) return ok(clone(nightPolicy), policyTag())
+        if (path === `${W}/off-requests/policy`) return ok({ ...clone(offPolicy), policyRevision: policyRev.value }, policyTag())
+        if (path === `${W}/night-policy`) return ok({ ...clone(nightPolicy), policyRevision: policyRev.value }, policyTag())
         if (path === `${W}/night-dedicated-terms`) return ok({ items: terms.filter(t => q.get('includeCancelled') === 'true' || t.status !== 'CANCELLED').map(termBody) })
         if (path === `${W}/support-allowances`) return ok({ items: clone(allowances.filter(a => a.status === 'ACTIVE')) })
         if (path === `${W}/consecutive-work-policy`) return ok({ maxConsecutiveWorkDays: maxConsecutive, policyRevision: policyRev.value }, policyTag())
@@ -446,14 +450,14 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
         return ok(restDayBody(), etag())
       }
       if (path === `${W}/demand-template` && method === 'PUT') { template = { revision: Number(template.revision) + 1, rows: clone(input.rows ?? []) }; return ok(clone(template)) }
-      if (path === `${W}/night-policy` && method === 'PUT') { policyRev.value++; nightPolicy = { ...nightPolicy, ...input, policyRevision: policyRev.value }; return ok(clone(nightPolicy), policyTag()) }
+      if (path === `${W}/night-policy` && method === 'PUT') { policyRev.value++; nightPolicy = { ...nightPolicy, ...input }; return ok({ ...clone(nightPolicy), policyRevision: policyRev.value }, policyTag()) }
       if (path === `${W}/consecutive-work-policy` && method === 'PUT') {
         const value = Number(input.maxConsecutiveWorkDays)
         if (!Number.isInteger(value) || value < 1 || value > 31) return fail(400, 'INVALID_REQUEST')
         maxConsecutive = value; policyRev.value++
         return ok({ maxConsecutiveWorkDays: maxConsecutive, policyRevision: policyRev.value }, policyTag())
       }
-      if (path === `${W}/off-requests/policy` && method === 'PUT') { policyRev.value++; offPolicy = { ...offPolicy, ...input, policyRevision: policyRev.value }; return ok(clone(offPolicy), policyTag()) }
+      if (path === `${W}/off-requests/policy` && method === 'PUT') { policyRev.value++; offPolicy = { ...offPolicy, ...input }; return ok({ ...clone(offPolicy), policyRevision: policyRev.value }, policyTag()) }
       if (path === `${W}/night-dedicated-terms` && method === 'POST') {
         const startMonth = String(input.startMonth)
         const end = input.endMonth ? String(input.endMonth) : monthAfter(startMonth, Number(nightPolicy.dedicatedRotationMonths) - 1)

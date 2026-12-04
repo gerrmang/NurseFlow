@@ -145,3 +145,24 @@ describe('demo world', () => {
     expect(history[0]!.revision).toBeGreaterThan(history[1]!.revision)
   })
 })
+
+describe('demo world policies', () => {
+  it('keeps every policy body revision equal to its ETag after another policy is saved', () => {
+    const { call, ward } = world()
+    call('PUT', `${ward}/consecutive-work-policy`, { maxConsecutiveWorkDays: 4 })
+    for (const path of ['/off-requests/policy', '/night-policy', '/consecutive-work-policy']) {
+      const reply = call('GET', ward + path)
+      expect(reply.etag).toBe(`"policy-${(reply.body as Json).policyRevision}"`)
+    }
+  })
+
+  it('applies a saved off-request limit and deadline to the month lists', () => {
+    const { call, ward } = world()
+    call('PUT', `${ward}/off-requests/policy`, { monthlyLimit: 5, deadlineDay: 20 })
+    for (const role of ['admin', 'nurse'] as const) {
+      const list = call('GET', `${ward}/off-requests?month=2027-01`, undefined, role).body as Json
+      expect(list.monthlyLimit).toBe(5)
+      expect(list.deadline).toBe('2026-12-20T15:00:00Z')
+    }
+  })
+})

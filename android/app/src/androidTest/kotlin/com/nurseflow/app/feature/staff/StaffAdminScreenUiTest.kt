@@ -53,9 +53,10 @@ class StaffAdminScreenUiTest {
         rule.runOnIdle { assertEquals(listOf("n2", "n1", "n3"), saved) }
         rule.onNodeWithText("1. 가상 n2").assertExists()
     }
-    @Test fun serverDemoModeIsClearlyLabeled() {
+    @Test fun rosterTargetsIncludeUnlinkedStaffAndExplainExclusion() {
         show()
-        rule.onNodeWithTag("staff-demo-mode").assertTextContains("시연 모드 · 계정이 연결되지 않은 가상 간호사도", substring = true)
+        rule.onNodeWithTag("staff-roster-targets").assertTextContains("초대 수락 여부와 관계없이 자동배치돼요", substring = true)
+        rule.onNodeWithTag("staff-roster-targets").assertTextContains("간호사 기록을 비활성화", substring = true)
     }
     @Test fun longPressDragChangesOrderBeforeExplicitSave() {
         show()
