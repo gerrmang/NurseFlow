@@ -132,6 +132,16 @@ class ScheduleSettingsViewModel(
         job?.cancel(); val e = ++epoch
         job = scope.launch { load(e) }
     }
+    private var lastEntry: Int? = null
+    /**
+     * Opens on [month] when the screen was entered for one (e.g. from a draft of that month). Applied once per
+     * [token], so a recreated screen keeps the month the admin picked afterwards; null keeps the current month.
+     */
+    fun enter(token: Int, month: String?) {
+        if (token == lastEntry) return
+        lastEntry = token
+        if (month != null && month != state.value.month) setMonth(month)
+    }
     fun setMonth(month: String) {
         if (state.value.busy || state.value.uncertain) return
         if (!Regex("\\d{4}-(0[1-9]|1[0-2])").matches(month) || runCatching { YearMonth.parse(month).year in 1..9999 }.getOrDefault(false).not()) {

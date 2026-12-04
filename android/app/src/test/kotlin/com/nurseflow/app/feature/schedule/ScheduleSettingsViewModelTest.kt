@@ -74,6 +74,17 @@ class ScheduleSettingsViewModelTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val model = ScheduleSettingsViewModel(api, "w1", { if (admin) listOf(MembershipDto("w1", "가상 병동", listOf("WARD_ADMIN"), true)) else emptyList() }, { valid }, { expired++ }, scope)
     private fun open() { model.setMonth("2026-11"); model.activate(); assertTrue(model.state.value.editable) }
+    @Test fun entryForADraftMonthOpensThatMonthOncePerEntry() {
+        model.enter(1, "2026-11"); model.activate()
+        assertEquals("2026-11", model.state.value.month)
+        assertEquals("2026-11", model.state.value.data!!.draft!!.value.month)
+        // The admin moves on; the same entry (e.g. after recreation) does not pull the screen back.
+        model.setMonth("2026-12"); model.enter(1, "2026-11")
+        assertEquals("2026-12", model.state.value.month)
+        // A new entry for the draft's month opens it again; an entry without a month keeps the current one.
+        model.enter(2, "2026-11"); assertEquals("2026-11", model.state.value.month)
+        model.enter(3, null); assertEquals("2026-11", model.state.value.month)
+    }
     @Test fun loadsCoherentDraftAndPolicyWithSeniorFields() {
         open(); assertEquals("\"1\"", model.state.value.data!!.draft!!.etag); assertEquals(2, rosterReads)
         assertTrue(model.state.value.data!!.draft!!.value.slots!!.single().seniorRequired)
