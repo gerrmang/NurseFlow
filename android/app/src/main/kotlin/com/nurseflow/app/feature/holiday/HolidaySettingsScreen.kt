@@ -1,5 +1,7 @@
 package com.nurseflow.app.feature.holiday
 
+import com.nurseflow.app.core.ui.*
+import com.nurseflow.app.ui.theme.NurseFlowColors as NfC
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -36,13 +38,9 @@ fun HolidaySettingsScreen(wardName: String, model: HolidaySettingsViewModel, onB
     val enabled = s.editable && confirmation == null
     fun leave() { if (!s.busy) { if (dirty) confirmation = "leave" else onBack() } }
     BackHandler { leave() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row {
-            TextButton(onClick = { leave() }, enabled = !s.busy) { Text("뒤로") }
-            TextButton(onClick = { if (dirty) confirmation = "reload" else { date = ""; model.reload() } }, enabled = !s.busy && !s.loading) { Text("최신 설정 조회") }
-        }
-        Text("$wardName · 휴일·목표시간", style = MaterialTheme.typography.titleLarge)
-        Text("월 목표는 저장된 정책과 달력으로 서버가 계산해요. 미저장 입력은 화면을 떠나면 사라져요.")
+    NfPage("휴일·목표시간", onBack = { leave() }, caption = wardName,
+        trailing = { TextButton(onClick = { if (dirty) confirmation = "reload" else { date = ""; model.reload() } }, enabled = !s.busy && !s.loading) { Text("최신 설정 조회", color = NfC.brand) } }) {
+        Text("월 목표는 저장된 정책과 달력으로 서버가 계산해요. 미저장 입력은 화면을 떠나면 사라져요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
         if (s.loading || s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         s.notice?.let { Text(it) }
         if (s.stale && s.calendar != null) Text("최신 설정 조회 전까지 저장할 수 없어요.")

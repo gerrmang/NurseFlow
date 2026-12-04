@@ -54,7 +54,7 @@ class ScheduleSettingsRotationTest {
                 scenario.recreate()
                 rule.onNodeWithText("표시 이름").performScrollTo().assertTextContains("가상 회전 유형")
                 assertEquals(readsBefore, shiftsRead.get())
-                rule.onNodeWithText("뒤로", substring = false).performScrollTo().performClick()
+                rule.onNodeWithContentDescription("뒤로").performClick()
                 rule.waitUntil(10_000) { rule.onAllNodesWithText("근무 설정", substring = false).fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithText("근무 설정", substring = false).performScrollTo().performClick()
                 rule.waitUntil(10_000) { shiftsRead.get() > readsBefore }
