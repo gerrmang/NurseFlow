@@ -364,6 +364,41 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val ward = service.publishedWard(wardId, "2026-11", admin)
         assertEquals(27, ward.restDays.count { it.nurseId == nurseId && it.kind == "OF" })
         assertTrue(ward.restDays.all { it.displayName.isNotBlank() })
+
+        // The leave day reads as VY, not as unassigned: to the nurse and the admin, but never to a colleague.
+        val leave = LocalDate.of(2026, 11, 10)
+        assertEquals(listOf(leave to "APPROVED_LEAVE"), mine.leaveDays.map { it.date to it.kind })
+        assertEquals(listOf(nurseId to leave), ward.leaveDays.map { it.nurseId to it.date })
+        assertEquals(listOf(leave), service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
+    }
+
+    @Test
+    fun `published calendars include long leave from another active published month and keep it private`() {
+        val september = newRoster("2026-09", LocalDate.parse("2026-09-15"), dayTypeId)
+        service.addAbsence(september.rosterId, tag(september), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-09-29T15:00:00Z"), Instant.parse("2026-11-02T15:00:00Z")), admin)
+        val saved = service.getRoster(september.rosterId, admin)
+        service.confirm(saved.rosterId, tag(saved), UUID.randomUUID(), acknowledgeAll(saved.rosterId), admin)
+        val november = newRoster("2026-11", LocalDate.parse("2026-11-15"), dayTypeId)
+        service.addAbsence(november.rosterId, tag(november), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_HALF_DAY", Instant.parse("2026-11-02T00:00:00Z"), Instant.parse("2026-11-02T04:00:00Z")), admin)
+        val current = service.getRoster(november.rosterId, admin)
+        service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+        val expected = listOf(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-02"))
+        val mine = service.publishedMine(wardId, "2026-11", "test-nurse").leaveDays
+        assertEquals(expected, mine.map { it.date })
+        assertTrue(mine.all { it.kind == "APPROVED_LEAVE" }) // full leave wins, duplicate dates collapse
+        val ward = service.publishedWard(wardId, "2026-11", admin).leaveDays
+        assertEquals(expected, ward.filter { it.nurseId == nurseId }.map { it.date })
+        assertEquals(expected, service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
     }
 
     @Test

@@ -6,7 +6,7 @@ import { monthDates, shiftTime } from './calendar'
 
 const ward: WardMembership = { wardId: 'ward-a', wardName: '가상 병동', roles: ['WARD_MEMBER'], canViewWardCalendar: true }
 const mine = (month = '2026-11', revision = 1): PersonalCalendar => ({ wardId: ward.wardId, month, revision, timeZone: 'Asia/Seoul', assignments: [], restDays: [] })
-const whole = (): WardCalendar => ({ ...mine(), restDays: [], staffing: { required: 0, assigned: 0, unfilled: 0, hardRuleViolations: 0 }, slots: [] })
+const whole = (): WardCalendar => ({ ...mine(), restDays: [], leaveDays: [], staffing: { required: 0, assigned: 0, unfilled: 0, hardRuleViolations: 0 }, slots: [] })
 function setup(member = ward) {
   const api = { mine: vi.fn<PublishedRosterApi['mine']>().mockResolvedValue(mine()), ward: vi.fn<PublishedRosterApi['ward']>().mockResolvedValue(whole()) }
   const memberships = { getWards: vi.fn().mockResolvedValue({ items: [member] }) }
