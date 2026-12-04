@@ -54,10 +54,10 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
   let revision = Number(draft.revision)
   let slots: DemoSlot[] = clone(draft.slots)
   let restDays: RestDay[] = clone(((admin[`${R}/rest-days`]?.body as Json | undefined)?.items ?? []) as RestDay[])
-  let published: { at: string; revision: number; slots: DemoSlot[]; restDays: RestDay[] } | null = null
+  let published: { at: string; revision: number; slots: DemoSlot[]; restDays: RestDay[]; absences?: Absence[] } | null = null
   // Every publication of the month, oldest first; the last one is in force. An open draft is edited while the
   // published copy stays what nurses see (a revision draft after the first publication), like the server's A17.
-  const versions: { at: string; revision: number; slots: DemoSlot[]; restDays: RestDay[] }[] = []
+  const versions: { at: string; revision: number; slots: DemoSlot[]; restDays: RestDay[]; absences?: Absence[] }[] = []
   let draftOpen = true
   let job: Json | null = null
   let jobPolls = 0
@@ -209,12 +209,27 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
     .sort((a, b) => (a.team ? 0 : 1) - (b.team ? 0 : 1) || (a.team?.sortOrder ?? 0) - (b.team?.sortOrder ?? 0)
       || (a.teamOrder == null ? 1 : 0) - (b.teamOrder == null ? 1 : 0) || (a.teamOrder ?? 0) - (b.teamOrder ?? 0) || String(a.displayName).localeCompare(String(b.displayName), 'ko'))
     .map(n => ({ nurseId: n.nurseId, displayName: n.displayName, teamId: n.team?.teamId ?? null, teamName: n.team?.name ?? null }))
-  const publishedBody = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone, staffing: staffingOf(published.slots), slots: clone(published.slots),
+  // Approved leave as the published copy had it, by ward-local date; a VY wins over a half-day on the same date.
+  const publishedLeave = (): { nurseId: string; date: string; kind: string }[] => {
+    const days = new Map<string, { nurseId: string; date: string; kind: string }>()
+    for (const a of published?.absences ?? []) for (const date of dates) {
+      const start = Date.parse(`${date}T00:00:00+09:00`)
+      if (Date.parse(a.startsAt) < start + 86_400_000 && Date.parse(a.endsAt) > start) {
+        const key = `${a.nurseId}:${date}`
+        if (days.get(key)?.kind !== 'APPROVED_LEAVE') days.set(key, { nurseId: a.nurseId, date, kind: a.kind })
+      }
+    }
+    return [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
+  }
+  // Other nurses' absences stay private: a nurse's ward view carries only their own leave.
+  const publishedBody = (asAdmin: boolean) => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone, staffing: staffingOf(published.slots), slots: clone(published.slots),
     restDays: published.restDays.map(r => ({ nurseId: r.nurseId, displayName: nameOf(r.nurseId), date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)),
+    leaveDays: publishedLeave().filter(l => asAdmin || l.nurseId === myNurseId).map(l => ({ ...l, displayName: nameOf(l.nurseId) })),
     members: members(new Set([...published.slots.flatMap(s => s.assignment ? [s.assignment.nurseId] : []), ...published.restDays.map(r => r.nurseId)])) })
   const mine = () => published && ({ wardId: summary.wardId, month: nextMonth, revision: published.revision, timeZone: summary.timeZone,
     assignments: published.slots.filter(s => s.assignment?.nurseId === myNurseId).map(s => ({ date: s.date, shiftType: s.shiftCode, startsAt: s.startAt, endsAt: s.endAt })),
-    restDays: published.restDays.filter(r => r.nurseId === myNurseId).map(r => ({ date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)) })
+    restDays: published.restDays.filter(r => r.nurseId === myNurseId).map(r => ({ date: r.date, kind: r.kind })).sort((a, b) => a.date.localeCompare(b.date)),
+    leaveDays: publishedLeave().filter(l => l.nurseId === myNurseId).map(l => ({ date: l.date, kind: l.kind })) })
   /** Ward-local (Asia/Seoul) dates an approved leave touches; a half day still leaves room for a shift. */
   const leaveOn = (nurseId: string, date: string) => absences.some(a => a.nurseId === nurseId && a.kind === 'APPROVED_LEAVE' &&
     Date.parse(a.startsAt) < Date.parse(`${date}T00:00:00+09:00`) + 86_400_000 && Date.parse(a.endsAt) > Date.parse(`${date}T00:00:00+09:00`))
@@ -272,7 +287,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
   const confirm = (): Reply => {
     if (!draftOpen) return fail(409, 'NOT_DRAFT')
     if (currentViolations(ctx(), slots).length) return fail(422, 'RULE_VIOLATION', { ruleViolations: confirmationCheck().blockingViolations })
-    published = { at: nowIso(), revision, slots: clone(slots), restDays: clone(restDays) }
+    published = { at: nowIso(), revision, slots: clone(slots), restDays: clone(restDays), absences: clone(absences) }
     versions.push(published)
     draftOpen = false
     return ok(rosterSummary(), etag())
@@ -404,7 +419,7 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
         const patternOf = pattern(path)
         if (patternOf) return ok({ workPattern: patterns.get(patternOf) ?? 'GENERAL' })
         if (published && q.get('month') === nextMonth) {
-          if (path === `${W}/published-rosters`) return ok(publishedBody())
+          if (path === `${W}/published-rosters`) return ok(publishedBody(isAdmin))
           if (path === `${W}/published-rosters/history`) return ok({ wardId: summary.wardId, month: nextMonth, items: [...versions].reverse().map(v => ({ revision: v.revision, publishedAt: v.at, current: v === published })) })
           if (path === `${W}/published-rosters/changes`) return ok({ wardId: summary.wardId, month: nextMonth, timeZone: summary.timeZone, revision: published.revision, previousRevision: null, changedDates: [], changes: [] })
           if (path === `${W}/published-rosters/mine` && myNurseId && role === 'nurse') return ok(mine())
@@ -463,6 +478,12 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
         }
       }
       if (path === `${R}/demand-plan` && method === 'PUT') return savePlan(input)
+      if (path === `${R}/rest-days/fill-off` && method === 'POST') {
+        if (!draftOpen) return fail(409, 'NOT_DRAFT')
+        const added = fillOff(slots, restDays)
+        if (added.length) { restDays = [...restDays, ...added]; autoRests = new Set([...autoRests, ...added.map(restKey)]); bump() }
+        return ok(restDayBody(), etag())
+      }
       if (path === `${R}/rest-days` && method === 'PUT') {
         // Like the server, an item saved unchanged keeps its suggested mark; anything else is the admin's own.
         const next = ((input.items ?? []) as RestDay[]).filter(r => r.date.startsWith(nextMonth)).map(r => ({ nurseId: r.nurseId, date: r.date, kind: r.kind, suggested: autoRests.has(restKey(r)) }))

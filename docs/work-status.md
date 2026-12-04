@@ -6,6 +6,31 @@
 - 검증: Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 웹 `npm run typecheck`, `npm run lint`, `npx vitest run src/pages/PublishedRosterPage.test.tsx`(31통과), `npm run build` 성공. 양쪽 이름 충돌 회귀를 추가했다. 웹 500KB 초과 청크 경고 유지. 독립 재리뷰에서 추가 결함 없음. 기기·실서버 미실행. `git diff --check` 통과.
 - API/DB/환경변수 변경 없음. 웹·Android 공개표 그룹 표시 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/ward-table-by-team`에서 완료했으며 병합·배포 없음.
 
+## PR 순차 병합 진행 (2026-12-05, Codex)
+
+- 최신 사용자 지시: 현재 진행 중인 #122까지만 검증 후 병합하고 중지한다. #123·#124·#125는 병합하거나 최신 dev와 통합하지 않는다.
+- 사용자 요청으로 #125를 제외하고 #119~#124를 순서대로 dev에 스쿼시 병합한다. #119는 a48770df, #120은 06d235f7로 병합 완료했다. #119 병합 후 dev 검사와 #120 통합 CI는 성공했다.
+- #120에 최신 dev를 통합했다. 제품 코드는 자동 병합됐으며 docs/work-status.md의 두 PR 기록 충돌은 양쪽 모두 보존했다. 통합 후 원격 CI를 새로 확인한 뒤 병합한다. 기존 로컬 DB는 보존한다.
+- #121에 최신 dev를 통합했다. web/src/demo/demoWorld.test.ts의 같은 위치 테스트 추가 충돌을 양쪽 테스트 모두 보존해 해결했다. 통합 검증과 독립 재리뷰 결과를 확인한 뒤 병합한다. 기기·실서버 시연은 이번 통합에서 실행하지 않는다.
+- #121은 통합 회귀 10통과·독립 재리뷰 추가 결함 없음·원격 검사 모두 성공 후 8b89f47f로 스쿼시 병합했다. 그 커밋의 dev CI도 성공했다.
+- #122는 최신 dev 통합의 14개 충돌 파일에서 members와 leaveDays 응답·권한 필터·팀 ID 그룹·VY 표시·양쪽 데모/회귀를 함께 보존했다. OpenAPI 생성 타입을 재생성했고 팀별 표에 VY가 유지되는 회귀 단언을 추가했다. 독립 정적 재리뷰에서 추가 결함 없음.
+- #122 로컬 통합 검증: backend test 412건 중 407통과·5건너뜀·실패/오류0. Android 단위 테스트 397건 중 393통과·4건너뜀·실패/오류0 및 debug 앱/계측 테스트 APK 빌드 성공. 웹 typecheck·api:check·lint 성공. 빌드 동시 실행 중 데모 2건이 기본 5초 제한을 넘었으며, 빌드 종료 후 제한을 바꾸지 않은 단독 재실행에서 10건 모두 통과했다. 기기·실서버 시연은 미실행이다.
+- #122 웹 공개표 테스트도 31건 통과했다. 통합 커밋을 푸시해 CI를 새로 확인한 후 스쿼시 병합하고 중지한다. 통합은 기존 두 API 응답 필드의 공존이며 DB/환경변수 변경 없음. 복구는 #122 스쿼시 커밋 revert다. 같은 worktree와 feat/ward-table-by-team에서 인계하고 기존 로컬 DB 2개는 보존한다.
+
+
+## PR #120 리뷰 결함 수정 (2026-12-05, Codex)
+
+- 공개 달력의 승인 휴가 조회를 해당 roster와 다른 월의 활성 공개본으로 확장했다. 대상 월 날짜 제한·간호사/날짜 중복 제거·VY 우선·본인/관리자 권한 필터를 유지한다.
+- 검증: `backend/gradlew.bat test --no-daemon` 전체 성공. 9월→11월 장기 휴가, 종료일 경계, 반차 중복 시 VY 우선, 본인/관리자 표시와 동료 비노출 회귀를 추가했다. 독립 재리뷰에서 추가 결함 없음. 실서버·기기 미실행. `git diff --check` 통과.
+- API 응답 구조/DB/환경변수 변경 없음. 기존 응답의 휴가 내용 보정에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/own-leave-vy`에서 완료했으며 병합·배포 없음.
+
+## PR #119 리뷰 결함 3건 수정 (2026-12-05, Codex)
+
+- 저장된 계획·구형 슬롯·기본값의 기존 값과 날짜 예외를 보존하면서 현재 팀×활성 근무의 빠진 행을 0명으로 보충한다. 기본값 가져오기도 편집 가능한 행을 유지한다.
+- 변경 계산에 기존 슬롯과 새 행의 합집합을 사용해 삭제되는 수요와 배정 해제 선택을 표시한다. 다음 달 기본값 저장은 template만 갱신하고 이번 달 편집 패널/version·날짜 예외·해제 선택을 보존한다. 실패 시 stale/uncertain으로 재전송을 막고 명시적 재조회를 요구한다.
+- 검증: `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 누락 조합 3경로·삭제 행 해제·기본값 저장 시 version/draft/plan 유지 회귀를 포함한다. 이후 성공 안내 문구만 편집 상태 유지로 정정했다. 독립 재리뷰에서 추가 결함 없음. 기기·실서버 동작 미실행. `git diff --check` 통과.
+- API/DB/환경변수 변경 없음. Android 수요 편집에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/android-daily-demand`에서 완료했으며 병합·배포 없음.
+
 
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
 

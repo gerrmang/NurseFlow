@@ -103,6 +103,9 @@ function useNow(items: readonly { start: string; end: string }[]): Date {
 
 const SHIFT_NAMES: Record<string, string> = { D: 'Day', E: 'Evening', N: 'Night' }
 const REST_NAMES: Record<string, string> = { OF: '오프', SOF: 'Night 보상 오프' }
+/** Approved absences as the roster shows them: annual leave is VY, a half-day is 반차. */
+const LEAVE_CODES: Record<string, string> = { APPROVED_LEAVE: 'VY', APPROVED_HALF_DAY: '반차' }
+const leaveCode = (kind: string) => LEAVE_CODES[kind] ?? 'VY'
 
 /** A day with neither a shift nor an explicit rest day: nothing was decided for it, which is not the same as OFF. */
 function Unassigned() {
@@ -125,9 +128,12 @@ function RosterContent({ result, crew, selected, onSelect, changedDates }: { res
   // OFF is shown only where the server states it; a day with neither a shift nor a rest day stays unassigned.
   const restDays = result.mode === 'mine' ? result.calendar.restDays : []
   const restOn = (date: string) => restDays.find(rest => rest.date === date)?.kind ?? null
-  const decided = items.length > 0 || restDays.length > 0
+  const leaveDays = result.calendar.leaveDays ?? []
+  const leaveOn = (date: string) => result.mode === 'mine' ? (leaveDays.find(leave => leave.date === date)?.kind ?? null) : null
+  const decided = items.length > 0 || restDays.length > 0 || leaveDays.length > 0
   const unfilledOn = (date: string) => result.mode === 'ward' ? result.calendar.slots.filter(slot => slot.date === date && !slot.assignment).length : 0
   const offOn = result.mode === 'ward' ? result.calendar.restDays.filter(rest => rest.date === selected).sort((a, b) => a.displayName.localeCompare(b.displayName, 'ko')) : []
+  const leaveOff = result.mode === 'ward' ? (result.calendar.leaveDays ?? []).filter(leave => leave.date === selected).sort((a, b) => a.displayName.localeCompare(b.displayName, 'ko')) : []
   const dayCodes = (date: string) => [...new Set(items.filter(item => item.date === date && item.filled).map(item => item.code))]
   const selectedRest = restOn(selected)
   return <section className="roster-content" aria-label={result.mode === 'mine' ? '본인 공개 근무표' : '병동 전체 공개 근무표'}>
@@ -143,18 +149,20 @@ function RosterContent({ result, crew, selected, onSelect, changedDates }: { res
         <span className="roster-day-number">{Number(date.slice(-2))}</span>
         {changedDates.includes(date) && <span className="revision-marker">변경</span>}
         <span className="roster-day-code">{dayCodes(date).map(code => <ShiftChip key={code} code={code} />)}
-          {result.mode === 'mine' && dayCodes(date).length === 0 && (restOn(date) ? <ShiftChip code={restOn(date)!} /> : decided && <Unassigned />)}
+          {leaveOn(date) && <ShiftChip code={leaveCode(leaveOn(date)!)} />}
+          {result.mode === 'mine' && dayCodes(date).length === 0 && !leaveOn(date) && (restOn(date) ? <ShiftChip code={restOn(date)!} /> : decided && <Unassigned />)}
           {unfilledOn(date) > 0 && <span className="unfilled-chip" title={`미충원 ${unfilledOn(date)}칸`}>미충원 {unfilledOn(date)}</span>}</span>
         {result.mode === 'mine' && <span className="desktop-shift-times">{items.filter(item => item.date === date).map(item => <span key={item.id}>{shiftTime(item.start, item.end, calendar.timeZone).replace(/\d{4}-\d{2}-\d{2} /, '')}</span>)}</span>}
       </button>)}
     </div>
-    <p className="notice roster-note">{result.mode === 'mine' ? 'OF·SOF는 관리자가 정한 오프예요. –는 아직 근무도 오프도 정해지지 않은 미배정 날이에요.' : '미충원은 사람이 배정되지 않은 근무 칸이에요. 오프(OF)는 근무 칸이 아니라서 필요 인원에 들어가지 않아요.'}</p>
+    <p className="notice roster-note">{result.mode === 'mine' ? 'OF·SOF는 관리자가 정한 오프, VY·반차는 승인된 휴가예요. –는 아직 근무도 오프도 정해지지 않은 미배정 날이에요.' : '미충원은 사람이 배정되지 않은 근무 칸이에요. 오프(OF)는 근무 칸이 아니라서 필요 인원에 들어가지 않아요.'}</p>
     </div>
     {result.mode === 'ward' && <WardMonthTable calendar={result.calendar} selected={selected} onSelect={onSelect} changedDates={changedDates} />}
     <aside className="roster-day-panel">
     <section className="card roster-day-card" aria-label="선택 날짜 근무">
       <h2>{own && <ShiftChip code={own.code} />}{koreanDay(selected)}{own && ` · ${SHIFT_NAMES[own.code] ?? own.code}`}</h2>
-      {onDay.length === 0 && (selectedRest ? <p className="roster-day-off"><ShiftChip code={selectedRest} /> {REST_NAMES[selectedRest] ?? '오프'}예요. 쉬는 날이에요.</p>
+      {leaveOn(selected) && <p className="roster-day-off"><ShiftChip code={leaveCode(leaveOn(selected)!)} /> {leaveOn(selected) === 'APPROVED_HALF_DAY' ? '승인된 반차가 있는 날이에요.' : '승인된 휴가(VY)예요.'}</p>}
+      {onDay.length === 0 && !leaveOn(selected) && (selectedRest ? <p className="roster-day-off"><ShiftChip code={selectedRest} /> {REST_NAMES[selectedRest] ?? '오프'}예요. 쉬는 날이에요.</p>
         : result.mode === 'mine' && decided ? <p className="roster-day-off"><Unassigned /> 미배정이에요. 근무도 오프도 아직 정해지지 않았어요.</p> : <p>표시할 근무가 없습니다.</p>)}
       {own ? <OwnShift time={shiftTime(own.start, own.end, calendar.timeZone)} crew={crewOf(own)} />
         : <ul className="roster-shifts">{onDay.map(item => <li key={item.id}>
@@ -164,6 +172,10 @@ function RosterContent({ result, crew, selected, onSelect, changedDates }: { res
       {offOn.length > 0 && <div className="roster-day-rests" aria-label="이날 오프">
         <p className="roster-day-rests-title">오프 {offOn.length}명</p>
         <ul className="crew-list">{offOn.map(rest => <li key={rest.nurseId} className="person-chip"><ShiftChip code={rest.kind} /> {rest.displayName}</li>)}</ul>
+      </div>}
+      {leaveOff.length > 0 && <div className="roster-day-rests" aria-label="이날 휴가">
+        <p className="roster-day-rests-title">휴가 {leaveOff.length}명</p>
+        <ul className="crew-list">{leaveOff.map(leave => <li key={leave.nurseId} className="person-chip"><ShiftChip code={leaveCode(leave.kind)} /> {leave.displayName}</li>)}</ul>
       </div>}
     </section>
     </aside>
@@ -193,6 +205,11 @@ function WardMonthTable({ calendar, selected, onSelect, changedDates }: { calend
     if (!nurses.has(rest.nurseId)) nurses.set(rest.nurseId, { name: rest.displayName, days: new Map<string, WardCalendar['slots']>() })
     rests.set(`${rest.nurseId}:${rest.date}`, rest.kind)
   }
+  const leaves = new Map<string, string>()
+  for (const leave of calendar.leaveDays ?? []) {
+    if (!nurses.has(leave.nurseId)) nurses.set(leave.nurseId, { name: leave.displayName, days: new Map<string, WardCalendar['slots']>() })
+    leaves.set(`${leave.nurseId}:${leave.date}`, leaveCode(leave.kind))
+  }
   const unfilled = (date: string) => calendar.slots.filter(slot => slot.date === date && !slot.assignment).length
   // Rows follow the server's order (team, then the admin's order in the team); an older server sends no members, so
   // its rows stay in name order without team headers.
@@ -216,13 +233,15 @@ function WardMonthTable({ calendar, selected, onSelect, changedDates }: { calend
       </th>)}</tr></thead>
       <tbody>{rows.map(row => row.kind === 'team' ? <tr key={`team-${row.teamId ?? 'none'}`} className="team-row"><th scope="rowgroup" colSpan={dates.length + 1}>{row.team} <span className="team-row-count">{row.count}명</span></th></tr> : <tr key={row.id}>
         <th scope="row">{row.nurse.name}</th>{dates.map(date => { const id = row.id, nurse = row.nurse; return <td key={date} className={date === selected ? 'selected-column' : ''}>
-          {nurse.days.get(date)?.map(slot => <ShiftChip key={slot.slotId} code={slot.shiftCode} />) ?? (rests.has(`${id}:${date}`) ? <ShiftChip code={rests.get(`${id}:${date}`)!} /> : <Unassigned />)}
+          {nurse.days.get(date)?.map(slot => <ShiftChip key={slot.slotId} code={slot.shiftCode} />)}
+          {leaves.has(`${id}:${date}`) && <ShiftChip code={leaves.get(`${id}:${date}`)!} />}
+          {!nurse.days.has(date) && !leaves.has(`${id}:${date}`) && (rests.has(`${id}:${date}`) ? <ShiftChip code={rests.get(`${id}:${date}`)!} /> : <Unassigned />)}
         </td> })}
       </tr>)}
       <tr className="unfilled-row"><th scope="row">미충원</th>{dates.map(date => <td key={date} className={date === selected ? 'selected-column' : ''}>
         {unfilled(date) > 0 && <span className="unfilled-chip" title={`미충원 ${unfilled(date)}칸`}>{unfilled(date)}</span>}
       </td>)}</tr></tbody>
     </table>
-    <p className="notice">{grouped ? '팀별로 묶고, 팀 안에서는 관리자가 정한 순서대로 표시합니다.' : '근무나 오프가 공개된 간호사를 이름순으로 표시합니다.'} OF·SOF는 오프, –는 미배정, 마지막 줄은 사람이 없는 근무 칸(미충원) 수예요.</p>
+    <p className="notice">{grouped ? '팀별로 묶고, 팀 안에서는 관리자가 정한 순서대로 표시합니다.' : '근무나 오프가 공개된 간호사를 이름순으로 표시합니다.'} OF·SOF는 오프, VY·반차는 승인 휴가, –는 미배정, 마지막 줄은 사람이 없는 근무 칸(미충원) 수예요.</p>
   </div>
 }

@@ -95,6 +95,7 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
   const nurseCount = state.nurses.filter(n => n.eligible).length
   const setCell = (cell: Cell, code: string | null) => void store.setCell(cell.nurseId, cell.date, code)
   const setOff = (cell: Cell) => void store.setOff(cell.nurseId, cell.date)
+  const fillOff = () => void store.fillOff()
 
   return <main className="page off-page off-page-admin draft-page" onClickCapture={event => { const link = (event.target as HTMLElement).closest('a'); if (!link) return; const url = new URL(link.href); const target = url.pathname.split('/').pop() ?? ''; if (url.origin === window.location.origin && SETTINGS_PANELS.some(p => p === target)) { event.preventDefault(); openPanel(target,url.searchParams.get('view')) } }}>
     {params.get('entry') === '1' && panel ? <>{shellWard?.roles.includes('WARD_ADMIN') ? <RosterSettingsPanel key={panel} panel={panel} wardId={wardId} month={state.month} onClose={()=>setParams({month:state.month},{replace:true})} /> : shellWard ? <p role="alert">관리 권한 또는 세션이 변경됐어요.</p> : <p role="status">설정 권한을 확인하고 있어요…</p>}</> : <div className="off-main draft-main grid-main">
@@ -160,11 +161,11 @@ export function DraftRosterPage({ wardId }: { wardId: string }) {
       {showPrepare && !publishedHere && !state.publishedExists && <PendingOffRequestsCard off={off} wardId={wardId} month={state.month} disabled={locked} />}
       {publishedOnly && published.value && <RosterGrid key={`published-${state.month}`} slots={published.value.slots} base={null} nurses={state.nurses} teams={state.teams} nurseTeams={state.nurseTeams} absences={absences} restDays={published.value.restDays}
         timeZone={published.value.timeZone} month={state.month} editable={!locked && !state.conflict} busy={locked}
-        onSetCell={setCell} onSetOff={setOff} onOpenSlot={() => undefined} editHint="칸을 고치면 수정 초안이 만들어지고, 다시 확정하기 전까지 간호사에게는 지금 공개본이 보여요" />}
+        onSetCell={setCell} onSetOff={setOff} onFillOff={fillOff} onOpenSlot={() => undefined} editHint="칸을 고치면 수정 초안이 만들어지고, 다시 확정하기 전까지 간호사에게는 지금 공개본이 보여요" />}
       {publishedOnly && published.error && <p role="alert" className="error">공개 근무표를 불러오지 못했어요. 새로고침해 주세요.</p>}
       {state.roster && state.roster.value.slots.length === 0 && panel !== 'demand' && <DemandEditor key={state.roster.etag} wardId={wardId} month={state.month} roster={state.roster} teams={state.teams} disabled={locked || state.conflict} onSaved={refresh} />}
       {state.roster && state.roster.value.slots.length > 0 && <DraftContent key={`content-${state.roster.value.rosterId}`} wardId={wardId} state={state} store={store} review={reviewState} locked={locked || state.conflict} running={running}
-        off={off} base={compare && state.publishedExists ? published.value?.slots ?? null : null} absences={absences} onSetCell={setCell} onSetOff={setOff}
+        off={off} base={compare && state.publishedExists ? published.value?.slots ?? null : null} absences={absences} onSetCell={setCell} onSetOff={setOff} onFillOff={fillOff}
         genOpen={genOpen} onGenClose={() => setGenOpen(false)} />}
       {state.roster && state.roster.value.slots.length > 0 && !running && reviewState.loadedFor === `${state.roster.value.rosterId}:${state.roster.etag}` && <DetailedChecks key={`details-${state.roster.value.rosterId}`} state={reviewState} wardId={wardId} month={state.month} />}
       {confirming && state.roster && <ConfirmDialog roster={state.roster} review={review} state={reviewState} teams={state.teams} editLocked={(locked && !state.held) || state.conflict} onClose={() => setConfirmFor(null)}
@@ -289,9 +290,9 @@ function Diagnostics({ title, intro, items }: { title: string; intro?: string; i
   </li>)}</ul></details></section>
 }
 
-function DraftContent({ wardId, state, store, review, locked, running, off, base, absences, onSetCell, onSetOff, genOpen, onGenClose }: {
+function DraftContent({ wardId, state, store, review, locked, running, off, base, absences, onSetCell, onSetOff, onFillOff, genOpen, onGenClose }: {
   wardId: string; state: DraftState; store: DraftRosterStore; review: ReviewState; locked: boolean; running: boolean
-  off: DraftOffRequests; base: readonly Slot[] | null; absences: readonly GridAbsence[]; onSetCell: (cell: Cell, code: string | null) => void; onSetOff: (cell: Cell) => void
+  off: DraftOffRequests; base: readonly Slot[] | null; absences: readonly GridAbsence[]; onSetCell: (cell: Cell, code: string | null) => void; onSetOff: (cell: Cell) => void; onFillOff: () => void
   genOpen: boolean; onGenClose: () => void
 }) {
   const roster = state.roster!.value
@@ -309,7 +310,7 @@ function DraftContent({ wardId, state, store, review, locked, running, off, base
     {review.failed.includes('check') && <p role="alert" className="error draft-banner">공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요.</p>}
     {roster.needsRevalidation && <p role="status" className="notice draft-banner">근무 설정·구성원·희망 오프가 바뀌어 배치를 다시 확인해야 해요.</p>}
     <RosterGrid slots={slots} base={base} nurses={state.nurses} teams={state.teams} nurseTeams={state.nurseTeams} absences={absences} restDays={state.restDays} timeZone={roster.timeZone} month={roster.month}
-      editable={!locked} busy={locked || running} onSetCell={onSetCell} onSetOff={onSetOff} onOpenSlot={id => store.selectSlot(id)} />
+      editable={!locked} busy={locked || running} onSetCell={onSetCell} onSetOff={onSetOff} onFillOff={placed ? onFillOff : undefined} onOpenSlot={id => store.selectSlot(id)} />
     {(selected || placed || problems.length > 0) && <div className="draft-workspace grid-below" id="roster-placement">
       <div className="draft-panel">
         {selected && <SlotPanel key={selected.slotId} slot={selected} team={teamName(selected)} state={state} store={store} locked={locked} timeZone={roster.timeZone} problems={problems} />}

@@ -47,7 +47,7 @@ function absenceDates(absence: GridAbsence, timeZone: string): string[] {
  * server, which decides whether it is allowed. Coverage rows on top count placed / required per shift and date.
  * `base` is the published roster: cells that differ from it are marked, so the admin sees what re-confirming changes.
  */
-export function RosterGrid({ slots, base, nurses, teams, nurseTeams = {}, absences, restDays = [], timeZone, month, editable, busy, onSetCell, onSetOff, onOpenSlot, editHint }: {
+export function RosterGrid({ slots, base, nurses, teams, nurseTeams = {}, absences, restDays = [], timeZone, month, editable, busy, onSetCell, onSetOff, onFillOff, onOpenSlot, editHint }: {
   slots: readonly Slot[]
   base: readonly Slot[] | null
   nurses: readonly GridNurse[]
@@ -64,6 +64,8 @@ export function RosterGrid({ slots, base, nurses, teams, nurseTeams = {}, absenc
   onSetCell: (cell: Cell, code: string | null) => void
   /** States OFF for the cell; without it the grid offers no OFF pick. */
   onSetOff?: (cell: Cell) => void
+  /** Puts OF on every day of an active nurse that has no shift, rest day or annual leave (the server decides). */
+  onFillOff?: () => void
   onOpenSlot: (slotId: string) => void
   editHint?: string
 }) {
@@ -112,6 +114,11 @@ export function RosterGrid({ slots, base, nurses, teams, nurseTeams = {}, absenc
     && (team === 'all' || nurseTeam.get(n.nurseId) === team)
     && (!query.trim() || n.displayName.includes(query.trim())))
   const shown = onlyShort ? dates.filter(d => shortDates.has(d)) : dates
+  // Undecided nurse-days, e.g. in a roster made before OFF was stated: offered to be filled with OF in one go.
+  const blank = useMemo(() => nurses.filter(n => n.eligible).reduce((sum, n) => sum + dates.filter(d => {
+    const key = `${n.nurseId}|${d}`
+    return !byCell.has(key) && !rests.has(key) && leave.get(key) !== 'APPROVED_LEAVE'
+  }).length, 0), [nurses, dates, byCell, rests, leave])
   const changed = baseCell ? rows.reduce((n, r) => n + dates.filter(d => (byCell.get(`${r.nurseId}|${d}`)?.shiftCode ?? null) !== (baseCell.get(`${r.nurseId}|${d}`) ?? null)).length, 0) : 0
   const selectedNurse = selected ? nurses.find(n => n.nurseId === selected.nurseId) : null
   const selectedCode = selected ? byCell.get(`${selected.nurseId}|${selected.date}`)?.shiftCode ?? null : null
@@ -150,6 +157,7 @@ export function RosterGrid({ slots, base, nurses, teams, nurseTeams = {}, absenc
         <button type="button" className="grid-chip" aria-pressed={team === 'all'} onClick={() => setTeam('all')}>팀 전체</button>
         {teamIds.map(t => <button key={t} type="button" className="grid-chip" aria-pressed={team === t} onClick={() => setTeam(t)}>{teams[t] ?? '팀'}</button>)}
         {shortCount > 0 && <button type="button" className="grid-chip grid-chip-warn" aria-pressed={onlyShort} onClick={() => setOnlyShort(v => !v)}><span aria-hidden="true">⚠ </span>미충원 {shortCount}칸만 보기</button>}
+        {onFillOff && blank > 0 && <button type="button" className="grid-chip" disabled={!editable || busy} title="근무도 오프도 휴가도 없는 칸에 OF를 넣어요. 이미 정한 근무와 오프는 그대로예요." onClick={onFillOff}>빈 칸 {blank}개 OF로 채우기</button>}
       </div>
       <p className="roster-grid-legend" aria-hidden="true">{codes.map(c => <span key={c}><ShiftChip code={c} /></span>)}<span><ShiftChip code="OF" /> 오프</span><span><ShiftChip code="VY" /> 휴가</span><span><Unassigned /> 미배정</span>{baseCell && <span><i className="grid-changed-dot" /> 공개본과 다름</span>}</p>
     </div>

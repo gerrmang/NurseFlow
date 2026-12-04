@@ -41,9 +41,10 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
           slots.push({ ...slots[0]!, slotId: '4', shiftCode: '가상D', assignment: { nurseId: 'c', displayName: '가상 간호사', locked: false } })
         }
         return input.includes('/mine?') ? json(200, { ...common, assignments: options.empty ? [] : [{ date: `${month}-01`, shiftType: '가상N', startsAt: start, endsAt: end }],
-            restDays: options.empty ? [] : [{ date: `${month}-03`, kind: 'OF' }] })
+            restDays: options.empty ? [] : [{ date: `${month}-03`, kind: 'OF' }], leaveDays: options.empty ? [] : [{ date: `${month}-04`, kind: 'APPROVED_LEAVE' }] })
           : json(200, { ...common, staffing: { required: slots.length, assigned: slots.length - 1, unfilled: 1, hardRuleViolations: 0 }, slots: reverseSlots ? slots.reverse() : slots,
             restDays: [{ nurseId: 'a', displayName: '가상 간호사', date: `${month}-02`, kind: 'OF' }],
+            leaveDays: [{ nurseId: 'a', displayName: '가상 간호사', date: `${month}-04`, kind: 'APPROVED_LEAVE' }],
             ...(options.teams ? { members: [{ nurseId: 'c', displayName: '가상 간호사', teamId: 't-b', teamName: options.teamName ?? '가상 B팀' }, { nurseId: 'b', displayName: '가상 나', teamId: 't-b', teamName: options.teamName ?? '가상 B팀' },
               { nurseId: 'a', displayName: '가상 간호사', teamId: null, teamName: null }, { nurseId: 'd', displayName: '가상 새 간호사', teamId: null, teamName: null }] } : {}) })
       }
@@ -75,6 +76,12 @@ it('renders own night shift with ward timezone, selected date details, a stated 
   expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('오프예요. 쉬는 날이에요.')
   await userEvent.setup().click(screen.getByRole('button', { name: `${month}-02 보기` }))
   expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('미배정이에요.')
+  // Approved leave shows as VY, not as an unassigned day.
+  const leaveDay = screen.getByRole('button', { name: `${month}-04 보기` })
+  expect(leaveDay).toHaveTextContent('VY'); expect(within(leaveDay).queryByLabelText('미배정')).toBeNull()
+  await userEvent.setup().click(leaveDay)
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('승인된 휴가(VY)예요.')
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).not.toHaveTextContent('미배정')
 })
 it('renders full roster for admin including unfilled slots and supports date selection', async () => {
   const app = setup({ admin: true }); const user = userEvent.setup()
@@ -96,6 +103,9 @@ it('renders full roster for admin including unfilled slots and supports date sel
   const row = within(screen.getByRole('table')).getByRole('rowheader', { name: '가상 간호사' }).parentElement!
   const cells = within(row).getAllByRole('cell')
   expect(cells[0]).toHaveTextContent('가상N'); expect(cells[1]).toHaveTextContent('OF'); expect(within(cells[2]!).getByLabelText('미배정')).toBeInTheDocument()
+  expect(cells[3]).toHaveTextContent('VY'); expect(within(cells[3]!).queryByLabelText('미배정')).toBeNull()
+  await user.click(screen.getByRole('button', { name: `${month}-04 보기` }))
+  expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByLabelText('이날 휴가')).toHaveTextContent('휴가 1명')
   const unfilledRow = within(screen.getByRole('table')).getByRole('rowheader', { name: '미충원' }).parentElement!
   expect(within(unfilledRow).getAllByRole('cell')[0]).toHaveTextContent('1')
   expect(app.requests.every(request => !request.includes('/mine?'))).toBe(true)
@@ -126,6 +136,9 @@ it('groups the ward table by team in the order the server gives', async () => {
   const heads = within(screen.getByRole('table')).getAllByRole('rowheader').map(row => row.textContent).filter(text => text !== '미충원')
   // The admin's order inside the team wins over the name; a nurse with nothing published yet still gets a row.
   expect(heads).toEqual(['가상 B팀 2명', '가상 간호사', '가상 나', '팀 없음 2명', '가상 간호사', '가상 새 간호사'])
+  const sameNameRows = within(screen.getByRole('table')).getAllByRole('rowheader', { name: '가상 간호사' })
+  const ownRow = sameNameRows.at(-1)!.parentElement!
+  expect(within(ownRow).getAllByRole('cell')[3]).toHaveTextContent('VY')
   expect(screen.getByText(/팀별로 묶고, 팀 안에서는 관리자가 정한 순서대로/)).toBeInTheDocument()
 })
 it('keeps a real team named 팀 없음 separate from nurses without a team', async () => {

@@ -53,3 +53,18 @@ it('changes the selected cell with a key, shows coverage and marks cells that di
   fireEvent.click(screen.getByRole('button', { name: '가상 A팀' }))
   expect(screen.queryByRole('rowheader', { name: /가상 둘/ })).toBeNull()
 })
+
+it('offers to fill undecided days with OF, not counting shifts, rest days or annual leave', () => {
+  const onFillOff = vi.fn()
+  const props = { slots: SLOTS, base: null, nurses: NURSES, teams: {}, timeZone: 'Asia/Seoul', month: '2027-01', busy: false, onSetCell: vi.fn(), onOpenSlot: vi.fn(),
+    absences: [{ nurseId: 'n-2', kind: 'APPROVED_LEAVE' as const, startsAt: '2027-01-01T15:00:00Z', endsAt: '2027-01-02T15:00:00Z' }],
+    restDays: [{ nurseId: 'n-1', date: '2027-01-03', kind: 'OF' as const }] }
+  const { rerender } = render(<RosterGrid {...props} editable onFillOff={onFillOff} />)
+  // 31 days × 2 nurses, less n-1's shift and OF and n-2's leave day.
+  fireEvent.click(screen.getByRole('button', { name: '빈 칸 59개 OF로 채우기' }))
+  expect(onFillOff).toHaveBeenCalledTimes(1)
+  rerender(<RosterGrid {...props} editable={false} onFillOff={onFillOff} />)
+  expect(screen.getByRole('button', { name: '빈 칸 59개 OF로 채우기' })).toBeDisabled()
+  rerender(<RosterGrid {...props} editable />)
+  expect(screen.queryByRole('button', { name: /OF로 채우기/ })).toBeNull()
+})
