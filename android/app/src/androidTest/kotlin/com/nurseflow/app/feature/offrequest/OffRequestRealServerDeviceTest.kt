@@ -71,6 +71,10 @@ class OffRequestRealServerDeviceTest {
         container.session.loginWithKakao(token("member"), "fictional-nonce")
         app.useContainer(container)
         fun waitText(text: String) { rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty() } }
+        fun openRequestsTab() {
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag("tab-REQUESTS").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("tab-REQUESTS").performClick()
+        }
         fun waitListText(text: String) {
             rule.waitUntil(15_000) {
                 try {
@@ -90,8 +94,7 @@ class OffRequestRealServerDeviceTest {
         }
         try {
             ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
-                waitText("희망 오프")
-                rule.onNodeWithText("희망 오프", substring = false).performScrollTo().performClick()
+                openRequestsTab()
                 waitText("내 희망 오프")
                 // Two months ahead is safely before its prior-month deadline.
                 repeat(2) { rule.onNodeWithText("다음 달 ›").performScrollTo().performClick(); rule.waitForIdle() }
@@ -99,19 +102,17 @@ class OffRequestRealServerDeviceTest {
                 waitText("${month.year}년 ${month.monthValue}월")
                 rule.waitUntil(10_000) { rule.onAllNodes(hasText("10", substring = false) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithText("10", substring = false).performScrollTo().performClick()
-                rule.onNode(hasText("신청", substring = false) and hasClickAction()).performScrollTo().performClick()
+                rule.onNode(hasText("신청", substring = false) and hasClickAction() and !hasTestTag("tab-REQUESTS")).performScrollTo().performClick()
                 rule.onNodeWithText("제출", substring = false).performClick()
                 waitListText("${month.atDay(10)} · 신청")
                 scenario.recreate()
                 waitListText("${month.atDay(10)} · 신청")
-                waitListText("‹ 병동 목록")
-                rule.onNodeWithText("‹ 병동 목록").performClick()
-                rule.onNodeWithText("로그아웃", substring = false).performClick()
+                rule.onNodeWithTag("tab-MORE").performClick()
+                rule.onNodeWithText("로그아웃", substring = false).performScrollTo().performClick()
                 waitText("카카오 로그인")
                 assertEquals(SessionState.SignedOut, container.session.state.value)
                 container.session.loginWithKakao(token("admin"), "fictional-nonce")
-                waitText("희망 오프")
-                rule.onNodeWithText("희망 오프", substring = false).performScrollTo().performClick()
+                openRequestsTab()
                 waitText("관리자 취합·판단")
                 repeat(2) { rule.onNodeWithText("다음 달 ›").performScrollTo().performClick(); rule.waitForIdle() }
                 waitListText("${month.atDay(10)} · 신청")
@@ -119,12 +120,11 @@ class OffRequestRealServerDeviceTest {
                 rule.onNode(hasText("확정", substring = false) and hasAnyAncestor(isDialog())).performClick()
                 waitListText("${month.atDay(10)} · 확정")
                 proof("b8a-admin-confirmed.png")
-                waitListText("‹ 병동 목록")
-                rule.onNodeWithText("‹ 병동 목록").performClick()
-                rule.onNodeWithText("로그아웃", substring = false).performClick()
+                rule.onNodeWithTag("tab-MORE").performClick()
+                rule.onNodeWithText("로그아웃", substring = false).performScrollTo().performClick()
                 waitText("카카오 로그인")
                 container.session.loginWithKakao(token("member"), "fictional-nonce")
-                waitText("희망 오프"); rule.onNodeWithText("희망 오프", substring = false).performScrollTo().performClick()
+                openRequestsTab()
                 waitText("내 희망 오프")
                 repeat(2) { rule.onNodeWithText("다음 달 ›").performScrollTo().performClick(); rule.waitForIdle() }
                 waitListText("${month.atDay(10)} · 확정")

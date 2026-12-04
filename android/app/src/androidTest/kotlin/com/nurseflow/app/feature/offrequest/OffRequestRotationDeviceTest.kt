@@ -97,8 +97,8 @@ class OffRequestRotationDeviceTest {
                 ActivityScenario.launch<MainActivity>(Intent(instrumentation.targetContext, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
                     try {
-                        waitText("희망 오프")
-                        rule.onNodeWithText("희망 오프").performScrollTo().performClick()
+                        rule.waitUntil(10_000) { rule.onAllNodesWithTag("tab-REQUESTS").fetchSemanticsNodes().isNotEmpty() }
+                        rule.onNodeWithTag("tab-REQUESTS").performClick()
                         waitText(if (admin) "관리자 취합·판단" else "내 희망 오프")
                         if (admin) {
                             waitText("월 본인 신청 한도 4일 · 관리자 대리 입력은 한도에서 제외돼요.")
@@ -108,7 +108,7 @@ class OffRequestRotationDeviceTest {
                         } else {
                             rule.waitUntil(10_000) { rule.onAllNodes(hasText("10", substring = false) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                             rule.onNodeWithText("10", substring = false).performScrollTo().performClick()
-                            rule.onNode(hasText("신청", substring = false) and hasClickAction()).performScrollTo().performClick()
+                            rule.onNode(hasText("신청", substring = false) and hasClickAction() and !hasTestTag("tab-REQUESTS")).performScrollTo().performClick()
                             rule.onNodeWithText("제출", substring = false).performClick()
                         }
                         assertTrue("POST must reach server before recreation", entered.await(5, TimeUnit.SECONDS))

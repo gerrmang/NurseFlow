@@ -1,0 +1,240 @@
+package com.nurseflow.app.core.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nurseflow.app.ui.theme.NurseFlowColors as C
+
+/*
+ * Shared building blocks of the redesigned screens: the same parts the web uses after its redesign (card, badge,
+ * shift chip, hero, list row, line icons), so a screen reads the same on both clients.
+ */
+
+/** Line icons drawn from the web's SVG paths (web/src/ui/WardNav.tsx), 24×24, stroke 1.8. */
+object NfIcons {
+    private fun line(name: String, vararg paths: String): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        paths.forEach { d ->
+            addPath(addPathNodes(d), fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+        }
+    }.build()
+    val home = line("home", "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z")
+    val roster = line("roster", "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 10h16M8 2v4M16 2v4")
+    val requests = line("requests", "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 2v4M16 2v4M9 14l2 2 4-4")
+    val members = line("members", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.6")
+    val settings = line("settings", "M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6")
+    val more = line("more", "M4 6h16M4 12h16M4 18h16")
+    val chevron = line("chevron", "M9 6l6 6-6 6")
+    val back = line("back", "M15 6l-6 6 6 6")
+    val logout = line("logout", "M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3")
+    val swap = line("swap", "M7 4v16M7 4 4 7M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3")
+    val invite = line("invite", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M19 8v6M16 11h6")
+    val clock = line("clock", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2")
+    val check = line("check", "M5 12l4 4 10-10")
+}
+
+@Composable
+fun NfIcon(icon: ImageVector, tint: Color, size: Dp = 24.dp, description: String? = null) {
+    Image(rememberVectorPainter(icon), description, Modifier.size(size), colorFilter = ColorFilter.tint(tint))
+}
+
+/** White card with the web's soft border and shadow. */
+@Composable
+fun NfCard(modifier: Modifier = Modifier, padding: Dp = 18.dp, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .shadow(2.dp, shape, ambientColor = Color(0x14161833), spotColor = Color(0x14161833))
+            .clip(shape)
+            .background(C.surface)
+            .border(1.dp, C.border, shape)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(padding),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun NfSectionTitle(text: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = C.text, modifier = Modifier.weight(1f).semantics { heading() })
+        trailing?.invoke()
+    }
+}
+
+enum class Tone(val bg: Color, val fg: Color) {
+    Brand(C.brandSoft, C.brandDeep), Success(C.successSoft, C.success), Warning(C.warningSoft, C.warning),
+    Danger(C.dangerSoft, C.danger), Muted(C.subtle, C.secondary), Info(C.infoSoft, C.info),
+}
+
+@Composable
+fun NfBadge(text: String, tone: Tone = Tone.Brand, modifier: Modifier = Modifier) {
+    Text(
+        text, modifier.clip(RoundedCornerShape(999.dp)).background(tone.bg).padding(horizontal = 10.dp, vertical = 3.dp),
+        color = tone.fg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1,
+    )
+}
+
+/** Colours of a shift or rest code, as web ShiftChip; unknown codes keep a neutral look. */
+fun shiftColors(code: String): Pair<Color, Color> = when (code.uppercase()) {
+    "D" -> C.dayBg to C.dayFg
+    "E" -> C.eveningBg to C.eveningFg
+    "N" -> C.nightBg to C.nightFg
+    "OF", "O", "OFF" -> C.offBg to C.offFg
+    "SOF" -> C.sofBg to C.sofFg
+    "VY", "AM", "PM" -> C.leaveBg to C.leaveFg
+    else -> C.subtle to C.secondary
+}
+
+@Composable
+fun ShiftChip(code: String, modifier: Modifier = Modifier, size: Dp = 28.dp) {
+    val (bg, fg) = shiftColors(code)
+    Box(
+        modifier.defaultMinSize(size, size).clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(code, color = fg, fontWeight = FontWeight.Bold, fontSize = if (size >= 28.dp) 13.sp else 11.sp, maxLines = 1) }
+}
+
+@Composable
+fun NfPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean = false) {
+    Button(
+        onClick, modifier.heightIn(min = 48.dp), enabled = enabled && !loading, shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = C.brand, contentColor = Color.White),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+        else Text(text, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable
+fun NfSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    OutlinedButton(
+        onClick, modifier.heightIn(min = 48.dp), enabled = enabled, shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, C.borderStrong),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = C.surface, contentColor = C.text),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+    ) { Text(text, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+}
+
+/** Gradient summary block at the top of a home (web .home-hero). */
+@Composable
+fun NfHero(caption: String, title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier.fillMaxWidth().shadow(6.dp, shape, ambientColor = C.brand, spotColor = C.brand).clip(shape).background(C.heroBrush).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(caption, color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.bodyMedium)
+        Text(title, color = Color.White, style = MaterialTheme.typography.headlineMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+    }
+}
+
+/** A white button on the hero for the first action, translucent outlined for the others. */
+@Composable
+fun HeroButton(text: String, onClick: () -> Unit, primary: Boolean, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier.heightIn(min = 44.dp).clip(shape)
+            .background(if (primary) Color.White else Color.White.copy(alpha = 0.12f))
+            .border(1.dp, Color.White.copy(alpha = if (primary) 1f else 0.35f), shape)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = if (primary) C.brandDeep else Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1) }
+}
+
+/** A tappable row with an optional count and a chevron (web .todo-list). */
+@Composable
+fun NfListRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, count: Int? = null, detail: String? = null, icon: ImageVector? = null) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (icon != null) NfIcon(icon, C.secondary, 22.dp)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = C.text)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = C.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (count != null) {
+            Box(
+                Modifier.defaultMinSize(28.dp, 24.dp).clip(RoundedCornerShape(999.dp)).background(if (count > 0) C.brandSoft else C.subtle).padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("$count", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (count > 0) C.brandDeep else C.secondary) }
+        }
+        NfIcon(NfIcons.chevron, C.muted, 18.dp)
+    }
+}
+
+@Composable
+fun NfDivider() = HorizontalDivider(color = C.border, thickness = 1.dp)
+
+/** Round initial of a person or ward. */
+@Composable
+fun NfAvatar(text: String, size: Dp = 36.dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(size).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(C.brandBright, C.violet))),
+        contentAlignment = Alignment.Center,
+    ) { Text(text.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.42f).sp) }
+}
+
+/** Screen header for pages opened from a tab: back arrow, title and optional caption. */
+@Composable
+fun NfPageHeader(title: String, onBack: (() -> Unit)?, caption: String? = null, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().background(C.surface).padding(start = if (onBack != null) 4.dp else 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "뒤로" }, contentAlignment = Alignment.Center) {
+                NfIcon(NfIcons.back, C.text, 22.dp)
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            if (caption != null) Text(caption, style = MaterialTheme.typography.bodySmall, color = C.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.titleLarge, color = C.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+        }
+        trailing?.invoke()
+    }
+    NfDivider()
+}
+
+@Composable
+fun NfLoading(text: String = "불러오고 있어요…") {
+    Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(20.dp), color = C.brand, strokeWidth = 2.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = C.secondary, style = MaterialTheme.typography.bodyMedium)
+    }
+}

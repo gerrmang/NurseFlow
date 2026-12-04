@@ -55,6 +55,7 @@ class InvitationJoinDeviceTest {
 
             // ── Admin: issue a member invitation linked to the unregistered nurse record, then reissue it ──
             login(container, "admin")
+            click("더보기")
             click("초대 관리")
             waitText("$ward 초대 관리")
             waitText("가상 미가입 간호사 · 초대 없음")
@@ -75,7 +76,7 @@ class InvitationJoinDeviceTest {
 
             // ── Nurse: revoked link, then join with the reissued link ──
             login(container, "nurse")
-            waitText("아직 소속된 병동이 없어요.")
+            waitText("아직 소속된 병동이 없어요")
             open(revokedByReissue)
             waitText(InviteFailure.REVOKED.message)
             click("닫기")
@@ -85,8 +86,9 @@ class InvitationJoinDeviceTest {
             waitText("초대 역할: 간호사")
             typeMonth("2020-03")
             click("가입하기")
-            waitText("아직 확정된 근무표가 없습니다")
-            click("‹ 병동 목록")
+            waitText("이번 달 근무표가 아직 공개되지 않았어요.")
+            click("더보기")
+            click("병동 바꾸기")
             waitText(ward)
             assertEquals(listOf(InvitationRoles.MEMBER), container.api.wards().items.single().roles)
             open(memberLink) // single use
@@ -96,6 +98,7 @@ class InvitationJoinDeviceTest {
 
             // ── Admin: list reflects the join; issue an admin invitation; revoke and expire others ──
             login(container, "admin")
+            click("더보기")
             click("초대 관리")
             waitText("가상 미가입 간호사 · 가입됨")
             waitText("가입 완료 · 간호사", substring = true)
@@ -138,8 +141,8 @@ class InvitationJoinDeviceTest {
             login(container, "admin2")
             waitText("초대 역할: 관리자")
             click("가입하기")
-            waitText("본인 근무표에 연결된 간호사 정보가 없습니다.")
-            click("‹ 병동 목록")
+            waitText("할 일")
+            click("더보기")
             waitText("초대 관리")
             assertEquals(listOf(InvitationRoles.ADMIN), container.api.wards().items.single().roles)
             logout(container)
