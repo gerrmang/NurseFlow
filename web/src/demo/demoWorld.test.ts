@@ -62,7 +62,7 @@ describe('demo world', () => {
 
   it('reflects Night-dedicated terms, a higher demand and support in the next auto-assign', () => {
     const { generateNow, call, ward, rosterId, staff } = world()
-    const a5 = staff.find(n => n.displayName.endsWith('A5'))!, b6 = staff.find(n => n.displayName.endsWith('B6'))!
+    const a5 = staff.find(n => n.displayName === '정하은')!, b6 = staff.find(n => n.displayName === '신예은')!
     for (const n of [a5, b6]) call('POST', `${ward}/night-dedicated-terms`, { nurseId: n.nurseId, startMonth: '2027-01', endMonth: null })
     let roster = generateNow()
     expect(roster.staffing.hardRuleViolations).toBe(0)
@@ -80,7 +80,7 @@ describe('demo world', () => {
     const saved = call('PUT', `/rosters/${rosterId}/demand-plan`, { plan, releaseSlotIds: [] })
     expect(saved.status).toBe(200)
     expect((call('GET', `/rosters/${rosterId}`).body as Json).staffing.required).toBe(558 + 31)
-    call('POST', `${ward}/support-allowances`, { nurseId: staff.find(n => n.displayName.endsWith('C8'))!.nurseId, teamId: b6.team.teamId, startDate: '2027-01-01', endDate: '2027-01-31', shiftTypeIds: [] })
+    call('POST', `${ward}/support-allowances`, { nurseId: staff.find(n => n.displayName === '양시은')!.nurseId, teamId: b6.team.teamId, startDate: '2027-01-01', endDate: '2027-01-31', shiftTypeIds: [] })
     roster = generateNow()
     expect(roster.staffing.hardRuleViolations).toBe(0)
   })

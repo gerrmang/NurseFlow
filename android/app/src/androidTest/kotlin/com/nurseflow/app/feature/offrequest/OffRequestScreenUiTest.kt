@@ -59,7 +59,7 @@ class OffRequestScreenUiTest {
     }
     @Test fun selfSubmissionRequiresConfirmationThenShowsHistoryAndWithdrawal() {
         show(); rule.onNodeWithText("10", substring = false).performScrollTo().performClick()
-        rule.onNodeWithText("신청", substring = false).performScrollTo().performClick()
+        rule.onNode(hasText("희망 오프 제출", substring = false) and hasClickAction()).performScrollTo().performClick()
         rule.runOnIdle { assertEquals(0, writes) }
         rule.onNodeWithText("제출", substring = false).performClick()
         scrollToText("2026-12-10 · 신청")
@@ -72,12 +72,12 @@ class OffRequestScreenUiTest {
     }
     @Test fun lateRequestIsExplicitExceptionWithNoSelfWithdrawal() {
         deadline = "2000-01-01T00:00:00Z"; show()
-        rule.onNodeWithText("마감 후 예외 접수 중", substring = true).assertExists()
+        rule.onNodeWithText("마감 후 접수 중", substring = true).assertExists()
         rule.onNodeWithText("11", substring = false).performScrollTo().performClick()
-        rule.onNode(hasText("예외 요청 제출", substring = false) and hasClickAction()).performScrollTo().performClick()
+        rule.onNode(hasText("희망 오프 제출", substring = false) and hasClickAction()).performScrollTo().performClick()
         rule.onNodeWithText("제출", substring = false).performClick()
         scrollToText("2026-12-11 · 신청")
-        rule.onNodeWithText("본인 신청 · 마감 후 예외").assertExists()
+        rule.onNodeWithText("본인 신청 · 마감 후 신청").assertExists()
         rule.onNodeWithText("철회", substring = false).assertDoesNotExist()
     }
     @Test fun adminCanEnterConfirmAndWithdrawEvenWithZeroOwnLimit() {

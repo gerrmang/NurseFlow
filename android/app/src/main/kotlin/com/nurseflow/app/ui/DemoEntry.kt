@@ -59,7 +59,7 @@ fun DemoLoginButtons(onDemo: (admin: Boolean) -> Unit) {
             style = MaterialTheme.typography.bodySmall, color = NurseFlowColors.secondary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NfSecondaryButton("병동 관리자", { onDemo(true) }, Modifier.weight(1f))
-            NfSecondaryButton("간호사 A2", { onDemo(false) }, Modifier.weight(1f))
+            NfSecondaryButton("간호사 이하늘", { onDemo(false) }, Modifier.weight(1f))
         }
     }
 }
