@@ -32,6 +32,7 @@ class AppContainer(
     fun offRequestApi() = ApiFactory.offRequestApi(apiBaseUrl, session, responder)
     fun scheduleSettingsApi() = ApiFactory.scheduleSettingsApi(apiBaseUrl, session, responder)
     fun holidaySettingsApi() = ApiFactory.holidaySettingsApi(apiBaseUrl, session, responder)
+    fun ruleSettingsApi() = ApiFactory.ruleSettingsApi(apiBaseUrl, session, responder)
     fun draftRosterApi() = ApiFactory.draftRosterApi(apiBaseUrl, session, responder)
     fun revisionApi() = ApiFactory.revisionApi(apiBaseUrl, session, responder)
     /** Invitation link being handled; memory only, never persisted. */

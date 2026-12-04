@@ -77,7 +77,9 @@ class DemoWorld private constructor(
     private val offLists = mutableMapOf<String, MutableList<DemoOffRequest>>()
     private val patterns = mutableMapOf<String, String>()
     private val staff: List<JsonObject> = staffBody["items"].arr().mapNotNull { it.o() }
-    private val dedicatedTerms: List<JsonObject> = read("$W/night-dedicated-terms?includeCancelled=false")?.get("items").arr().mapNotNull { it.o() }
+    private val dedicatedTerms: MutableList<JsonObject> = (read("$W/night-dedicated-terms?includeCancelled=true") ?: read("$W/night-dedicated-terms?includeCancelled=false"))
+        ?.get("items").arr().mapNotNull { it.o() }.toMutableList()
+    private val allowances: MutableList<JsonObject> = read("$W/support-allowances")?.get("items").arr().mapNotNull { it.o() }.toMutableList()
 
     init {
         for ((path, entry) in admin) {
@@ -450,6 +452,10 @@ class DemoWorld private constructor(
                 path == "$W/off-requests" && month != null -> offList(role, month)?.let { return ok(it) }
                 path == "$W/off-requests/policy" && isAdmin -> return ok(withRevision(offPolicy), policyTag())
                 path == "$W/night-policy" && isAdmin -> return ok(withRevision(nightPolicy), policyTag())
+                path == "$W/night-dedicated-terms" && isAdmin -> return ok(buildJsonObject {
+                    put("items", JsonArray(dedicatedTerms.filter { query["includeCancelled"] == "true" || it.str("status") != "CANCELLED" }))
+                })
+                path == "$W/support-allowances" && isAdmin -> return ok(buildJsonObject { put("items", JsonArray(allowances.filter { it.str("status") == "ACTIVE" })) })
                 path == "$W/consecutive-work-policy" && isAdmin ->
                     return ok(buildJsonObject { put("maxConsecutiveWorkDays", maxConsecutive); put("policyRevision", policyRevision) }, policyTag())
                 patternOf(path) != null && isAdmin -> return ok(buildJsonObject { put("workPattern", patterns[patternOf(path)] ?: "GENERAL") })
@@ -542,6 +548,17 @@ class DemoWorld private constructor(
             maxConsecutive = value; policyRevision++
             return ok(buildJsonObject { put("maxConsecutiveWorkDays", value); put("policyRevision", policyRevision) }, policyTag())
         }
+        if (path == "$W/night-dedicated-terms" && method == "POST") return createTerm(input)
+        Regex("^${Regex.escape(W)}/night-dedicated-terms/([^/]+)/end$").find(path)?.let { m -> if (method == "POST") return endTerm(m.groupValues[1], input) }
+        if (path == "$W/support-allowances" && method == "POST") return createAllowance(input)
+        Regex("^${Regex.escape(W)}/support-allowances/([^/]+)/revoke$").find(path)?.let { m ->
+            if (method == "POST") {
+                val i = allowances.indexOfFirst { it.str("allowanceId") == m.groupValues[1] }
+                if (i < 0) return fail(404, "SUPPORT_ALLOWANCE_NOT_FOUND")
+                allowances[i] = JsonObject(allowances[i] + mapOf("status" to JsonPrimitive("REVOKED"), "revokedAt" to JsonPrimitive(now())))
+                return ok(allowances[i])
+            }
+        }
         if (path == "$W/off-requests/policy" && method == "PUT") { policyRevision++; offPolicy = JsonObject(offPolicy + input); return ok(withRevision(offPolicy), policyTag()) }
         patternOf(path)?.let { id ->
             if (method == "PUT") {
@@ -552,6 +569,50 @@ class DemoWorld private constructor(
             }
         }
         return null
+    }
+
+    private fun months(from: String, to: String) = java.time.temporal.ChronoUnit.MONTHS.between(java.time.YearMonth.parse(from), java.time.YearMonth.parse(to)) + 1
+    private fun createTerm(input: JsonObject): DemoReply {
+        val nurseId = input.str("nurseId") ?: return fail(400, "INVALID_REQUEST")
+        val start = input.str("startMonth")?.takeIf { Regex("^\\d{4}-\\d{2}$").matches(it) } ?: return fail(400, "INVALID_NIGHT_DEDICATED_TERM")
+        val end = input.str("endMonth") ?: java.time.YearMonth.parse(start).plusMonths((nightPolicy.int("dedicatedRotationMonths") ?: 1) - 1L).toString()
+        if (!Regex("^\\d{4}-\\d{2}$").matches(end) || months(start, end) !in 1..12) return fail(400, "INVALID_NIGHT_DEDICATED_TERM")
+        if (nurses()[nurseId] == null) return fail(404, "NURSE_NOT_FOUND")
+        val live = dedicatedTerms.filter { it.str("nurseId") == nurseId && it.str("status") != "CANCELLED" }
+        live.firstOrNull { it.str("startMonth") == start && it.str("plannedEndMonth") == end }?.let { return ok(it) }
+        if (live.any { (it.str("startMonth") ?: "") <= end && start <= (it.str("endMonth") ?: "") }) return fail(409, "NIGHT_DEDICATED_TERM_OVERLAP")
+        val term = buildJsonObject {
+            put("termId", uuid()); put("nurseId", nurseId); put("startMonth", start); put("plannedEndMonth", end); put("endMonth", end)
+            put("status", "ACTIVE"); put("createdAt", now()); put("endedAt", JsonNull)
+        }
+        dedicatedTerms += term
+        return ok(term)
+    }
+    private fun endTerm(termId: String, input: JsonObject): DemoReply {
+        val i = dedicatedTerms.indexOfFirst { it.str("termId") == termId }
+        if (i < 0) return fail(404, "NIGHT_DEDICATED_TERM_NOT_FOUND")
+        val term = dedicatedTerms[i]
+        val last = input.str("lastMonth") ?: return fail(400, "INVALID_NIGHT_DEDICATED_TERM")
+        val start = term.str("startMonth")!!; val end = term.str("endMonth")!!
+        if (last == end) return ok(term)
+        if (!Regex("^\\d{4}-\\d{2}$").matches(last) || last > end || last < java.time.YearMonth.parse(start).minusMonths(1).toString()) return fail(400, "INVALID_NIGHT_DEDICATED_TERM")
+        val status = if (last < start) "CANCELLED" else "SHORTENED"
+        dedicatedTerms[i] = JsonObject(term + mapOf("endMonth" to JsonPrimitive(last), "status" to JsonPrimitive(status), "endedAt" to JsonPrimitive(now())))
+        return ok(dedicatedTerms[i])
+    }
+    private fun createAllowance(input: JsonObject): DemoReply {
+        val nurse = nurses()[input.str("nurseId") ?: ""] ?: return fail(404, "NURSE_NOT_FOUND")
+        val teamId = input.str("teamId") ?: return fail(400, "INVALID_SUPPORT_ALLOWANCE")
+        val start = input.str("startDate") ?: ""; val end = input.str("endDate") ?: ""
+        val valid = runCatching { java.time.LocalDate.parse(start) to java.time.LocalDate.parse(end) }.getOrNull()
+        if (valid == null || valid.second < valid.first || java.time.temporal.ChronoUnit.DAYS.between(valid.first, valid.second) > 365 || nurse.teamId == teamId)
+            return fail(400, "INVALID_SUPPORT_ALLOWANCE")
+        val allowance = buildJsonObject {
+            put("allowanceId", uuid()); put("nurseId", nurse.nurseId); put("teamId", teamId); put("startDate", start); put("endDate", end)
+            put("shiftTypeIds", input["shiftTypeIds"] ?: JsonArray(emptyList())); put("status", "ACTIVE"); put("createdAt", now())
+        }
+        allowances += allowance
+        return ok(allowance)
     }
 
     private fun patternOf(path: String): String? = Regex("^${Regex.escape(W)}/staff/([^/]+)/work-pattern$").find(path)?.groupValues?.get(1)

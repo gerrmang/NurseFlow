@@ -15,7 +15,7 @@ import com.nurseflow.app.ui.theme.NurseFlowColors as C
 
 /**
  * 더보기 (web: settings under "더보기" on mobile). UseCase: switch ward, open the admin-only setup pages
- * (invitations, work settings, holidays and target hours), and log out.
+ * (invitations, work settings, rules and Night, holidays and target hours), and log out.
  */
 @Composable
 fun WardMoreScreen(
@@ -26,6 +26,7 @@ fun WardMoreScreen(
     onInvitations: () -> Unit,
     onScheduleSettings: () -> Unit,
     onHolidaySettings: () -> Unit,
+    onRuleSettings: () -> Unit,
     onPasteInvitation: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -50,7 +51,9 @@ fun WardMoreScreen(
             NfCard(padding = 8.dp) {
                 NfListRow("초대 관리", onInvitations, icon = NfIcons.invite)
                 NfDivider()
-                NfListRow("근무 설정", onScheduleSettings, detail = "근무 유형·인원·Night 규칙", icon = NfIcons.settings)
+                NfListRow("근무 설정", onScheduleSettings, detail = "근무 유형·필요 인원·승인 부재", icon = NfIcons.settings)
+                NfDivider()
+                NfListRow("근무 규칙·Night", onRuleSettings, detail = "연속근무·Night 전담·팀 간 지원", icon = NfIcons.settings)
                 NfDivider()
                 NfListRow("휴일·목표시간", onHolidaySettings, icon = NfIcons.clock)
             }
