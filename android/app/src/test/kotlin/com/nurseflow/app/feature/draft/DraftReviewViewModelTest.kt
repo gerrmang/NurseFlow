@@ -123,12 +123,23 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
     override suspend fun assign(roster: String, slot: String, etag: String, key: String, body: AssignInput): Response<DraftRoster> {
         writes += Triple("assign", etag, key); before("assign"); stale(etag)
         blocked[body.nurseId]?.let { throw error(422, "RULE_VIOLATION", it) }
+        body.moveFromSlotId?.let { from -> val j = slots.indexOfFirst { it.slotId == from }; slots[j] = slots[j].copy(status = "UNFILLED", assignment = null) }
         val i = slots.indexOfFirst { it.slotId == slot }
         slots[i] = slots[i].copy(status = "FILLED", assignment = SlotAssignmentDto(body.nurseId, nurses.first { it.nurseId == body.nurseId }.displayName, body.locked))
         revision++
         after("assign")
         return Response.success(snapshot(), Headers.headersOf("ETag", etag()))
     }
+    var rests = mutableListOf<DraftRestDay>()
+    var absences = listOf(DraftAbsence("a-1", "n-2", "APPROVED_LEAVE", "${month}-02T15:00:00Z", "${month}-03T15:00:00Z"))
+    override suspend fun restDays(roster: String): Response<DraftRestDays> { before("rests"); return Response.success(DraftRestDays(rests.toList()), Headers.headersOf("ETag", etag())) }
+    override suspend fun saveRestDays(roster: String, etag: String, body: DraftRestDaysInput): Response<DraftRestDays> {
+        writes += Triple("saveRestDays", etag, null); stale(etag)
+        rests = body.items.map { DraftRestDay(it.nurseId, it.date, it.kind) }.toMutableList()
+        revision++
+        return Response.success(DraftRestDays(rests.toList()), Headers.headersOf("ETag", etag()))
+    }
+    override suspend fun absences(roster: String) = DraftAbsences(absences)
     override suspend fun unassign(roster: String, slot: String, etag: String): Response<Unit> {
         writes += Triple("unassign", etag, null); stale(etag)
         val i = slots.indexOfFirst { it.slotId == slot }
@@ -292,6 +303,44 @@ class DraftReviewViewModelTest {
         assertNull(api.slots[0].assignment)
         assertEquals(listOf("\"roster-r-1-r1\"", "\"roster-r-1-r2\"", "\"roster-r-1-r3\""), api.writes.map { it.second })
         assertNotNull(api.writes[0].third)
+    }
+
+    @Test fun gridCellEditsMoveStateOffAndClearThroughTheServer() {
+        val (api, model) = setup()
+        val day1 = "${api.month}-01"; val day2 = "${api.month}-02"
+        assertEquals(emptyList<DraftRestDay>(), model.s.restDays)
+        // n-2's approved leave on the 3rd (Seoul) shows as VY in the grid.
+        assertEquals("VY", RosterGridModel.cell(model.s.roster!!.slots, model.s.restDays!!, RosterGridModel.leave(model.s.absences!!, "Asia/Seoul"), "n-2", "${api.month}-03"))
+        // A shift: placed on an empty slot of that code, locked as a manual edit.
+        model.setCell("n-1", day1, "D")
+        assertEquals("n-1", api.slots[0].assignment?.nurseId); assertTrue(api.slots[0].assignment!!.locked)
+        // OFF releases the shift (the slot stays unfilled) and saves an OF.
+        model.setOff("n-1", day1)
+        assertNull(api.slots[0].assignment)
+        assertEquals(listOf(DraftRestDay("n-1", day1, "OF")), model.s.restDays)
+        assertEquals(listOf("assign", "unassign", "saveRestDays"), api.writes.map { it.first })
+        // A shift on a stated OFF lifts the OF first, then places.
+        model.setCell("n-1", day1, "D")
+        assertEquals(listOf("saveRestDays", "assign"), api.writes.takeLast(2).map { it.first })
+        assertTrue(model.s.restDays!!.isEmpty()); assertEquals("n-1", api.slots[0].assignment?.nurseId)
+        // Clearing the cell releases the shift and leaves the day unassigned.
+        model.setCell("n-1", day1, null)
+        assertNull(api.slots[0].assignment)
+        // No empty slot of that code: nothing is sent and the admin is told why.
+        api.slots[1] = api.slots[1].copy(status = "FILLED", assignment = SlotAssignmentDto("n-2", "가상 간호사 둘", false)); api.revision++
+        model.reload(); val before = api.writes.size
+        model.setCell("n-1", day2, "D")
+        assertEquals(before, api.writes.size)
+        assertTrue(model.s.notice!!.contains("빈 칸이 없어요"))
+    }
+
+    @Test fun gridIsHiddenWhenRestDaysCannotBeRead() {
+        val (api, model) = setup()
+        api.fail = "rests" to api.problem(503, "SERVICE_UNAVAILABLE")
+        model.reload()
+        assertNull(model.s.restDays); assertNotNull(model.s.roster)
+        model.setOff("n-1", "${api.month}-01")
+        assertTrue(api.writes.isEmpty())
     }
 
     @Test fun conflictReloadsSendsNothingAgainAndWaitsForAcknowledgement() {

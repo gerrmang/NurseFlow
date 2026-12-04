@@ -56,7 +56,7 @@ private val shortageReasons = mapOf("NO_SENIOR" to "근무할 수 있는 선임�
 private val kindLabels = mapOf("DAY" to "Day", "EVENING" to "Evening", "NIGHT" to "Night")
 
 /**
- * Admin review of a draft made on the web: find the problem slots, fix one, then publish.
+ * Admin review of a draft: find the problem slots, fix them by date or in the nurse × date grid, then publish.
  * The next action is always the one primary button on screen; details open only when asked for.
  */
 @Composable
@@ -178,11 +178,20 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
                 style = CaptionStyle, color = if (s.checkFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         } }
 
+        // Two ways to edit: by date (calendar, slot by slot) or the whole month as a nurse × date grid like the web.
+        var view by rememberSaveable { mutableStateOf("calendar") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(view == "calendar", { view = "calendar" }, label = { Text("날짜별 보기") })
+            FilterChip(view == "grid", { view = "grid" }, label = { Text("간호사×날짜 표") }, modifier = Modifier.testTag("grid-view"))
+        }
+        if (view == "grid") DraftRosterGrid(s, model)
+        else {
         // Calendar first: a marked date shows why it falls short, and its empty slot opens the placement panel below.
         ReviewCalendar(s.month, dayMarks(roster, problems), s.focusDay, enabled = !s.running) { model.selectDay(it) }
         s.focusDay?.let { day ->
             DayPanel(day, roster, dayShortages(roster, problems, day), s, ::teamOf,
                 onSelect = { id -> model.selectSlot(if (id == s.selectedSlotId) null else id) }, onClose = { model.selectDay(null) })
+        }
         }
         s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot.teamId), s, model, nextProblemSlot(problems, slot.slotId)) }
         ProblemCard(problems, s, ::teamOf) { id -> model.selectSlot(id) }

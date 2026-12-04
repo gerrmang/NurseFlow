@@ -281,8 +281,15 @@ class DemoWorld private constructor(
         val slot = slots.firstOrNull { it.slotId == slotId } ?: return fail(404, "SLOT_NOT_FOUND")
         val nurseId = input.str("nurseId") ?: ""
         if (nurseId !in nurses()) return fail(404, "NURSE_NOT_FOUND")
+        // A move (the grid's cell edit) releases the nurse's other slot in the same step; a refused move keeps it.
+        val from = input.str("moveFromSlotId")?.let { id -> slots.firstOrNull { it.slotId == id && it.assignment?.nurseId == nurseId } ?: return fail(404, "SLOT_NOT_FOUND") }
+        val held = from?.assignment
+        if (from != null) { from.assignment = null; from.status = "UNFILLED" }
         val violations = validate(ctx(), slot, nurseId, workMap(slots, slot.slotId))
-        if (violations.isNotEmpty()) return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(violations)))
+        if (violations.isNotEmpty()) {
+            if (from != null) { from.assignment = held; from.status = "FILLED" }
+            return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(violations)))
+        }
         restDays.removeAll { it.nurseId == nurseId && it.date == slot.date && restKey(it) in autoRests }
         slot.assignment = DemoAssignment(nurseId, nameOf(nurseId), (input["locked"] as? JsonPrimitive)?.booleanOrNull == true)
         slot.status = "FILLED"
