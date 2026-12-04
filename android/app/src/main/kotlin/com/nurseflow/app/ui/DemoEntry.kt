@@ -1,5 +1,6 @@
 package com.nurseflow.app.ui
 
+import com.nurseflow.app.core.ui.NfSecondaryButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -52,13 +53,13 @@ fun DemoBanner() {
 
 @Composable
 fun DemoLoginButtons(onDemo: (admin: Boolean) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("시연 계정으로 둘러보기", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("시연 계정으로 둘러보기", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NurseFlowColors.text)
         Text("서버나 카카오 로그인 없이 가상 병동(간호사 24명)으로 모든 화면을 둘러봐요. 바꾼 내용은 앱을 끄면 처음으로 돌아가요.",
             style = MaterialTheme.typography.bodySmall, color = NurseFlowColors.secondary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onDemo(true) }, modifier = Modifier.weight(1f)) { Text("병동 관리자") }
-            OutlinedButton(onClick = { onDemo(false) }, modifier = Modifier.weight(1f)) { Text("간호사 A2") }
+            NfSecondaryButton("병동 관리자", { onDemo(true) }, Modifier.weight(1f))
+            NfSecondaryButton("간호사 A2", { onDemo(false) }, Modifier.weight(1f))
         }
     }
 }

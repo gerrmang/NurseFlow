@@ -49,13 +49,13 @@ class PublishedRosterDeviceTest {
             val ward = container.api.wards().items.single().wardId
             val month = YearMonth.now(ZoneId.of("Asia/Seoul"))
             assertApiCode("PUBLISHED_ROSTER_NOT_FOUND") { container.api.publishedMine(ward, month.toString()) }
-            click("가상 공개 병동")
+            click("내 근무표") // the only ward opens on its home; the roster is a tab
             waitText("아직 확정된 근무표가 없습니다")
             waitText("${month.year}년 ${month.monthValue}월")
             assertFalse(hasText("시연 계정으로 둘러보기"))
             click("‹ 병동 목록")
             publish("first")
-            click("가상 공개 병동")
+            click("내 근무표") // the only ward opens on its home; the roster is a tab
             waitText("D · 07:00–15:00")
             click("병동 전체")
             waitText("07:00–15:00 · 가상 근무자 member")
@@ -71,7 +71,7 @@ class PublishedRosterDeviceTest {
             waitText("07:00–15:00 · 가상 근무자 member")
             click("‹ 병동 목록")
             publish("second")
-            click("가상 공개 병동")
+            click("내 근무표") // the only ward opens on its home; the roster is a tab
             waitText("07:00–15:00 · 가상 근무자 limited")
             assertFalse(hasText("07:00–15:00 · 가상 근무자 member"))
             click("내 근무")
@@ -82,7 +82,7 @@ class PublishedRosterDeviceTest {
             login(container, "limited")
             waitText("가상 공개 병동")
             assertApiCode("WARD_CALENDAR_VIEW_REQUIRED") { container.api.publishedWard(ward, month.toString()) }
-            click("가상 공개 병동")
+            click("내 근무표") // the only ward opens on its home; the roster is a tab
             waitText("D · 07:00–15:00")
             assertFalse(hasText("병동 전체"))
             assertFalse(hasText("이번 달 배정된 근무가 없습니다"))
@@ -91,7 +91,7 @@ class PublishedRosterDeviceTest {
             login(container, "admin")
             waitText("가상 공개 병동")
             assertApiCode("NURSE_IDENTITY_REQUIRED") { container.api.publishedMine(ward, month.toString()) }
-            click("가상 공개 병동")
+            click("내 근무표") // the only ward opens on its home; the roster is a tab
             waitText("본인 근무표에 연결된 간호사 정보가 없습니다.")
             assertFalse(hasText("이 병동의 근무표를 볼 권한이 없어요."))
             click("병동 전체 보기")
