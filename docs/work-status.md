@@ -1,5 +1,13 @@
 # 공유 작업 현황
 
+## PR #119 리뷰 결함 3건 수정 (2026-12-05, Codex)
+
+- 저장된 계획·구형 슬롯·기본값의 기존 값과 날짜 예외를 보존하면서 현재 팀×활성 근무의 빠진 행을 0명으로 보충한다. 기본값 가져오기도 편집 가능한 행을 유지한다.
+- 변경 계산에 기존 슬롯과 새 행의 합집합을 사용해 삭제되는 수요와 배정 해제 선택을 표시한다. 다음 달 기본값 저장은 template만 갱신하고 이번 달 편집 패널/version·날짜 예외·해제 선택을 보존한다. 실패 시 stale/uncertain으로 재전송을 막고 명시적 재조회를 요구한다.
+- 검증: `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 누락 조합 3경로·삭제 행 해제·기본값 저장 시 version/draft/plan 유지 회귀를 포함한다. 이후 성공 안내 문구만 편집 상태 유지로 정정했다. 독립 재리뷰에서 추가 결함 없음. 기기·실서버 동작 미실행. `git diff --check` 통과.
+- API/DB/환경변수 변경 없음. Android 수요 편집에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/android-daily-demand`에서 완료했으며 병합·배포 없음.
+
+
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
 
 - 기존 작업 브랜치 `feat/web-demo-mode`의 `df8bdbaa`에서 이어서 확인했다. GitHub 코멘트의 기존 P2 2건(연결 실패 시 세션 만료, 병원 정보 없는 병동 숨김)은 해당 커밋에서 해소됐으며 관련 회귀 테스트도 통과했다. 인라인 리뷰 스레드는 0개이고 기존 지적은 일반 PR 코멘트에 있다.
