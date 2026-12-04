@@ -61,7 +61,8 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
     val problems = if (roster != null && s.checkFor == s.etag) draftProblems(s.check, roster, s.affected) else emptyList()
     val publishedHere = s.published?.takeIf { it.month == s.month }
     val step = draftStep(roster, s.running, asking == "confirm", publishedHere != null && roster == null)
-    val badge = when { publishedHere != null && roster == null -> "공개됨"; roster != null -> "작성 중"; s.noDraft -> "초안 없음"; else -> null }
+    val badge = when { publishedHere != null && roster == null -> "공개됨"; s.revising -> "수정 중"; roster != null -> "작성 중"; s.canRevise -> "공개됨"; s.noDraft -> "초안 없음"; else -> null }
+    val changed = s.changedSlots
     val monthNumber = s.month.takeLast(2).toIntOrNull() ?: 0
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -104,14 +105,21 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         }
         // Only the month that was published shows it; another month starts from its own state.
         publishedHere?.let { p ->
-            NoticeCard("${draftMonthLabel(p.month)} 근무표를 공개했어요", "간호사 달력에 바로 보여요. 고칠 일이 생기면 웹에서 수정 초안을 만들어 다시 공개해요.") {
+            NoticeCard("${draftMonthLabel(p.month)} 근무표를 공개했어요", "간호사 달력에 바로 보여요. 고칠 일이 생기면 \"공개본 수정\"으로 수정 초안을 만들어 고친 뒤 다시 공개해요.") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { model.selectMonth(moveDraftMonth(p.month, 1)) }, enabled = !s.locked) { Text("${draftMonthLabel(moveDraftMonth(p.month, 1)).substringAfter(' ')} 근무표 보기") }
-                    OutlinedButton(onClick = model::clearPublished) { Text("닫기") }
+                    if (s.canRevise) OutlinedButton(onClick = { model.clearPublished(); model.startRevision() }, enabled = !s.locked) { Text("공개본 수정") }
+                    TextButton(onClick = model::clearPublished) { Text("닫기") }
                 }
             }
         }
-        if (!s.loading && s.noDraft && !s.forbidden && publishedHere == null) {
+        // A published month: editing starts from a copy, so nurses keep the published roster until it is confirmed again.
+        s.publishedRoster?.takeIf { s.canRevise && !s.loading && publishedHere == null }?.let { p ->
+            NoticeCard("${monthNumber}월 근무표가 공개돼 있어요 (v${p.revision})", "칸을 고치려면 수정 초안을 만들어요. 공개본을 그대로 복사해 시작하고, 다시 확정하기 전까지 간호사에게는 지금 공개본이 보여요.") {
+                Button(onClick = model::startRevision, enabled = !s.locked, modifier = Modifier.fillMaxWidth()) { Text("공개본 수정 시작") }
+            }
+        }
+        if (!s.loading && s.noDraft && !s.canRevise && !s.forbidden && publishedHere == null) {
             NoticeCard("${monthNumber}월 초안이 아직 없어요", "초안 만들기와 필요 인원 입력은 웹 관리자 화면에서 해 주세요. 만들고 나면 여기서 칸을 고치고 공개할 수 있어요.") {}
         }
         // Readiness: undecided preferred days off are settled before the first placement.
@@ -122,6 +130,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
             NoticeCard("필요 인원이 아직 없어요", "웹에서 필요 인원을 채우면 여기서 자동배치하고 검토할 수 있어요.") {}
             return@Column
         }
+        if (s.revising) RevisionCard(s, changed.size, onDiscard = { asking = "discard" })
         if (roster.needsRevalidation) Text("근무 유형이 바뀌어 배치를 다시 확인해야 해요.", style = BodyStyle)
 
         GenerationCard(s, placed, onStart = { asking = "generate" }, onCancel = model::cancelGeneration)
@@ -132,12 +141,17 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("필요 ${roster.staffing.required} · 배치 ${roster.staffing.assigned} · 빈 칸 ${roster.staffing.unfilled}" +
                 (roster.staffing.seniorUnfilled?.takeIf { it > 0 }?.let { " (선임 $it)" } ?: "") + " · 고정 ${slots.count { it.assignment?.locked == true }}", style = BodyStyle)
-            Button(onClick = { model.openConfirm(); asking = "confirm" }, enabled = !s.locked && s.check != null && s.checkFor == s.etag, modifier = Modifier.fillMaxWidth()) { Text("공개 전 확인") }
-            Text(if (s.checkFailed) "공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요." else "남은 빈 칸을 확인하고 ${monthNumber}월 근무표를 공개해요.",
+            Button(onClick = { model.openConfirm(); asking = "confirm" }, enabled = !s.locked && s.check != null && s.checkFor == s.etag, modifier = Modifier.fillMaxWidth()) { Text(if (s.revising) "재확정 전 확인" else "공개 전 확인") }
+            Text(when {
+                s.checkFailed -> "공개 전 확인 항목을 불러오지 못했어요. 새로고침해 주세요."
+                s.revising -> "남은 빈 칸을 확인하고 ${monthNumber}월 근무표 새 버전을 공개해요."
+                else -> "남은 빈 칸을 확인하고 ${monthNumber}월 근무표를 공개해요."
+            },
                 style = CaptionStyle, color = if (s.checkFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         } }
 
         ProblemCard(problems, s, ::teamOf) { id -> model.selectSlot(id) }
+        if (s.revising) ChangedCard(slots.filter { it.slotId in changed }, s, ::teamOf) { id -> model.selectSlot(id) }
         if (placed) UnmetOffCard(unmetOffRequests(s.offRequests, roster), s, model::reload) { id -> model.selectSlot(id) }
         s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot.teamId), s, model, nextProblemSlot(problems, slot.slotId)) }
 
@@ -158,12 +172,13 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
             }
             daySlots.forEach { slot ->
                 val team = teamOf(slot.teamId)
-                val label = "${draftDayLabel(date)} ${team?.let { "$it " } ?: ""}${slot.shiftCode} ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.seniorRequired) " 선임 필요" else ""}${if (slot.assignment?.locked == true) " 고정" else ""}"
+                val differs = slot.slotId in changed
+                val label = "${draftDayLabel(date)} ${team?.let { "$it " } ?: ""}${slot.shiftCode} ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.seniorRequired) " 선임 필요" else ""}${if (slot.assignment?.locked == true) " 고정" else ""}${if (differs) " 공개본과 다름" else ""}"
                 OutlinedButton(
                     onClick = { model.selectSlot(if (slot.slotId == s.selectedSlotId) null else slot.slotId) }, enabled = !s.running,
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = label; selected = slot.slotId == s.selectedSlotId },
                 ) {
-                    Text("${slot.shiftCode}${team?.let { " · $it" } ?: ""} · ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.assignment?.locked == true) " · 고정" else ""}${if (slot.seniorRequired) " · 선임" else ""}",
+                    Text("${if (differs) "● " else ""}${slot.shiftCode}${team?.let { " · $it" } ?: ""} · ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.assignment?.locked == true) " · 고정" else ""}${if (slot.seniorRequired) " · 선임" else ""}",
                         color = if (slot.assignment == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, style = BodyStyle)
                 }
             }
@@ -174,9 +189,47 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
     }
     when (asking) {
         "generate" -> GenerateDialog(s, placed, onDismiss = { asking = null }, onStart = { preserve -> asking = null; model.startGeneration(preserve) })
+        "discard" -> AlertDialog(onDismissRequest = { asking = null }, title = { Text("수정을 취소할까요?") },
+            text = { Text("이 수정 초안에서 고친 내용을 모두 버려요. 간호사에게는 지금 공개본(v${s.publishedRoster?.revision ?: "-"})이 그대로 보여요. 되돌릴 수 없어요.", style = BodyStyle) },
+            confirmButton = { TextButton(onClick = { asking = null; model.discardRevision() }, enabled = !s.locked) { Text("수정 취소하고 공개본 유지") } },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("계속 고치기") } })
         "confirm" -> ConfirmDialog(s, model, monthNumber, ::teamOf, onClose = { asking = null },
             onGoToSlot = { slotId -> asking = null; model.selectSlot(slotId) })
     }
+}
+
+/** Where a revision stands: which version nurses see, how much differs, and the way back to the published roster. */
+@Composable
+private fun RevisionCard(s: DraftReviewState, changedCount: Int, onDiscard: () -> Unit) {
+    val roster = s.roster ?: return
+    val published = s.publishedRoster ?: return
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "수정 초안 상태" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("수정 초안 v${roster.revision}", style = SectionStyle, modifier = Modifier.semantics { heading() })
+        Text("간호사에게는 공개본 v${published.revision}이 그대로 보여요. 다시 확정하기 전까지 바뀌지 않아요.", style = BodyStyle)
+        Text(when {
+            s.publishedSlots == null -> "공개본을 불러오지 못해 달라진 칸을 표시하지 못했어요. 새로고침해 주세요."
+            changedCount == 0 -> "아직 공개본과 달라진 칸이 없어요."
+            else -> "공개본과 다른 칸 ${changedCount}개 (● 표시)"
+        }, style = CaptionStyle, color = if (s.publishedSlots == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = onDiscard, enabled = !s.locked) { Text("수정 취소하고 공개본으로 되돌리기") }
+    } }
+}
+
+/** The revision's changes against the published roster, so the admin can look them over before publishing again. */
+@Composable
+private fun ChangedCard(changed: List<DraftSlot>, s: DraftReviewState, teamOf: (String?) -> String?, onSelect: (String) -> Unit) {
+    if (changed.isEmpty()) return
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "공개본과 다른 칸" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("공개본과 다른 칸 ${changed.size}개", style = SectionStyle, modifier = Modifier.semantics { heading() })
+        Text("다시 공개하면 이 칸을 맡은 간호사에게 변경으로 표시돼요.", style = CaptionStyle)
+        changed.forEach { slot ->
+            val text = "${draftDayLabel(slot.date)}${teamOf(slot.teamId)?.let { " · $it" } ?: ""} · ${slot.shiftCode} · ${slot.assignment?.displayName ?: "빈 칸"}"
+            OutlinedButton(onClick = { onSelect(slot.slotId) }, enabled = !s.running,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$text 공개본과 다름"; selected = slot.slotId == s.selectedSlotId }) {
+                Text(text, style = BodyStyle, modifier = Modifier.weight(1f))
+            }
+        }
+    } }
 }
 
 @Composable
@@ -398,8 +451,9 @@ private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, mont
     Dialog(onDismissRequest = { if (!s.busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(16.dp).semantics { contentDescription = "확정 전 확인" }, shape = MaterialTheme.shapes.large) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${draftMonthLabel(s.month)} 근무표를 공개할까요?", style = TitleStyle, modifier = Modifier.semantics { heading() })
-                Text("공개하면 간호사 달력에 바로 보여요. 남은 항목을 확인했다고 체크해 주세요.", style = BodyStyle)
+                Text(if (s.revising) "${draftMonthLabel(s.month)} 근무표를 다시 공개할까요?" else "${draftMonthLabel(s.month)} 근무표를 공개할까요?", style = TitleStyle, modifier = Modifier.semantics { heading() })
+                Text(if (s.revising) "공개하면 간호사 달력이 이 버전으로 바뀌고 공개본(v${s.publishedRoster?.revision ?: "-"})과 달라진 날짜가 표시돼요. 남은 항목을 확인했다고 체크해 주세요."
+                    else "공개하면 간호사 달력에 바로 보여요. 남은 항목을 확인했다고 체크해 주세요.", style = BodyStyle)
                 val c = s.check
                 if (c == null) Text(if (s.checkFailed) "확인 항목을 불러오지 못해 공개할 수 없어요. 새로고침해 주세요." else "확인 항목을 불러오고 있어요…", style = BodyStyle)
                 else {
@@ -433,7 +487,7 @@ private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, mont
                 if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     TextButton(onClick = { firstRefused?.let(onGoToSlot) ?: onClose() }, enabled = !s.busy) { Text(if (failed) "문제 칸으로 돌아가기" else "취소") }
-                    Button(onClick = model::confirm, enabled = !s.locked && s.confirmReady) { Text(if (s.busy) "공개하는 중…" else "${month}월 근무표 공개하기") }
+                    Button(onClick = model::confirm, enabled = !s.locked && s.confirmReady) { Text(if (s.busy) "공개하는 중…" else if (s.revising) "${month}월 근무표 다시 공개하기" else "${month}월 근무표 공개하기") }
                 }
             }
         }

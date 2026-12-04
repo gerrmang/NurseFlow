@@ -68,7 +68,7 @@ fun WardListScreen(
                             if (ward.isAdmin) OutlinedButton(onClick = { onManageStaff(ward) }) { Text("팀·간호사·구성원 관리") }
                             if (ward.isAdmin) OutlinedButton(onClick = { onScheduleSettings(ward) }) { Text("근무 설정") }
                             if (ward.isAdmin) OutlinedButton(onClick = { onHolidaySettings(ward) }) { Text("휴일·목표시간 설정") }
-                            if (ward.isAdmin) OutlinedButton(onClick = { onDraftRoster(ward) }) { Text("근무표 초안 검토") }
+                            if (ward.isAdmin) OutlinedButton(onClick = { onDraftRoster(ward) }) { Text("근무표 검토·수정") }
                         }
                     }
                 }

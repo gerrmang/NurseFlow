@@ -32,7 +32,16 @@ data class DraftReviewState(
     val loading: Boolean = false, val busy: Boolean = false, val uncertain: Boolean = false, val conflict: Boolean = false,
     val forbidden: Boolean = false, val notice: String? = null, val error: Boolean = false, val violations: List<RuleDiagnosticDto> = emptyList(),
     val confirmFailure: ConfirmFailure? = null,
+    /** The month's published roster in force: what nurses see while a revision draft is edited. */
+    val publishedRoster: RosterSummaryDto? = null,
+    /** That published roster's slots, read only to mark what the revision draft changed; null when not loaded. */
+    val publishedSlots: List<DraftSlot>? = null,
 ) {
+    /** The loaded draft was copied from the published roster: confirming it again publishes a new version. */
+    val revising: Boolean get() = roster != null && publishedRoster != null
+    /** Only a published roster this month: the admin may open a revision draft from it. */
+    val canRevise: Boolean get() = roster == null && noDraft && publishedRoster != null && !forbidden
+    val changedSlots: Set<String> get() = if (revising) changedFromPublished(roster, publishedSlots) else emptySet()
     val running: Boolean get() = job != null && !job.terminal
     /**
      * Editing waits for any unknown result, conflict acknowledgement or running generation, and for a preferred day off
@@ -70,9 +79,10 @@ private val messages = mapOf(
     "UNFILLED_ACK_REQUIRED" to "미충원 칸을 모두 확인해야 확정할 수 있어요.",
     "HOUR_SHORTFALL_ACK_REQUIRED" to "목표시간이 부족한 간호사를 모두 확인해야 확정할 수 있어요.",
     "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 공개할 수 없어요. 웹에서 필요 인원을 먼저 채워 주세요.",
+    "DRAFT_EXISTS" to "이 달에는 이미 수정 중인 초안이 있어요. 최신 초안을 불러왔어요.",
     "IDEMPOTENCY_KEY_REUSED" to "같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.",
 )
-private val conflictCodes = setOf("STALE_ROSTER_REVISION", "NOT_DRAFT")
+private val conflictCodes = setOf("STALE_ROSTER_REVISION", "NOT_DRAFT", "DRAFT_EXISTS")
 private const val ACCESS = "관리 권한 또는 로그인 상태가 변경됐어요. 내 병동 목록을 확인해 주세요."
 
 private fun jobNotice(job: GenerationJobDto): String {
@@ -159,6 +169,7 @@ class DraftReviewViewModel(
             val eligibility = draftCall { api.eligibility(wardId) }
             val teams = draftCall { api.teams(wardId) }.items
             val draft = summaries.firstOrNull { it.status == "DRAFT" && it.month == month }
+            val published = summaries.firstOrNull { it.status == "PUBLISHED" && it.month == month }
             val tagged = draft?.let { d -> draftCall { api.roster(d.rosterId).taggedBody() } }
             if (e != epoch || !usable()) return false
             tagged?.first?.let { r -> if (r.status != "DRAFT" || r.month != month || r.slots.map { it.slotId }.toSet().size != r.slots.size) throw DraftException(0, "INVALID_RESPONSE") }
@@ -166,6 +177,10 @@ class DraftReviewViewModel(
             val offRequests = try { draftCall { api.offRequests(wardId, month) }.checked(YearMonth.parse(month)).items } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null } catch (_: IllegalArgumentException) { null }
                 // A malformed date in the answer fails only the preferred days off, never the draft.
                 catch (_: java.time.DateTimeException) { null }
+            // The published copy only marks changed slots: a failed read leaves the marks out, never the draft.
+            val publishedSlots = if (tagged == null || published == null) null else try {
+                draftCall { api.roster(published.rosterId).taggedBody() }.first.takeIf { it.rosterId == published.rosterId && it.month == month }?.slots
+            } catch (ex: CancellationException) { throw ex } catch (ex: DraftException) { if (ex.denied) throw ex; null }
             if (e != epoch || !usable()) return false
             val roster = tagged?.first
             val selected = state.value.selectedSlotId?.takeIf { id -> roster?.slots?.any { it.slotId == id } == true }
@@ -174,7 +189,7 @@ class DraftReviewViewModel(
                     roster = roster, etag = tagged?.second ?: "", noDraft = roster == null, nurses = eligibility.items, demoMode = eligibility.demoMode,
                     teams = teams.associate { it.teamId to it.name }, loading = false, forbidden = false, selectedSlotId = selected, candidates = null,
                     precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null, affected = affected,
-                    offRequests = offRequests, offFailed = offRequests == null,
+                    offRequests = offRequests, offFailed = offRequests == null, publishedRoster = published, publishedSlots = publishedSlots,
                     // Acknowledgements survive only for items that are still listed unchanged.
                     ackedSlots = check?.let { c -> s.ackedSlots.intersect(slotAckIds(c).toSet()) } ?: emptySet(),
                     ackedHours = check?.let { c -> s.ackedHours.intersect(hourAckIds(c).toSet()) } ?: emptySet(),
@@ -186,7 +201,7 @@ class DraftReviewViewModel(
         catch (ex: DraftException) {
             if (e != epoch) return false
             if (ex.denied || ex.code == "WARD_ADMIN_REQUIRED") { denied(ex); return false }
-            patch { it.copy(loading = false, roster = null, etag = "", candidates = null, selectedSlotId = null, error = true, notice = messages[ex.code] ?: "초안을 불러오지 못했어요. 다시 불러와 주세요.") }
+            patch { it.copy(loading = false, roster = null, etag = "", publishedRoster = null, publishedSlots = null, candidates = null, selectedSlotId = null, error = true, notice = messages[ex.code] ?: "초안을 불러오지 못했어요. 다시 불러와 주세요.") }
             false
         }
     }
@@ -388,6 +403,34 @@ class DraftReviewViewModel(
         } else assign(a.nurseId, locked = true)
     }
 
+    // ── Revision of a published roster ──
+
+    /**
+     * Opens a revision draft copied from the month's published roster. Nurses keep seeing the published roster until
+     * the draft is confirmed again. An unknown result keeps the key, so a retry returns the draft already made.
+     */
+    fun startRevision() {
+        val s = state.value
+        val published = s.publishedRoster ?: return
+        if (!s.canRevise) return
+        write("create:${s.month}", "수정 초안 만들기") { key ->
+            val (draft, _) = api.createRoster(wardId, key, CreateRosterInput(s.month)).taggedBody()
+            "공개본 v${published.revision}을 복사해 수정 초안 v${draft.revision}을 만들었어요. 다시 확정하기 전까지 간호사에게는 공개본이 그대로 보여요."
+        }
+    }
+
+    /** Drops the revision draft: the published roster nurses saw all along stays in force. */
+    fun discardRevision() {
+        val s = state.value
+        val roster = s.roster ?: return
+        val published = s.publishedRoster ?: return
+        write("discard:${s.etag}", "수정 취소") {
+            val response = api.discard(roster.rosterId, s.etag)
+            if (!response.isSuccessful) throw retrofit2.HttpException(response)
+            "고친 내용을 버렸어요. 간호사에게는 공개본 v${published.revision}이 그대로 보여요."
+        }
+    }
+
     fun unassign() {
         val s = state.value
         val roster = s.roster ?: return
@@ -470,13 +513,15 @@ class DraftReviewViewModel(
     }
 
     private fun sendConfirm(request: PendingConfirm) {
+        val s0Revising = state.value.revising
         patch { it.copy(busy = true, pendingConfirm = request, notice = null, error = false, violations = emptyList(), confirmFailure = null) }
         scope.launch {
             try {
                 val response = draftCall { api.confirm(request.rosterId, request.etag, request.key, request.body).taggedBody() }.first
                 patch { it.copy(busy = false, pendingConfirm = null, published = Published(response.month, response.revision), check = null, checkFor = null, affected = null, ackedSlots = emptySet(), ackedHours = emptySet()) }
                 pendingKeys.clear()
-                val notice = "${draftMonthLabel(response.month)} 근무표를 공개했어요. 간호사 달력에 바로 보여요."
+                val notice = if (s0Revising) "${draftMonthLabel(response.month)} 근무표 새 버전(v${response.revision})을 공개했어요. 간호사 달력이 바뀌고 변경 내역이 표시돼요."
+                    else "${draftMonthLabel(response.month)} 근무표를 공개했어요. 간호사 달력에 바로 보여요."
                 val loaded = load(keep = true)
                 patch { it.copy(notice = if (loaded) notice else "$notice 최신 상태는 불러오지 못했어요.", error = !loaded) }
             } catch (ex: CancellationException) { throw ex }

@@ -95,4 +95,15 @@ class DraftFlowTest {
         assertEquals("2028-01", moveDraftMonth("2027-12", 1))
         assertEquals("bad", draftDayLabel("bad"))
     }
+
+    @Test fun changedFromPublishedComparesByDateShiftAndTeamNotSlotId() {
+        fun placed(id: String, date: String, nurse: String) = slot(id, date).copy(status = "FILLED", assignment = SlotAssignmentDto(nurse, "가상 $nurse", false))
+        val published = listOf(placed("p-a", "2027-01-01", "n-1"), placed("p-b", "2027-01-01", "n-2"), placed("p-c", "2027-01-02", "n-1"))
+        // Same nurses on day 1 in other slot ids; day 2 lost n-1 and gained nobody.
+        val draft = roster(placed("a", "2027-01-01", "n-2"), placed("b", "2027-01-01", "n-1"), slot("c", "2027-01-02"))
+        assertEquals(setOf("c"), changedFromPublished(draft, published))
+        val swapped = roster(placed("a", "2027-01-01", "n-3"), placed("b", "2027-01-01", "n-1"), placed("c", "2027-01-02", "n-1"))
+        assertEquals(setOf("a"), changedFromPublished(swapped, published))
+        assertTrue(changedFromPublished(draft, null).isEmpty())
+    }
 }

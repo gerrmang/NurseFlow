@@ -96,3 +96,20 @@ fun dayTotals(slots: List<DraftSlot>, date: String): List<DayTotal> =
     slots.filter { it.date == date }.groupBy { it.shiftCode }.entries
         .sortedWith(compareBy({ kindRank[it.value.first().shiftKind] ?: 3 }, { it.key }))
         .map { (code, list) -> DayTotal(code, list.count { it.assignment != null }, list.size) }
+
+/**
+ * Slots of a revision draft that differ from the published roster nurses see now, compared per date, shift type and
+ * team (the copy has its own slot ids). A placed slot differs when its nurse was not in that group in the published
+ * roster; an empty slot differs when someone published there is no longer placed in the group.
+ */
+fun changedFromPublished(draft: DraftRoster?, published: List<DraftSlot>?): Set<String> {
+    if (draft == null || published == null) return emptySet()
+    fun key(s: DraftSlot) = Triple(s.date, s.shiftTypeId, s.teamId)
+    val before = published.groupBy(::key).mapValues { (_, list) -> list.mapNotNull { it.assignment?.nurseId }.toSet() }
+    return draft.slots.groupBy(::key).flatMap { (k, list) ->
+        val was = before[k].orEmpty()
+        val now = list.mapNotNull { it.assignment?.nurseId }.toSet()
+        val someoneLeft = (was - now).isNotEmpty()
+        list.filter { s -> s.assignment?.let { it.nurseId !in was } ?: someoneLeft }.map { it.slotId }
+    }.toSet()
+}
