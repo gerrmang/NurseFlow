@@ -24,7 +24,7 @@ const recording: DemoRecording = {
       transitions: { 'POST /rosters/r1/generation-jobs': { status: 202, etag: null, body: { jobId: 'j1' }, to: 1 } },
     },
     nurse: {
-      session: { user: { userId: 'u-nurse', displayName: '가상 간호사 A2' } },
+      session: { user: { userId: 'u-nurse', displayName: '이하늘' } },
       stages: [{ '/wards/w1/published-rosters/mine?month=2027-01': { status: 404, etag: null, body: { code: 'ROSTER_NOT_FOUND' } } }, {}, {}],
       transitions: {},
     },

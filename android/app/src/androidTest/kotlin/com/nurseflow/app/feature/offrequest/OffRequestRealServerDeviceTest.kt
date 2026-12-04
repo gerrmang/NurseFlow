@@ -102,7 +102,7 @@ class OffRequestRealServerDeviceTest {
                 waitText("${month.year}년 ${month.monthValue}월")
                 rule.waitUntil(10_000) { rule.onAllNodes(hasText("10", substring = false) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithText("10", substring = false).performScrollTo().performClick()
-                rule.onNode(hasText("신청", substring = false) and hasClickAction() and !hasTestTag("tab-REQUESTS")).performScrollTo().performClick()
+                rule.onNode(hasText("희망 오프 제출", substring = false) and hasClickAction()).performScrollTo().performClick()
                 rule.onNodeWithText("제출", substring = false).performClick()
                 waitListText("${month.atDay(10)} · 신청")
                 scenario.recreate()
