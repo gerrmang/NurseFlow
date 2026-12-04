@@ -59,6 +59,8 @@ fun PublishedRosterScreen(
     viewModel: PublishedRosterViewModel,
     /** Opens preferred days off for the month on screen. */
     onOffRequests: ((YearMonth) -> Unit)? = null,
+    /** Admin only: opens the month's draft review on this date to fill its empty slots. */
+    onFillDay: ((LocalDate) -> Unit)? = null,
     clock: () -> Instant = Instant::now,
     zone: ZoneId = ZoneId.systemDefault(),
     onBack: () -> Unit,
@@ -121,7 +123,7 @@ fun PublishedRosterScreen(
                     NfPrimaryButton("다시 불러오기", viewModel::retry)
                 }
                 is RosterContent.Mine -> MineContent(content.days, content.rests, state.month, today, now, viewModel, changedDates)
-                is RosterContent.Ward -> WardContent(content.days, content.rests, state.month, today, changedDates)
+                is RosterContent.Ward -> WardContent(content.days, content.rests, state.month, today, changedDates, onFillDay)
             }
             Text(if (state.mode == RosterMode.WARD) "미충원은 사람이 배정되지 않은 근무 칸이에요. 오프(OF)는 근무 칸이 아니라 필요 인원에 들어가지 않아요."
                 else "OF·SOF는 관리자가 정한 오프예요. –는 근무도 오프도 아직 정해지지 않은 미배정 날이에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
@@ -217,7 +219,8 @@ private val SUNDAY_FIRST = listOf("일", "월", "화", "수", "목", "금", "토
  * [codes] gives the chips of a day; [changed] marks days that differ from the previous publication.
  */
 @Composable
-private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, codes: (LocalDate) -> List<String>, changed: (LocalDate) -> Boolean, onSelect: (LocalDate) -> Unit) {
+private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, codes: (LocalDate) -> List<String>, changed: (LocalDate) -> Boolean,
+                      short: (LocalDate) -> Boolean = { false }, onSelect: (LocalDate) -> Unit) {
     NfCard(padding = 10.dp) {
         Row(Modifier.fillMaxWidth()) {
             SUNDAY_FIRST.forEachIndexed { i, d ->
@@ -236,12 +239,13 @@ private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, c
                         if (date != null) {
                             val isSelected = date == selected
                             val dayCodes = codes(date)
+                            val isShort = short(date)
                             Column(
                                 Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(10.dp))
                                     .background(if (isSelected) C.brandSoft else Color.Transparent)
                                     .then(if (date == today) Modifier.border(1.dp, C.brand, RoundedCornerShape(10.dp)) else Modifier)
                                     .selectable(isSelected, role = Role.Button) { onSelect(date) }
-                                    .semantics { contentDescription = "${dateLabel(date)}${if (date == today) " 오늘" else ""} ${dayCodes.joinToString(" ") { if (it == UNASSIGNED_MARK) "미배정" else it }.ifEmpty { "근무 없음" }}${if (changed(date)) " 변경됨" else ""}" }
+                                    .semantics { contentDescription = "${dateLabel(date)}${if (date == today) " 오늘" else ""} ${dayCodes.joinToString(" ") { if (it == UNASSIGNED_MARK) "미배정" else it }.ifEmpty { "근무 없음" }}${if (isShort) " 인원 부족" else ""}${if (changed(date)) " 변경됨" else ""}" }
                                     .padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
@@ -249,6 +253,7 @@ private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, c
                                     Text("${date.dayOfMonth}", style = MaterialTheme.typography.labelMedium,
                                         color = if (date == today) C.brand else C.text, fontWeight = if (date == today) FontWeight.Bold else FontWeight.Medium)
                                     if (changed(date)) Box(Modifier.padding(start = 2.dp).size(5.dp).clip(CircleShape).background(C.info))
+                                    if (isShort) Box(Modifier.padding(start = 2.dp).size(5.dp).clip(CircleShape).background(C.danger))
                                 }
                                 dayCodes.take(2).forEach { if (it == UNASSIGNED_MARK) UnassignedChip(22.dp) else ShiftChip(it, size = 22.dp) }
                                 if (dayCodes.size > 2) Text("+${dayCodes.size - 2}", style = MaterialTheme.typography.labelSmall, color = C.muted)
@@ -317,21 +322,35 @@ private fun MineContent(days: List<MineDay>, rests: Map<LocalDate, String>, mont
 }
 
 @Composable
-private fun WardContent(days: List<WardDay>, rests: Map<LocalDate, List<WardRest>>, month: YearMonth, today: LocalDate, changedDates: Set<String>) {
+private fun WardContent(days: List<WardDay>, rests: Map<LocalDate, List<WardRest>>, month: YearMonth, today: LocalDate, changedDates: Set<String>, onFillDay: ((LocalDate) -> Unit)? = null) {
     if (days.isEmpty()) {
         Notice("이번 달 병동 근무가 없어요", "공개된 근무표에 배치된 근무가 없어요.") {}
         return
     }
     var selected by rememberSaveable(month.toString()) { mutableStateOf(initialSelection(month, today).toString()) }
     val selectedDate = LocalDate.parse(selected)
+    val shortDays = days.filter { it.short }.map { it.date }.toSet()
+    if (shortDays.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NfBadge("인원이 부족한 날 ${shortDays.size}일", Tone.Danger)
+        Text("빨간 점이 있는 날을 눌러 이유를 확인해요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
+    }
     MonthGrid(month, today, selectedDate,
         codes = { d -> days.firstOrNull { it.date == d }?.groups?.filter { it.names.isNotEmpty() }?.map { it.code.ifEmpty { "근무" } }?.distinct().orEmpty() },
-        changed = { it.toString() in changedDates }) { selected = it.toString() }
+        changed = { it.toString() in changedDates }, short = { it in shortDays }) { selected = it.toString() }
     val day = days.firstOrNull { it.date == selectedDate }
     NfCard {
         Text(dateLabel(selectedDate) + if (selectedDate == today) " · 오늘" else "", style = MaterialTheme.typography.titleMedium, color = C.text)
         if (selected in changedDates) { Spacer(Modifier.height(4.dp)); NfBadge("변경 · 직전 공개본과 달라졌어요", Tone.Info) }
         Spacer(Modifier.height(10.dp))
+        if (day != null && day.short) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.dangerSoft).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("인원이 부족해요", style = MaterialTheme.typography.titleSmall, color = C.danger)
+                shortageLines(day).forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = C.text) }
+                Text("필요 인원만큼 배치되지 않은 채 공개됐어요.", style = MaterialTheme.typography.bodySmall, color = C.secondary)
+                onFillDay?.let { fill -> Spacer(Modifier.height(4.dp)); NfPrimaryButton("이 날 근무 채우기", { fill(selectedDate) }, Modifier.fillMaxWidth()) }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         if (day == null || day.groups.isEmpty()) Text("이날은 배치된 근무가 없어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
         day?.groups?.forEachIndexed { i, g ->
             if (i > 0) { Spacer(Modifier.height(8.dp)); NfDivider(); Spacer(Modifier.height(8.dp)) }

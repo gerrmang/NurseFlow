@@ -36,6 +36,8 @@ data class DraftReviewState(
     val publishedRoster: RosterSummaryDto? = null,
     /** That published roster's slots, read only to mark what the revision draft changed; null when not loaded. */
     val publishedSlots: List<DraftSlot>? = null,
+    /** The date picked on the review calendar (YYYY-MM-DD in [month]); its slots and shortage reasons are shown. */
+    val focusDay: String? = null,
 ) {
     /** The loaded draft was copied from the published roster: confirming it again publishes a new version. */
     val revising: Boolean get() = roster != null && publishedRoster != null
@@ -150,8 +152,32 @@ class DraftReviewViewModel(
         val valid = runCatching { Regex("\\d{4}-(0[1-9]|1[0-2])").matches(month) && YearMonth.parse(month).year in 1..9999 }.getOrDefault(false)
         if (!valid || state.value.locked) return
         pendingKeys.clear()
-        patch { it.copy(month = month, job = null, selectedSlotId = null, candidates = null, violations = emptyList(), published = null) }
+        patch { it.copy(month = month, job = null, selectedSlotId = null, candidates = null, violations = emptyList(), published = null, focusDay = null) }
         reload()
+    }
+
+    /** Picks a date of the month on the calendar, or null for all dates; another month's date is ignored. */
+    fun selectDay(date: String?) {
+        if (date != null && (!date.startsWith(state.value.month + "-") || runCatching { java.time.LocalDate.parse(date) }.isFailure)) return
+        if (date == state.value.focusDay) return
+        if (state.value.selectedSlot?.date != date) selectSlot(null)
+        patch { it.copy(focusDay = date) }
+    }
+
+    /** Opens [date]'s month (from the published roster's "fill this day") with that date picked. */
+    fun focusDate(date: String) {
+        val day = runCatching { java.time.LocalDate.parse(date) }.getOrNull() ?: return
+        val month = YearMonth.from(day).toString()
+        val s = state.value
+        if (month != s.month) {
+            // The screen may still be loading its first month; a newer load replaces it. Any write in flight wins.
+            if (s.busy || s.uncertain || s.conflict || s.forbidden || s.pendingStart != null || s.pendingConfirm != null || s.running || s.offBusy != null) return
+            pendingKeys.clear()
+            patch { it.copy(month = month, job = null, selectedSlotId = null, candidates = null, violations = emptyList(), published = null, focusDay = day.toString()) }
+            reload()
+            return
+        }
+        selectDay(day.toString())
     }
 
     fun reload() { if (usable()) scope.launch { load(keep = false) } }

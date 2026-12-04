@@ -30,7 +30,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nurseflow.app.core.network.DraftRoster
 import com.nurseflow.app.core.network.DraftSlot
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import java.time.YearMonth
 import com.nurseflow.app.core.network.RuleDiagnosticDto
 import com.nurseflow.app.core.network.UnfilledItemDto
 
@@ -134,7 +139,7 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         }
         // A published month: editing starts from a copy, so nurses keep the published roster until it is confirmed again.
         s.publishedRoster?.takeIf { s.canRevise && !s.loading && publishedHere == null }?.let { p ->
-            NoticeCard("${monthNumber}월 근무표가 공개돼 있어요 (v${p.revision})", "칸을 고치려면 수정 초안을 만들어요. 공개본을 그대로 복사해 시작하고, 다시 확정하기 전까지 간호사에게는 지금 공개본이 보여요.") {
+            NoticeCard("${monthNumber}월 근무표가 공개돼 있어요 (v${p.revision})", "${s.focusDay?.let { "${draftDayLabel(it)} 빈 칸을 채우려면 먼저 수정 초안을 만들어요. " } ?: "칸을 고치려면 수정 초안을 만들어요. "}공개본을 그대로 복사해 시작하고, 다시 확정하기 전까지 간호사에게는 지금 공개본이 보여요.") {
                 Button(onClick = model::startRevision, enabled = !s.locked, modifier = Modifier.fillMaxWidth()) { Text("공개본 수정 시작") }
             }
         }
@@ -173,10 +178,16 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
                 style = CaptionStyle, color = if (s.checkFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         } }
 
+        // Calendar first: a marked date shows why it falls short, and its empty slot opens the placement panel below.
+        ReviewCalendar(s.month, dayMarks(roster, problems), s.focusDay, enabled = !s.running) { model.selectDay(it) }
+        s.focusDay?.let { day ->
+            DayPanel(day, roster, dayShortages(roster, problems, day), s, ::teamOf,
+                onSelect = { id -> model.selectSlot(if (id == s.selectedSlotId) null else id) }, onClose = { model.selectDay(null) })
+        }
+        s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot.teamId), s, model, nextProblemSlot(problems, slot.slotId)) }
         ProblemCard(problems, s, ::teamOf) { id -> model.selectSlot(id) }
         if (s.revising) ChangedCard(slots.filter { it.slotId in changed }, s, ::teamOf) { id -> model.selectSlot(id) }
         if (placed) UnmetOffCard(unmetOffRequests(s.offRequests, roster), s, model::reload) { id -> model.selectSlot(id) }
-        s.selectedSlot?.let { slot -> SlotPanel(slot, teamOf(slot.teamId), s, model, nextProblemSlot(problems, slot.slotId)) }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("근무 칸", style = SectionStyle, modifier = Modifier.weight(1f).semantics { heading() })
@@ -232,6 +243,96 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         "confirm" -> ConfirmDialog(s, model, monthNumber, ::teamOf, onClose = { asking = null },
             onGoToSlot = { slotId -> asking = null; model.selectSlot(slotId) })
     }
+}
+
+/** Sunday-first month of the draft: an amber dot marks empty slots, a red one a placed slot breaking a rule. */
+@Composable
+private fun ReviewCalendar(month: String, marks: Map<String, DayMark>, focus: String?, enabled: Boolean, onSelect: (String?) -> Unit) {
+    val ym = runCatching { YearMonth.parse(month) }.getOrNull() ?: return
+    val toFix = marks.count { it.value != DayMark.OK }
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("날짜별 보기", style = SectionStyle, modifier = Modifier.weight(1f).semantics { heading() })
+            if (toFix > 0) NfBadge("채울 날 ${toFix}일", Tone.Warning) else NfBadge("모두 채워짐", Tone.Success)
+        }
+        Text("점이 있는 날을 누르면 부족한 이유와 빈 칸이 보여요. 빈 칸을 눌러 간호사를 배치해요.", style = CaptionStyle)
+        Row(Modifier.fillMaxWidth()) {
+            listOf("일", "월", "화", "수", "목", "금", "토").forEachIndexed { i, d ->
+                Text(d, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = CaptionStyle,
+                    color = when (i) { 0 -> C.danger; 6 -> C.info; else -> C.muted })
+            }
+        }
+        val lead = ym.atDay(1).dayOfWeek.value % 7
+        val cells = List(lead) { null } + (1..ym.lengthOfMonth()).map { ym.atDay(it) }
+        cells.chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth()) {
+                (0 until 7).forEach { i ->
+                    val day = week.getOrNull(i)
+                    Box(Modifier.weight(1f).padding(2.dp)) {
+                        if (day != null) {
+                            val key = day.toString()
+                            val mark = marks[key]
+                            val isFocus = key == focus
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(if (isFocus) C.brandSoft else Color.Transparent)
+                                    .then(if (isFocus) Modifier.border(1.dp, C.brand, RoundedCornerShape(10.dp)) else Modifier)
+                                    .clickable(enabled = enabled, role = Role.Button) { onSelect(if (isFocus) null else key) }
+                                    .semantics {
+                                        contentDescription = "${draftDayLabel(key)} " + when (mark) { DayMark.RULE -> "규칙 위반 있음"; DayMark.SHORT -> "인원 부족"; DayMark.OK -> "모두 배치됨"; null -> "근무 칸 없음" }
+                                        selected = isFocus
+                                    }
+                                    .testTag("review-day-${day.dayOfMonth}")
+                                    .padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text("${day.dayOfMonth}", style = BodyStyle, fontWeight = if (isFocus) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (mark == null) C.muted else C.text)
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(when (mark) { DayMark.RULE -> C.danger; DayMark.SHORT -> C.warning; else -> Color.Transparent }))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } }
+}
+
+/** The picked date: placed/required per shift, then each slot to fix with the reason it falls short. */
+@Composable
+private fun DayPanel(date: String, roster: DraftRoster, shortages: List<DayShortage>, s: DraftReviewState, teamOf: (String?) -> String?,
+                     onSelect: (String) -> Unit, onClose: () -> Unit) {
+    val totals = dayTotals(roster.slots, date)
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(draftDayLabel(date), style = SectionStyle, modifier = Modifier.weight(1f).semantics { heading() })
+            TextButton(onClick = onClose) { Text("닫기", color = C.brand) }
+        }
+        if (totals.isNotEmpty()) Text(totals.joinToString(" · ") { "${it.code} ${it.assigned}/${it.required}" }, style = CaptionStyle,
+            color = if (totals.any { it.assigned < it.required }) C.danger else C.secondary)
+        if (shortages.isEmpty()) Text(if (totals.isEmpty()) "이 날은 필요한 근무 칸이 없어요." else "이 날은 필요한 칸이 모두 채워졌어요.", style = BodyStyle)
+        shortages.forEach { item ->
+            val slot = item.slot
+            val isSelected = slot.slotId == s.selectedSlotId
+            val who = slot.assignment?.displayName ?: "빈 칸"
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (isSelected) C.brandSoft else C.dangerSoft)
+                    .border(1.dp, if (isSelected) C.brand else C.border, RoundedCornerShape(12.dp))
+                    .clickable(enabled = !s.running, role = Role.Button) { onSelect(slot.slotId) }
+                    .semantics(mergeDescendants = true) { contentDescription = "${slot.shiftCode} ${teamOf(slot.teamId) ?: ""} $who${if (slot.seniorRequired) " 선임 필요" else ""}. ${item.reason}"; selected = isSelected }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ShiftChip(slot.shiftCode)
+                Column(Modifier.weight(1f)) {
+                    Text(listOfNotNull(teamOf(slot.teamId), who, if (slot.seniorRequired) "선임 필요" else null).joinToString(" · "), style = BodyStyle, fontWeight = FontWeight.Medium, color = C.text)
+                    Text(item.reason, style = CaptionStyle, color = C.danger)
+                }
+                Text(if (slot.assignment == null) "배치" else "고치기", style = BodyStyle, color = C.brand, fontWeight = FontWeight.Medium)
+            }
+        }
+    } }
 }
 
 /** Where a revision stands: which version nurses see, how much differs, and the way back to the published roster. */
