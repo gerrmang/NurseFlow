@@ -1,39 +1,45 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { nurseAccounts } from '../demo/data.mjs';
 
 const require = createRequire(import.meta.url);
 
 /** Real Chromium + Vite + web cookie login + Spring. No recorded responses or demo-mode interception. */
-export async function verifyWebBrowser({ root, baseUrl, wardId, cases, proof }) {
+export async function verifyWebBrowser({ root, baseUrl, wardId, cases, proof, scope }) {
+  scope.signal.throwIfAborted();
   const origin = 'http://localhost:5173';
   // Never attach to or stop a user's existing dev server.
   try { await fetch(origin, { signal: AbortSignal.timeout(1000) }); throw new Error('B12: 5173 포트가 사용 중입니다.'); }
   catch (e) { if (e.message.startsWith('B12:')) throw e; }
   const viteCli = path.join(path.dirname(require.resolve('vite/package.json', { paths: [path.join(root, 'web')] })), 'bin/vite.js');
-  const vite = spawn(process.execPath, [viteCli, '--port', '5173', '--strictPort'], {
+  const vite = scope.spawn(process.execPath, [viteCli, '--port', '5173', '--strictPort'], {
     cwd: path.join(root, 'web'), env: { ...process.env, VITE_DEV_API_TARGET: baseUrl }, windowsHide: true, stdio: 'ignore',
   });
   let launchFailed = false;
   vite.on('error', () => { launchFailed = true; });
   let browser;
+  let releaseBrowser;
   try {
     let ready = false;
     for (let i = 0; i < 60; i++) {
+      scope.signal.throwIfAborted();
       if (launchFailed || vite.exitCode !== null) throw new Error('B12 웹 서버 시작 실패');
       try { if ((await fetch(origin, { signal: AbortSignal.timeout(1000) })).ok) { ready = true; break; } } catch { /* Starting. */ }
       await delay(250);
     }
     assert.ok(ready, 'B12 웹 서버 준비 시간 초과');
     const { chromium } = require(require.resolve('playwright', { paths: [path.join(root, 'web')] }));
-    browser = await chromium.launch();
+    const launching = chromium.launch();
+    releaseBrowser = scope.defer(async () => { const opened = await launching; await opened.close(); });
+    browser = await launching;
+    scope.signal.throwIfAborted();
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
     await page.goto(`${origin}/login`);
     await page.getByRole('button', { name: /카카오로 시작하기/ }).click();
-    await page.getByRole('link', { name: /가상 간호사 A2/ }).click();
+    await page.getByRole('link', { name: `${nurseAccounts[0].nurse} (간호사 화면)`, exact: true }).click();
     await page.waitForURL(/\/wards\/[^/]+/, { timeout: 30_000 });
     for (const c of cases) {
       const [personalResponse] = await Promise.all([
@@ -62,10 +68,7 @@ export async function verifyWebBrowser({ root, baseUrl, wardId, cases, proof }) 
     await context.close();
   } finally {
     if (browser) await browser.close();
-    if (vite.exitCode === null) {
-      const exited = new Promise(resolve => vite.once('exit', resolve));
-      vite.kill();
-      await Promise.race([exited, delay(5000)]);
-    }
+    releaseBrowser?.();
+    await scope.stopChild(vite);
   }
 }

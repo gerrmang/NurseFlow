@@ -10,24 +10,50 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.nurseflow.app.MainActivity
 import com.nurseflow.app.NurseFlowApplication
 import com.nurseflow.app.core.network.ScheduleRequirements
+import com.nurseflow.app.core.demo.DemoRecording
+import com.nurseflow.app.core.demo.DemoRole
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.YearMonth
 
 /** PR #111–114 through the real Activity, navigation and on-device fictional demo. No saved user session. */
 @RunWith(AndroidJUnit4::class)
 class AndroidRedesignDemoDeviceTest {
     @get:Rule val rule = createEmptyComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private fun recording(): DemoRecording {
+        assumeTrue("Run scripts/e2e/android-redesign-demo.mjs explicitly", InstrumentationRegistry.getArguments().getString("androidRedesignE2e") == "true")
+        val data = instrumentation.targetContext.assets.open("demo/demo-data.json").bufferedReader().use { DemoRecording.parse(it.readText()) }
+        assertEquals("시연 자료를 기기 현재 월에 맞춰 갱신하세요.", YearMonth.now().toString(), data.thisMonth)
+        assertEquals(YearMonth.parse(data.thisMonth).plusMonths(1).toString(), data.nextMonth)
+        return data
+    }
+    private fun monthLabel(month: String): String = YearMonth.parse(month).let { "${it.year}년 ${it.monthValue}월" }
     private fun waitText(text: String) = rule.waitUntil(15_000) {
         rule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
     }
+    private fun reveal(text: String, clickable: Boolean = false) {
+        val match = if (clickable) hasText(text, substring = false) and hasClickAction() else hasText(text, substring = false)
+        rule.waitUntil(15_000) {
+            if (rule.onAllNodes(match).fetchSemanticsNodes().isEmpty()) {
+                if (rule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty()) {
+                    runCatching { rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(match) }
+                }
+            }
+            rule.onAllNodes(match).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
     private fun click(text: String) {
-        waitText(text)
-        val node = rule.onAllNodesWithText(text, substring = false).onFirst()
+        reveal(text, clickable = true)
+        val match = hasText(text, substring = false) and hasClickAction() and isEnabled()
+        rule.waitUntil(15_000) { rule.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+        val node = rule.onAllNodes(match).onFirst()
         runCatching { node.performScrollTo() }
         node.performClick()
         rule.waitForIdle()
@@ -50,7 +76,7 @@ class AndroidRedesignDemoDeviceTest {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
 
     @Test fun adminNavigationHeadersAndDraftMonthTransfer() {
-        val issues = mutableListOf<String>()
+        val recorded = recording()
         launch().use { scenario ->
             try {
                 waitText("시연 계정으로 둘러보기")
@@ -69,8 +95,12 @@ class AndroidRedesignDemoDeviceTest {
                 tab("MEMBERS")
                 waitText("팀·간호사")
                 capture("03-members")
-                rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("가상 간호사 A1", substring = true))
-                rule.onNodeWithText("가상 간호사 A1", substring = true).performClick()
+                val firstName = runBlocking {
+                    val demo = (instrumentation.targetContext.applicationContext as NurseFlowApplication).demoContainer
+                    demo.staffAdminApi().staff(demo.api.wards().items.single().wardId).items.first().displayName
+                }
+                rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText(firstName, substring = true))
+                rule.onNodeWithText(firstName, substring = true).performClick()
                 rule.onNodeWithContentDescription("뒤로").assertExists()
                 capture("04-member-detail")
                 back()
@@ -78,12 +108,11 @@ class AndroidRedesignDemoDeviceTest {
                 waitText("병동 바꾸기")
                 capture("05-admin-more")
                 click("초대 관리")
-                val invitationsLoaded = runCatching { waitText("초대 목록") }.isSuccess
-                if (!invitationsLoaded) issues.add("초대 관리 시연: 초대 목록 로드 실패")
+                reveal("초대 목록")
                 rule.onNodeWithContentDescription("뒤로").assertExists()
                 capture("06-invitations")
                 click("새로고침")
-                if (!invitationsLoaded) waitText("다시 시도") else waitText("초대 목록")
+                reveal("초대 목록")
                 back()
                 click("근무 설정")
                 waitText("설정 항목: 근무 유형")
@@ -98,8 +127,7 @@ class AndroidRedesignDemoDeviceTest {
                 back()
                 tab("ROSTER")
                 click("초안 작성·검토")
-                rule.onNodeWithContentDescription("다음 달").performClick()
-                waitText("2027년 1월 근무표 검토")
+                waitText("${monthLabel(recorded.nextMonth)} 근무표 검토")
                 waitText("근무 칸")
                 capture("09-draft-review")
                 rule.onNodeWithText("근무 칸", substring = false).performScrollTo()
@@ -109,12 +137,12 @@ class AndroidRedesignDemoDeviceTest {
                     val demo = (instrumentation.targetContext.applicationContext as NurseFlowApplication).demoContainer
                     val ward = demo.api.wards().items.single().wardId
                     val api = demo.scheduleSettingsApi()
-                    val id = requireNotNull(api.rosters(ward, "2027-01").body()).items.single { it.status == "DRAFT" }.rosterId
+                    val id = requireNotNull(api.rosters(ward, recorded.nextMonth).body()).items.single { it.status == "DRAFT" }.rosterId
                     val current = api.roster(id)
                     check(api.requirements(id, requireNotNull(current.headers()["ETag"]), ScheduleRequirements(emptyList())).isSuccessful)
                 }
                 rule.onNodeWithContentDescription("이전 달").performClick()
-                waitText("2026년 12월 근무표 검토")
+                waitText("${monthLabel(recorded.thisMonth)} 근무표 검토")
                 rule.onNodeWithContentDescription("다음 달").performClick()
                 waitText("필요 인원 입력하기")
                 capture("10-empty-demand")
@@ -123,24 +151,25 @@ class AndroidRedesignDemoDeviceTest {
                 // Open the demand panel to verify PR #114's carried month rather than just the header.
                 click("설정 항목: 근무 유형")
                 click("팀별 필요 인원")
-                waitText("2027-01")
+                waitText(recorded.nextMonth)
                 capture("11-carried-month")
                 scenario.recreate()
-                waitText("2027-01")
+                waitText(recorded.nextMonth)
                 back()
                 tab("MORE")
                 click("로그아웃")
                 waitText("시연 계정으로 둘러보기")
-                assertTrue(issues.joinToString("; "), issues.isEmpty())
             } catch (error: Throwable) { capture("failure-admin"); throw error }
         }
     }
 
     @Test fun nurseCalendarRequestsReentryAndRoleMenus() {
+        val recorded = recording()
+        val submitted = "${recorded.nextMonth}-28 · 신청"
         launch().use { scenario ->
             try {
                 waitText("시연 계정으로 둘러보기")
-                click("간호사 A2")
+                click("간호사 ${recorded.roles.getValue(DemoRole.NURSE).displayName}")
                 rule.waitUntil(15_000) { rule.onAllNodesWithTag("tab-HOME").fetchSemanticsNodes().isNotEmpty() }
                 rule.onNodeWithTag("tab-MEMBERS").assertDoesNotExist()
                 capture("12-nurse-home")
@@ -151,19 +180,19 @@ class AndroidRedesignDemoDeviceTest {
                 capture("14-ward-roster")
                 tab("REQUESTS")
                 click("다음 달 ›")
-                waitText("2027년 1월")
+                waitText(monthLabel(recorded.nextMonth))
                 capture("15-off-requests")
                 rule.onNodeWithTag("off-list").performScrollToNode(hasTestTag("off-day-28"))
                 rule.onNodeWithTag("off-day-28").onChild().performClick()
-                click("신청")
+                click("희망 오프 제출")
                 capture("16-request-confirmation")
                 click("제출")
-                rule.onNodeWithTag("off-list").performScrollToNode(hasText("2027-01-28 · 신청", substring = false))
-                rule.onNodeWithText("2027-01-28 · 신청", substring = false).assertIsDisplayed()
+                rule.onNodeWithTag("off-list").performScrollToNode(hasText(submitted, substring = false))
+                rule.onNodeWithText(submitted, substring = false).assertIsDisplayed()
                 capture("17-request-saved")
                 scenario.recreate()
-                waitText("2027년 1월")
-                rule.onNodeWithTag("off-list").performScrollToNode(hasText("2027-01-28 · 신청", substring = false))
+                waitText(monthLabel(recorded.nextMonth))
+                rule.onNodeWithTag("off-list").performScrollToNode(hasText(submitted, substring = false))
                 tab("MORE")
                 waitText("병동 바꾸기")
                 assertTrue(rule.onAllNodesWithText("초대 관리", substring = false).fetchSemanticsNodes().isEmpty())
@@ -171,10 +200,10 @@ class AndroidRedesignDemoDeviceTest {
                 capture("18-nurse-more")
                 tab("REQUESTS")
                 // A fresh tab entry deliberately opens the current month; rotation preserves the chosen month.
-                waitText("2026년 12월")
+                waitText(monthLabel(recorded.thisMonth))
                 click("다음 달 ›")
-                waitText("2027년 1월")
-                rule.onNodeWithTag("off-list").performScrollToNode(hasText("2027-01-28 · 신청", substring = false))
+                waitText(monthLabel(recorded.nextMonth))
+                rule.onNodeWithTag("off-list").performScrollToNode(hasText(submitted, substring = false))
                 tab("MORE")
                 click("로그아웃")
                 waitText("시연 계정으로 둘러보기")

@@ -88,8 +88,8 @@ class B12CrossClientDeviceTest {
             rule.onNodeWithText("병동 전체", substring = false).performClick()
             rule.waitUntil(15_000) { model.state.value.content is RosterContent.Ward }
             assertEquals(expected.getInt("unfilled"), (model.state.value.content as RosterContent.Ward).days.sumOf { day -> day.groups.sumOf { it.unfilled } })
-            rule.onNodeWithContentDescription(dateLabel(YearMonth.parse(month).atDay(9)) + " D").performScrollTo().performClick()
-            if (expected.getInt("unfilled") > 0) rule.onNodeWithText("빈 칸 1", substring = false).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithContentDescription(dateLabel(YearMonth.parse(month).atDay(9)) + " D", substring = true).performScrollTo().performClick()
+            if (expected.getInt("unfilled") > 0) rule.onNodeWithText("미충원 1", substring = false).performScrollTo().assertIsDisplayed()
             rule.waitForIdle()
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())

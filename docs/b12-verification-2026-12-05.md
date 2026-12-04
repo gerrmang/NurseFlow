@@ -1,6 +1,6 @@
 # B12 교차 클라이언트 E2E 검증
 
-기준: `dev` `9b43d373`, 작업 브랜치 `codex/cross-client-e2e`, 2026-12-05(KST).
+기준: 최초 `dev` `9b43d373`에서 구현한 뒤 `origin/dev` `cc143b56`을 통합했다. 작업 브랜치 `codex/cross-client-e2e`, 2026-12-05(KST).
 
 ## 재현 범위
 
@@ -17,7 +17,7 @@
 
 웹은 실제 API 어댑터·PublishedRosterStore·React 페이지를 jsdom에서 검사한 뒤, Chromium에서 가상 외부 OIDC를 거치는 실제 웹 쿠키 로그인과 본인/병동 공개표·버전 기록을 확인한다. 데모 모드나 API 응답 가로채기를 사용하지 않는다.
 
-Android는 같은 실행 중인 서버의 간호사 세션을 실제 refresh API로 복원한다. 실제 Retrofit·SessionManager·PublishedRosterViewModel·Compose PublishedRosterScreen을 Pixel_10 에뮬레이터에서 실행한다. 본인 배정을 웹과 같은 기준값으로 대조하고 병동 전체 보기에서 9일을 선택한다. 미충원 시 `빈 칸 1`의 실제 표시를 확인한다. MainActivity의 전체 탭 이동·SDK 로그인은 이 테스트 범위가 아니다.
+Android는 같은 실행 중인 서버의 간호사 세션을 실제 refresh API로 복원한다. 실제 Retrofit·SessionManager·PublishedRosterViewModel·Compose PublishedRosterScreen을 Pixel_10 에뮬레이터에서 실행한다. 본인 배정을 웹과 같은 기준값으로 대조하고 병동 전체 보기에서 9일을 선택한다. 최신 dev의 `인원 부족` 접근성 표시와 `미충원 1`의 실제 표시를 확인한다. MainActivity의 전체 탭 이동·SDK 로그인은 이 테스트 범위가 아니다.
 
 ## 실행
 
@@ -35,18 +35,20 @@ node scripts/e2e/b12-cross-client.mjs --jar backend/build/libs/nurseflow-backend
 
 `--api-only`를 명시하면 서버 시나리오만 수행한다. 이 모드의 성공은 B12 교차 클라이언트 통과가 아니다. 일반 Vitest/Android 실행에서는 opt-in 검사를 건너뛰며, 통합 실행기가 환경변수·기기 runner argument를 전달한다. 토큰은 메모리에서만 전달하고 JSON 결과에는 허용한 집계 필드만 기록한다. 서버 로그·인증 원문·브라우저 storage state·HAR는 저장하지 않는다.
 
+기존 adb reverse 매핑은 `--no-rebind`로 보존하고, 이번 실행에서 만든 매핑만 정리한다. SIGINT/SIGTERM에서는 비동기 정리를 기다려 소유 Java·Vite·Chromium·검사 자식과 포워딩을 정리한다. `node --test scripts/e2e/process-scope.test.mjs`의 2개 하네스로 자식 종료·다른 프로세스 보존·SIGINT handler 정리 순서를 확인했다. 이는 실제 OS Ctrl+C로 전체 기기 흐름을 독립 재현한 검증은 아니다.
+
 ## 시연 기록
 
 - [실행 결과 JSON](verification/b12/result.json)
 - 완전 충원: [웹 본인](verification/b12/web-complete-personal.png), [웹 병동](verification/b12/web-complete-ward.png), [웹 버전](verification/b12/web-complete-revision.png), [Android 병동](verification/b12/android-complete.png)
 - 미충원: [웹 본인](verification/b12/web-shortage-personal.png), [웹 병동](verification/b12/web-shortage-ward.png), [웹 버전](verification/b12/web-shortage-revision.png), [Android 병동](verification/b12/android-shortage.png)
 
-최종 통합 실행은 종료 코드 0이며 Android 계측 XML은 2개 통과·실패/오류/건너뜀 0(14.807초), 웹 실연동 Vitest는 1개 통과다. Chromium은 두 달의 본인/병동 표와 공개본 v4를 확인했다. 결과 JSON의 scope는 `web-client-and-android-device`다.
+최신 dev 통합·독립 리뷰 수정 후 최종 실행은 종료 코드 0이며 Android 계측 XML은 2개 통과·실패/오류/건너뜀 0(10.327초), 웹 실연동 Vitest는 1개 통과다. Chromium은 두 달의 본인/병동 표와 공개본 v4를 확인했다. 결과 JSON의 scope는 `web-client-and-android-device`다.
 
-별도 검사: backend `bootJar --offline --no-daemon` 성공. Android 단위 376개 중 372통과·기존 opt-in 4건너뜀·실패/오류 0. 웹 `tsc -p tsconfig.json --noEmit`·B12 파일 ESLint, 실행기 2개의 `node --check`·`git diff --check` 통과. Android `:app:lintDebug --offline --no-daemon` 성공(오류 0·경고 8·정보 6). 서버/웹 전체 단위 검사는 이번에 재실행하지 않았다.
+최신 dev 통합 후 별도 검사: backend test·bootJar 성공(410개 중 405통과·5건너뜀), Android 단위 385개 중 381통과·4건너뜀, 앱·계측 APK·Lint 성공. 웹 api:check·typecheck·lint·build, 전체 Vitest `--maxWorkers=2 --testTimeout=15000`에서 749통과·8건너뜀. 모든 최종 검사 실패/오류 0. 기본 5초 웹 실행에서 시간 초과가 있었고 제한 시간·동시 수를 명시해 재검증했다. Node 실행기 구문·취소 하네스 2개·`git diff --check`도 통과했다.
 
-화면 캡처는 실제 출력 PNG를 열어 웹·Android 미충원 1칸 표시를 확인했다. 별도 독립 리뷰는 수행하지 않았다. 이번 실행이 만든 서버·Vite·adb reverse·읽기 전용 에뮬레이터는 종료했다.
+화면 캡처는 실제 출력 PNG를 열어 웹·Android 미충원 1칸 표시를 확인했다. 별도 독립 리뷰에서 P3 3건을 고친 뒤 재검토에서 해결을 확인했으며 추가 P1~P3 발견은 없었다. 리뷰어는 전체 동적 검사를 독립 재실행하거나 GitHub 승인을 제출하지 않았다. 실행이 만든 서버·Vite·adb reverse·읽기 전용 에뮬레이터는 작업 종료 시 정리한다.
 
 ## 제한·배포·롤백
 
-실제 Kakao·물리 기기·운영 DB·배포·GitHub CI는 검사하지 않는다. 브라우저의 관리자 설정/자동배치/확정 버튼을 전부 클릭하는 시연은 아니며, 그 쓰기 흐름은 실제 서버 API로 실행한다. 이번 변경은 테스트 실행기·기기/웹 테스트·Playwright 개발 의존성·검증 기록이다. 운영 API·DB·제품 코드는 변경하지 않는다. 롤백은 이 파일들과 B12 테스트 및 개발 의존성 변경을 되돌리는 것으로 충분하다. 사용자 로컬 DB는 읽거나 변경하지 않는다.
+실제 Kakao·물리 기기·운영 DB·배포는 검사하지 않는다. 원격 CI 상태는 PR 게시 후 별도 확인한다. 브라우저의 관리자 설정/자동배치/확정 버튼을 전부 클릭하는 시연은 아니며, 그 쓰기 흐름은 실제 서버 API로 실행한다. 서버 API·DB 변경은 없다. 병행한 Android 시연의 기본 staff 쿼리 복구는 별도 [디자인 검증 기록](android-redesign-verification-2026-12-05.md)을 따른다. 롤백은 시연 쿼리 보완과 추가 실행기·테스트·개발 의존성·기록을 되돌리는 것으로 충분하다. 사용자 로컬 DB는 읽거나 변경하지 않는다.

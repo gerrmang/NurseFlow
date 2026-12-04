@@ -1,5 +1,17 @@
 # 공유 작업 현황
 
+## B12·Android 시연 실패 수정·독립 리뷰·PR 준비 (2026-12-05, Codex)
+
+- 최종 독립 리뷰 지점: 2026-12-05 04:38:26 KST, `C:\Users\jjang\IdeaProjects\NurseFlow`/`codex/cross-client-e2e`, HEAD `47c50bd3`, staged binary diff SHA-256 `d06510aa1dd142b5aa324435d65fb574da97e8fc118694fb4081f656f5061290`, 리뷰 주체 `/root/b12_independent_review`. 3건 수정 및 결과 원문/JSON/문서 재확인 완료, 추가 조치할 P1~P3 없음. 이 리뷰 지점 메타데이터만 확인 후 추가했다.
+
+- 사용자 최종 지시인 실패 수정 → 독립 리뷰 → PR 게시 순서로 진행했다. 기존 검사/시연을 `f5102ae2`에 체크포인트 커밋한 뒤 최신 `origin/dev` `cc143b56`(#115~#118)을 `47c50bd3`으로 통합했다. 현재 브랜치 `codex/cross-client-e2e`, 공유 worktree 유지. 사용자 `nurseflow.mv.db`·`nurseflow.trace.db`는 제외·보존한다.
+- Android 시연 초대 목록 실패 수정: 정확한 녹화를 우선하고 `/wards/{id}/staff`의 단일 `includeInactive=false`만 같은 역할의 기본 staff 녹화로 연결했다. 다른 필터·잘못된 값·다른 경로의 404는 유지한다. 실제 InvitationApi 회귀는 수정 전 HTTP 404 실패, 수정 후 통과를 확인했다. 기본 쿼리/알 수 없는 쿼리 회귀도 추가했다. 서버 API·DB·운영 환경변수 변경 없음, 실제 계정 경로의 동작 변경 없음.
+- 명시적으로 요청된 독립 리뷰(`/root/b12_independent_review`)에서 P3 3건을 확인했다: 기존 adb reverse 덮어쓰기·삭제, 고정 월/최신 초안 초기 월 혼용, 취소 시 비동기 정리 누락. `--no-rebind`와 성공 Set, 시연 녹화 월 전제·opt-in·동적 월 및 올바른 초기 월, 소유 프로세스/브라우저/서버/포워딩/원격 녹화 취소 정리를 반영했다. 수정 diff 재검토에서 3건 해결 및 추가 P1~P3 없음. 독립 리뷰어는 구문·공백 검사를 수행했고 전체 동적 검사를 독립 재실행하거나 GitHub 승인을 제출하지 않았다.
+- 최종 실행: Android 디자인 시연 **2/2 통과(44.262초)**, 주요 PNG 20개·45.819초 MP4·passed=true JSON 갱신. B12 웹 실연동 Vitest **1/1**, 실제 Chromium 양월 본인/병동·버전 확인, Android **2/2(10.327초, 실패·오류·건너뜀 0)**, 전체 실행기 종료 0. 최신 dev의 한국 시연 이름·희망 오프 제출 제목/버튼·초안 기본 다음 달·인원 부족 접근성/미충원 문구에 맞춰 선택자를 보정했다. 실제 활성 클릭 노드를 고르고 지연 목록은 스크롤한다. 이전 오류 PNG는 before-fix-invitations.png에 남겼다.
+- 전체 검증: backend `test bootJar --offline --no-daemon` 성공, XML 410개 중 **405통과·opt-in 5건너뜀·실패/오류 0**. Android 단위 385개 중 **381통과·opt-in 4건너뜀·실패/오류 0**, 앱·계측 APK·Lint 성공. 웹 api:check·typecheck·lint·build 성공, 전체 `--run --maxWorkers=2 --testTimeout=15000`에서 **749통과·opt-in 8건너뜀·실패 0**. 첫 웹 기본 실행 6실패(시간 초과·비동기 UI), worker2 실행 1시간 초과를 기록하고 제한 시간을 명시해 재검증했다. 기존 테스트 기대값은 바꾸지 않았다. 대형 청크 경고는 유지한다.
+- 실행기 취소 하네스 **2/2 통과**: 소유 자식 종료·다른 live 프로세스 보존, SIGINT handler의 비동기 정리 후 종료를 확인했다. 실제 OS Ctrl+C로 전체 기기 흐름을 독립 재현한 결과로 과장하지 않는다. Verify Demo seed checks에 이 Node 하네스를 추가했다. Node 구문 검사·git diff --check 통과. 실제 Kakao·물리 기기·운영 DB·Figma 픽셀 대조·실제 배포는 미실행이다.
+- 배포 영향은 Android 시연 읽기·개발 의존성/검사 도구이며 운영 DB 마이그레이션은 없다. 롤백은 시연 쿼리 보완·추가 검사/도구/개발 의존성/기록을 복원한다. 길게 펼쳐지는 초안 진단 목록은 기존 사용성 관찰로 남기고 이번에 제품 화면을 재설계하지 않았다. 임시 Java/OIDC/Vite·adb reverse·녹화·읽기 전용 에뮬레이터를 정리했다. 이 브랜치에서 최종 커밋·푸시하고 dev 대상 일반 PR을 게시한다. 병합·배포는 하지 않는다. 원격 CI와 PR 번호는 게시 후 별도 확인한다.
+
 ## Android #111~#114 디자인 시연·기기 동작 검사 (2026-12-05, Codex)
 
 - 사용자 요청으로 `dev` `9b43d373`의 디자인 수정 범위를 실제 MainActivity·앱 내 시연 모드로 확인했다. 같은 공유 worktree/`codex/cross-client-e2e`에서 기존 B12 변경을 보존했다. `AndroidRedesignDemoDeviceTest`와 `scripts/e2e/android-redesign-demo.mjs`를 추가했으며 제품 코드는 수정하지 않았다.

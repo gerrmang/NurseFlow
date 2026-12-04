@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startRuntime } from '../demo/runtime.mjs';
 import { verifyWebBrowser } from './b12-web-browser.mjs';
+import { processScope, onTermination } from './process-scope.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const { values } = parseArgs({ options: {
@@ -19,27 +19,40 @@ const { values } = parseArgs({ options: {
 if (!values.jar) throw new Error('--jar에 이 checkout의 bootJar를 지정하세요.');
 if (!values['api-only'] && (!values.serial || !values.adb)) throw new Error('--serial 및 --adb로 테스트 기기를 명시하세요. API 검사만 하려면 --api-only.');
 const proof = path.join(root, 'docs/verification/b12');
-const runtime = await startRuntime({ jar: values.jar, port: 18120 });
+const scope = processScope();
+let runtime, starting;
 let control;
-let reversed = false;
+const reversed = new Set();
+const ending = onTermination(async () => {
+  await scope.stop();
+  // Cleanup adb commands must remain usable after the work scope is aborted.
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  for (const port of reversed) await promisify(execFile)(values.adb, ['-s', values.serial, 'reverse', '--remove', `tcp:${port}`], { windowsHide: true, timeout: 5000 }).catch(() => {});
+  if (control) { control.closeAllConnections(); await new Promise(resolve => control.close(resolve)); }
+  if (starting) await starting.catch(() => {});
+  await runtime?.stop();
+});
 const results = [];
 let stage = '관리자·초대 가입·설정';
 async function run(command, args, cwd = root, env = {}) {
   await new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, windowsHide: true, stdio: 'inherit' });
+    const child = scope.spawn(command, args, { cwd, env: { ...process.env, ...env }, windowsHide: true, stdio: 'inherit' });
     child.once('error', () => reject(new Error('검사 프로세스를 시작하지 못했습니다.')));
     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`검사 프로세스 종료 코드 ${code}`)));
   });
 }
 try {
+  starting = startRuntime({ jar: values.jar, port: 18120, signal: scope.signal });
+  runtime = await starting;
   const admin = await runtime.login('b12-admin');
   const nurse = await runtime.login('nurse-a2');
   const other = await runtime.login('nurse-b2');
   const outsider = await runtime.login('b12-outsider');
-  const get = p => admin('GET', `/api/v1${p}`);
-  const write = (method, p, body, etag) => admin(method, `/api/v1${p}`, body, {
+  const get = p => { scope.signal.throwIfAborted(); return admin('GET', `/api/v1${p}`); };
+  const write = (method, p, body, etag) => { scope.signal.throwIfAborted(); return admin(method, `/api/v1${p}`, body, {
     'Idempotency-Key': randomUUID(), ...(etag ? { 'If-Match': etag } : {}),
-  });
+  }); };
   const hospital = (await get('/hospitals/search?query=B6')).data.items[0];
   assert.ok(hospital);
   const ward = (await write('POST', '/wards', { hospital: { source: hospital.source, externalId: hospital.externalId },
@@ -145,10 +158,12 @@ try {
     await run(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', 'src/roster/B12CrossClient.server.test.tsx'], path.join(root, 'web'), { NURSEFLOW_B12_E2E: '1' });
     stage = '웹 Chromium 실제 화면';
     await mkdir(proof, { recursive: true });
-    await verifyWebBrowser({ root, baseUrl: runtime.baseUrl, wardId: ward.wardId, cases, proof });
+    await verifyWebBrowser({ root, baseUrl: runtime.baseUrl, wardId: ward.wardId, cases, proof, scope });
     stage = 'Android 실제 화면';
-    for (const port of [18120, 18121]) await run(values.adb, ['-s', values.serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
-    reversed = true;
+    for (const port of [18120, 18121]) {
+      await run(values.adb, ['-s', values.serial, 'reverse', '--no-rebind', `tcp:${port}`, `tcp:${port}`]);
+      reversed.add(port);
+    }
     await run(process.platform === 'win32' ? 'cmd.exe' : './gradlew', process.platform === 'win32'
       ? ['/d', '/c', 'gradlew.bat', ':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.class=com.nurseflow.app.feature.roster.B12CrossClientDeviceTest', '-Pandroid.testInstrumentationRunnerArguments.b12E2e=true', '--offline', '--no-daemon']
       : [':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.class=com.nurseflow.app.feature.roster.B12CrossClientDeviceTest', '-Pandroid.testInstrumentationRunnerArguments.b12E2e=true', '--offline', '--no-daemon'], path.join(root, 'android'), { ANDROID_SERIAL: values.serial });
@@ -164,7 +179,5 @@ try {
   console.error(`B12 실패 단계: ${stage}`);
   throw error;
 } finally {
-  if (reversed) for (const port of [18120, 18121]) await run(values.adb, ['-s', values.serial, 'reverse', '--remove', `tcp:${port}`]).catch(() => {});
-  if (control) { control.closeAllConnections(); await new Promise(resolve => control.close(resolve)); }
-  await runtime.stop();
+  await ending.close(); ending.dispose();
 }
