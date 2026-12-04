@@ -335,7 +335,7 @@ class RosterService(
         if (roster.status != "DRAFT") throw BusinessException(ErrorCode.NOT_DRAFT)
         val slot = repo.slots(roster.id).firstOrNull { it.id == input.slotId }
             ?: throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
-        val violations = candidateViolations(roster, slot, input.nurseId)
+        val violations = manualViolations(roster, slot, input.nurseId).first
         return AssignmentValidation(violations.isEmpty(), violations, rosterRevision = roster.revision)
     }
 
@@ -361,10 +361,11 @@ class RosterService(
             }
             repo.unassignSlot(fromId, roster.id)
         }
-        val violations = candidateViolations(roster, slot, input.nurseId)
+        val (violations, autoOff) = manualViolations(roster, slot, input.nurseId)
         if (violations.isNotEmpty()) {
             throw BusinessException(ErrorCode.RULE_VIOLATION, ruleViolations = violations)
         }
+        autoOff?.let { repo.deleteRestDays(roster.id, listOf(it)) }
         repo.assignSlot(slotId, roster.id, input.nurseId, input.locked)
         repo.increment(roster.id)
         return view(repo.findRoster(roster.id)!!).also { recordReplay(idempotencyKey, action, payload, it) }
@@ -664,6 +665,7 @@ class RosterService(
         repo.insertRestDays(roster.id, sofSuggestions)
         val (offSuggestions, offDiagnostics) = suggestOff(roster, placedSlots, soft)
         repo.insertRestDays(roster.id, offSuggestions)
+        repo.insertRestDays(roster.id, fillOff(roster, placedSlots, soft))
         val finalSlots = placedSlots
         val finalContext = loadValidationContext(roster, finalSlots)
         val nurseCache = mutableMapOf<UUID, DbNurse?>()
@@ -706,7 +708,9 @@ class RosterService(
         val roster = repo.activePublished(wardId, month)
             ?: throw BusinessException(ErrorCode.PUBLISHED_ROSTER_NOT_FOUND)
         val v = view(roster)
-        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots)
+        val names = repo.nurseNames(wardId)
+        val rests = repo.restDays(roster.id).map { PublishedRestDay(it.nurseId, names[it.nurseId] ?: "간호사", it.date, it.kind.name) }
+        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests)
     }
 
     @Transactional(readOnly = true)
@@ -719,7 +723,8 @@ class RosterService(
             ?: throw BusinessException(ErrorCode.PUBLISHED_ROSTER_NOT_FOUND)
         val own = repo.slots(roster.id).filter { it.nurseId == nurseId }
             .map { PersonalAssignment(it.date, it.shiftCode, it.startsAt, it.endsAt) }
-        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own)
+        val rests = repo.restDays(roster.id).filter { it.nurseId == nurseId }.map { PersonalRestDay(it.date, it.kind.name) }
+        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own, rests)
     }
 
     /** A17: every publication of the month, newest first. Any ward member; no draft and no content. */
@@ -908,6 +913,17 @@ class RosterService(
             hours.size == check.hourShortfalls.size &&
             hours.associate { it.nurseId to it.shortfallMinutes } == check.hourShortfalls.associate { it.nurseId to it.shortfallMinutes }
         if (!matches) throw BusinessException(ErrorCode.CONFIRM_ACK_MISMATCH)
+    }
+
+    /**
+     * A manual placement: an OF automatic placement put on that day gives way to it, so the nurse is checked without
+     * it and the caller removes it on assignment. An OF or SOF the admin entered still blocks the day.
+     */
+    private fun manualViolations(roster: DbRoster, slot: DbSlot, nurseId: UUID): Pair<List<RuleDiagnostic>, RosterRestDay?> {
+        val autoOff = repo.restDays(roster.id).firstOrNull { it.nurseId == nurseId && it.date == slot.date && it.kind == RestDayKind.OF && it.suggested }
+            ?: return candidateViolations(roster, slot, nurseId) to null
+        val context = loadValidationSource(roster, repo.slots(roster.id)).context(roster, setOf(autoOff))
+        return candidateViolations(roster, slot, nurseId, context) to autoOff
     }
 
     private fun candidateViolations(
@@ -1225,6 +1241,27 @@ class RosterService(
                 "연속 근무 ${repo.maxConsecutiveWorkDays(roster.wardId)}일 제한을 지키도록 간호사 ${offs.map { it.nurseId }.distinct().size}명에게 OF ${offs.size}일을 넣었습니다."),
         )
         return offs to diagnostics
+    }
+
+    /**
+     * Every other day of the month a rosterable nurse has no shift starting, no rest day and no annual leave becomes an
+     * OF, so the roster states each nurse's day (D, E, N, OF, SOF) instead of leaving it blank. They are marked
+     * suggested: the next run replaces them, and a manual assignment on that day removes it.
+     */
+    private fun fillOff(roster: DbRoster, slots: List<DbSlot>, soft: SoftGoals): List<RosterRestDay> {
+        val month = YearMonth.parse(roster.month)
+        val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
+        val working = slots.filter { it.nurseId != null }.map { it.nurseId!! to it.date }.toSet()
+        val resting = repo.restDays(roster.id).map { it.nurseId to it.date }.toSet()
+        // Annual leave here or in a published neighbouring month running into this one cannot hold an OF.
+        val leave = (repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month))
+            .filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
+        return soft.nurses.sortedBy { it.id.toString() }.flatMap { nurse ->
+            days.filter { day ->
+                (nurse.id to day) !in working && (nurse.id to day) !in resting &&
+                    leave[nurse.id]?.none { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) } != false
+            }.map { RosterRestDay(nurse.id, it, RestDayKind.OF, suggested = true) }
+        }
     }
 
     /**

@@ -25,18 +25,27 @@ it('picks an empty slot of the nurse\'s team first', () => {
 })
 
 it('changes the selected cell with a key, shows coverage and marks cells that differ from the published roster', () => {
-  const onSetCell = vi.fn(), onOpenSlot = vi.fn()
+  const onSetCell = vi.fn(), onSetOff = vi.fn(), onOpenSlot = vi.fn()
   const base = [slot('a', '2027-01-01', 'D', 'DAY', 'n-2'), slot('d', '2027-01-02', 'D', 'DAY', null)]
   render(<RosterGrid slots={SLOTS} base={base} nurses={NURSES} teams={{ 't-a': '가상 A팀' }} absences={[{ nurseId: 'n-2', kind: 'APPROVED_LEAVE', startsAt: '2027-01-01T15:00:00Z', endsAt: '2027-01-02T15:00:00Z' }]}
-    timeZone="Asia/Seoul" month="2027-01" editable busy={false} onSetCell={onSetCell} onOpenSlot={onOpenSlot} />)
+    timeZone="Asia/Seoul" month="2027-01" editable busy={false} onSetCell={onSetCell} onSetOff={onSetOff} onOpenSlot={onOpenSlot}
+    restDays={[{ nurseId: 'n-1', date: '2027-01-03', kind: 'OF' }]} />)
   const cell = screen.getByRole('button', { name: /^가상 하나 1월 1일 \(금\) D 공개본과 다름$/ })
   fireEvent.click(cell)
   fireEvent.keyDown(cell, { code: 'KeyN', key: 'n' })
   expect(onSetCell).toHaveBeenLastCalledWith({ nurseId: 'n-1', date: '2027-01-01' }, 'N')
   const picker = screen.getByRole('group', { name: '선택한 칸 바꾸기' })
-  expect(picker).toHaveTextContent('공개본: OFF')
-  fireEvent.click(within(picker).getByRole('button', { name: 'OFF(으)로 바꾸기' }))
+  expect(picker).toHaveTextContent('공개본: 근무 없음')
+  // OFF is stated like a shift type; clearing the cell is a separate choice that leaves it unassigned.
+  fireEvent.click(within(picker).getByRole('button', { name: 'OFF로 바꾸기' }))
+  expect(onSetOff).toHaveBeenLastCalledWith({ nurseId: 'n-1', date: '2027-01-01' })
+  fireEvent.click(within(picker).getByRole('button', { name: '미배정으로 바꾸기' }))
   expect(onSetCell).toHaveBeenLastCalledWith({ nurseId: 'n-1', date: '2027-01-01' }, null)
+  fireEvent.keyDown(cell, { code: 'KeyO', key: 'o' })
+  expect(onSetOff).toHaveBeenCalledTimes(2)
+  // Only the stated day shows OF; a day with neither a shift nor OFF is unassigned.
+  expect(screen.getByRole('button', { name: /^가상 하나 1월 3일 \(일\) OF 오프$/ })).toHaveTextContent('OF')
+  expect(screen.getByRole('button', { name: /^가상 하나 1월 4일 \(월\) 미배정$/ })).not.toHaveTextContent('OF')
   // Leave on the 2nd in Seoul time; an empty E slot on the 1st opens its candidates.
   expect(screen.getByRole('button', { name: /^가상 둘 1월 2일 \(토\) 휴가/ })).toHaveTextContent('VY')
   fireEvent.click(screen.getByRole('button', { name: '1월 1일 (금) 인원 E 0/1' }))

@@ -367,6 +367,11 @@ class RosterJdbcRepository(
     fun activeNurseCount(wardId: UUID): Int =
         jdbc.queryForObject("SELECT COUNT(*) FROM nurses WHERE ward_id=? AND $rosterable", Int::class.java, wardId) ?: 0
 
+    /** Display names of the ward's nurses, active or not, for published rest days. */
+    fun nurseNames(wardId: UUID): Map<UUID, String> = jdbc.query(
+        "SELECT nurse_id, display_name FROM nurses WHERE ward_id=?", { rs, _ -> uuid(rs, "nurse_id") to rs.getString("display_name") }, wardId,
+    ).toMap()
+
     fun findNurseIdBySubject(wardId: UUID, subject: String): UUID? = jdbc.query(
         // Same rule as rostering: an admin's (or inactive member's) leftover record has no personal calendar.
         "SELECT nurse_id FROM nurses WHERE ward_id=? AND subject=? AND $rosterable",

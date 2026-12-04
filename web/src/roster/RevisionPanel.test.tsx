@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { RevisionPanel } from './RevisionPanel'
 import type { RosterResult } from './PublishedRosterStore'
 
-const result: RosterResult = { mode: 'mine', calendar: { wardId: 'w', month: '2026-12', revision: 7, timeZone: 'Asia/Seoul', assignments: [] } }
+const result: RosterResult = { mode: 'mine', calendar: { wardId: 'w', month: '2026-12', revision: 7, timeZone: 'Asia/Seoul', assignments: [], restDays: [] } }
 function show(previous: number | null, changed = false) {
   const shift = { date: '2026-12-09', shiftType: 'N', startsAt: '2026-12-09T14:00:00Z', endsAt: '2026-12-09T22:00:00Z' }
   const api = {

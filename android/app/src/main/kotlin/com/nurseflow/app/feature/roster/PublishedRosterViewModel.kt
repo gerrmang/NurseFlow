@@ -24,12 +24,16 @@ data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: St
 data class NextShift(val day: MineDay, val inProgress: Boolean)
 data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "")
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
+/** A nurse's stated rest day in the ward view: OF or SOF. */
+data class WardRest(val name: String, val kind: String)
 
 sealed interface RosterContent {
     data object Loading : RosterContent
     /** Published roster exists; [days] may be empty when nothing is assigned to the user. */
-    data class Mine(val days: List<MineDay>) : RosterContent
-    data class Ward(val days: List<WardDay>) : RosterContent
+    /** [rests] are the stated rest days (OF, SOF) by date; a date with neither a shift nor a rest day is unassigned. */
+    data class Mine(val days: List<MineDay>, val rests: Map<LocalDate, String> = emptyMap()) : RosterContent
+    /** [rests] lists who has a stated OFF each date; OFF is not a slot, so it never counts toward unfilled slots. */
+    data class Ward(val days: List<WardDay>, val rests: Map<LocalDate, List<WardRest>> = emptyMap()) : RosterContent
     /** PUBLISHED_ROSTER_NOT_FOUND: nothing confirmed for the month yet. */
     data object NotPublished : RosterContent
     data object NurseIdentityRequired : RosterContent
@@ -199,7 +203,7 @@ internal fun PublishedPersonalCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
     return RosterContent.Mine(assignments.sortedBy { it.startsAt }.map {
         MineDay(LocalDate.parse(it.date), it.shiftType, timeRange(it.startsAt, it.endsAt, zone), Instant.parse(it.startsAt), Instant.parse(it.endsAt))
-    })
+    }, restDays.associate { LocalDate.parse(it.date) to it.kind })
 }
 
 /** Groups by date, then by shift type; the code comes from the published slot, never guessed from times. */
@@ -218,7 +222,8 @@ internal fun PublishedWardCalendarDto.toContent(): RosterContent {
             }
         WardDay(date, groups)
     }
-    return RosterContent.Ward(days)
+    val rests = restDays.groupBy { LocalDate.parse(it.date) }.mapValues { (_, list) -> list.map { WardRest(it.displayName, it.kind) }.sortedBy { it.name } }
+    return RosterContent.Ward(days, rests)
 }
 
 /**
@@ -243,12 +248,17 @@ fun nextRefreshDelay(days: List<MineDay>, now: Instant): java.time.Duration {
 }
 
 /** Shift counts in the order the codes first appear in the month, e.g. D 8 · E 6 · N 4. No hours: those are for admins. */
-/** Code shown for a published-month day without any shift of the nurse (rest day), as the web roster grid. */
-const val OFF_CODE = "OF"
-
-/** Days of [month] on which the nurse has no published shift. */
-fun offDayCount(days: List<MineDay>, month: java.time.YearMonth): Int =
-    month.lengthOfMonth() - days.map { it.date }.filter { java.time.YearMonth.from(it) == month }.distinct().size
-
 fun shiftCounts(days: List<MineDay>): List<Pair<String, Int>> =
     days.groupingBy { it.shiftCode }.eachCount().entries.sortedBy { e -> days.indexOfFirst { it.shiftCode == e.key } }.map { it.key to it.value }
+
+/** Marks a nurse-day with neither a shift nor a stated rest day: undecided, shown apart from OFF. */
+const val UNASSIGNED_MARK = "–"
+
+/**
+ * What the nurse's calendar shows for [date]: the day's shift codes, else the stated rest day (OF, SOF), else
+ * [UNASSIGNED_MARK] once the month has anything decided. A day without a shift is never shown as OFF by itself.
+ */
+fun mineDayCodes(days: List<MineDay>, rests: Map<LocalDate, String>, date: LocalDate): List<String> {
+    val shifts = days.filter { it.date == date }.map { it.shiftCode }.distinct()
+    return shifts.ifEmpty { listOfNotNull(rests[date] ?: UNASSIGNED_MARK.takeIf { days.isNotEmpty() || rests.isNotEmpty() }) }
+}

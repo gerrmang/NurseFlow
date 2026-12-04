@@ -57,7 +57,7 @@ class DemoBackend(private val loadRecording: () -> String) {
         if (method != "GET") return DemoReply(409, error("DEMO_READ_ONLY", "시연 모드에서는 이 변경을 저장하지 않아요."))
         val key = if (query.isEmpty()) path else path + "?" + query.entries.joinToString("&") { "${it.key}=${it.value}" }
         val hit = recording.roles[role]?.responses?.get(key) ?: return DemoReply(404, error("DEMO_NOT_RECORDED", "시연 자료에 없는 화면이에요."))
-        return DemoReply(hit.status, hit.body, hit.etag)
+        return DemoReply(hit.status, withRecordedRests(path, hit.body), hit.etag)
     }
 
     private fun roleOf(token: String?) = when (token) { TOKEN_ADMIN -> DemoRole.ADMIN; TOKEN_NURSE -> DemoRole.NURSE; else -> null }
@@ -99,4 +99,36 @@ class DemoInterceptor(private val backend: DemoBackend) : Interceptor {
             .body((reply.body?.toString() ?: "").toResponseBody(json))
             .build()
     }
+}
+
+private fun monthDays(month: String): List<String> {
+    val ym = java.time.YearMonth.parse(month)
+    return (1..ym.lengthOfMonth()).map { ym.atDay(it).toString() }
+}
+
+/**
+ * The recorded published months come from a server before explicit rest days: like automatic placement does now,
+ * each nurse's day without a shift is answered as a stated OF. Recordings that carry `restDays` are left as they are.
+ */
+internal fun withRecordedRests(path: String, body: JsonElement?): JsonElement? {
+    val calendar = body as? JsonObject ?: return body
+    if (!path.contains("/published-rosters") || path.endsWith("/history") || path.endsWith("/changes") || "restDays" in calendar) return body
+    val month = (calendar["month"] as? JsonPrimitive)?.contentOrNull?.takeIf { Regex("^\\d{4}-\\d{2}$").matches(it) } ?: return body
+    (calendar["assignments"] as? JsonArray)?.let { list ->
+        val worked = list.mapNotNull { (it as? JsonObject)?.get("date")?.jsonPrimitive?.contentOrNull }.toSet()
+        val rests = if (worked.isEmpty()) emptyList() else monthDays(month).filter { it !in worked }.map { d -> buildJsonObject { put("date", d); put("kind", "OF") } }
+        return JsonObject(calendar + ("restDays" to JsonArray(rests)))
+    }
+    val slots = calendar["slots"] as? JsonArray ?: return body
+    val nurses = linkedMapOf<String, Pair<String, MutableSet<String>>>()
+    for (slot in slots.mapNotNull { it as? JsonObject }) {
+        val who = slot["assignment"] as? JsonObject ?: continue
+        val id = who["nurseId"]?.jsonPrimitive?.contentOrNull ?: continue
+        val entry = nurses.getOrPut(id) { (who["displayName"]?.jsonPrimitive?.contentOrNull ?: "간호사") to mutableSetOf() }
+        slot["date"]?.jsonPrimitive?.contentOrNull?.let { entry.second += it }
+    }
+    val rests = monthDays(month).flatMap { d ->
+        nurses.filter { d !in it.value.second }.map { (id, n) -> buildJsonObject { put("nurseId", id); put("displayName", n.first); put("date", d); put("kind", "OF") } }
+    }
+    return JsonObject(calendar + ("restDays" to JsonArray(rests)))
 }
