@@ -71,4 +71,24 @@ class PublishedRosterSummaryTest {
         assertEquals("2026년 12월", monthLabel(YearMonth.of(2026, 12)))
         assertEquals("12월 1일 (화)", dateLabel(LocalDate.parse("2026-12-01")))
     }
+
+    @Test fun offShowsOnlyWhereStatedAndOtherDaysStayUnassigned() {
+        val days = listOf(day("2026-12-01", "D"))
+        val rests = mapOf(LocalDate.parse("2026-12-03") to "OF", LocalDate.parse("2026-12-04") to "SOF")
+        assertEquals(listOf("D"), mineDayCodes(days, rests, LocalDate.parse("2026-12-01")))
+        assertEquals(listOf("OF"), mineDayCodes(days, rests, LocalDate.parse("2026-12-03")))
+        assertEquals(listOf("SOF"), mineDayCodes(days, rests, LocalDate.parse("2026-12-04")))
+        assertEquals(listOf(UNASSIGNED_MARK), mineDayCodes(days, rests, LocalDate.parse("2026-12-02")))
+        assertEquals(emptyList<String>(), mineDayCodes(emptyList(), emptyMap(), LocalDate.parse("2026-12-02")))
+    }
+
+    @Test fun publishedRestDaysMapApartFromUnfilledSlots() {
+        val mine = PublishedPersonalCalendarDto("2026-12", "Asia/Seoul", emptyList(), restDays = listOf(PersonalRestDayDto("2026-12-03", "OF"))).toContent() as RosterContent.Mine
+        assertEquals(mapOf(LocalDate.parse("2026-12-03") to "OF"), mine.rests)
+        val ward = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(
+            StaffingSlotDto("2026-12-01", "t-n", "2026-12-01T14:00:00Z", "2026-12-01T22:00:00Z", "UNFILLED", null, "N"),
+        ), restDays = listOf(PublishedRestDayDto("n-1", "가상 둘", "2026-12-01", "OF"), PublishedRestDayDto("n-2", "가상 하나", "2026-12-01", "SOF"))).toContent() as RosterContent.Ward
+        assertEquals(1, ward.days.single().groups.single().unfilled)
+        assertEquals(listOf(WardRest("가상 둘", "OF"), WardRest("가상 하나", "SOF")), ward.rests[LocalDate.parse("2026-12-01")])
+    }
 }

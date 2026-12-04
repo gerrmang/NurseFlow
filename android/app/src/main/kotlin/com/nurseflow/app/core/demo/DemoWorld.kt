@@ -62,7 +62,7 @@ class DemoWorld private constructor(
     private var restDays: MutableList<DemoRestDay> = demoJson.decodeFromJsonElement<List<DemoRestDay>>(read("$R/rest-days")?.get("items") ?: JsonArray(emptyList())).toMutableList()
     private val prevRests: List<DemoRestDay> = read("$W/rosters?month=$prevMonth")?.get("items").arr().firstOrNull().o()?.str("rosterId")
         ?.let { read("/rosters/$it/rest-days")?.get("items") }?.let { demoJson.decodeFromJsonElement<List<DemoRestDay>>(it) } ?: emptyList()
-    private class Version(val at: String, val revision: Int, val slots: List<DemoSlot>)
+    private class Version(val at: String, val revision: Int, val slots: List<DemoSlot>, val restDays: List<DemoRestDay> = emptyList())
     private var published: Version? = null
     private val versions = mutableListOf<Version>()
     private var draftOpen = true
@@ -235,6 +235,10 @@ class DemoWorld private constructor(
         buildJsonObject {
             put("wardId", summary.str("wardId")); put("month", nextMonth); put("revision", p.revision); put("timeZone", timeZone)
             put("staffing", staffingOf(p.slots)); put("slots", enc(p.slots))
+            // Stated rest days (OF, SOF); a nurse-day with neither a shift nor one of these is unassigned.
+            put("restDays", JsonArray(p.restDays.sortedBy { it.date }.map { r ->
+                buildJsonObject { put("nurseId", r.nurseId); put("displayName", nameOf(r.nurseId)); put("date", r.date); put("kind", r.kind) }
+            }))
         }
     }
     private fun mine() = published?.let { p ->
@@ -242,6 +246,9 @@ class DemoWorld private constructor(
             put("wardId", summary.str("wardId")); put("month", nextMonth); put("revision", p.revision); put("timeZone", timeZone)
             put("assignments", JsonArray(p.slots.filter { it.assignment?.nurseId == myNurseId }.map { s ->
                 buildJsonObject { put("date", s.date); put("shiftType", s.shiftCode); put("startsAt", s.startAt); put("endsAt", s.endAt) }
+            }))
+            put("restDays", JsonArray(p.restDays.filter { it.nurseId == myNurseId }.sortedBy { it.date }.map { r ->
+                buildJsonObject { put("date", r.date); put("kind", r.kind) }
             }))
         }
     }
@@ -282,6 +289,17 @@ class DemoWorld private constructor(
         revision++
         return ok(rosterBody(), etag())
     }
+    /** Whether an approved leave touches [date] in the ward's zone; a half day still leaves room for a shift. */
+    private fun leaveOn(nurseId: String, date: String): Boolean {
+        val start = java.time.LocalDate.parse(date).atStartOfDay(java.time.ZoneId.of(timeZone)).toInstant()
+        val end = start.plus(java.time.Duration.ofDays(1))
+        return absences.any { it.nurseId == nurseId && it.kind == "APPROVED_LEAVE" && java.time.Instant.parse(it.startsAt) < end && java.time.Instant.parse(it.endsAt) > start }
+    }
+    /** Like the server, automatic placement states an OF on every day a nurse has no shift, rest day or approved leave. */
+    private fun fillOff(list: List<DemoSlot>, rests: List<DemoRestDay>): List<DemoRestDay> = nurses().keys.flatMap { nurseId ->
+        dates.filter { date -> list.none { it.date == date && it.assignment?.nurseId == nurseId } && rests.none { it.nurseId == nurseId && it.date == date } && !leaveOn(nurseId, date) }
+            .map { DemoRestDay(nurseId, it, "OF", suggested = true) }
+    }
     private fun startJob(input: JsonObject): DemoReply {
         if (!draftOpen) return fail(409, "NOT_DRAFT")
         val source = revision
@@ -292,8 +310,9 @@ class DemoWorld private constructor(
         ))
         slots = result.slots.toMutableList()
         val kept = restDays.filter { restKey(it) !in autoRests }
-        autoRests = result.restDays.map(::restKey).toSet()
-        restDays = (kept + result.restDays.filter { r -> kept.none { restKey(it) == restKey(r) } }).toMutableList()
+        val placed = kept + result.restDays.filter { r -> kept.none { restKey(it) == restKey(r) } }
+        restDays = (placed + fillOff(slots, placed)).toMutableList()
+        autoRests = restDays.filter { it !in kept }.map(::restKey).toSet()
         revision++
         val unfilled = slots.filter { it.assignment == null }
         job = buildJsonObject {
@@ -317,7 +336,7 @@ class DemoWorld private constructor(
         if (!draftOpen) return fail(409, "NOT_DRAFT")
         val blocking = currentViolations(ctx(), slots)
         if (blocking.isNotEmpty()) return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(blocking.flatMap { it.second })))
-        val version = Version(now(), revision, slots.map { it.copy(assignment = it.assignment?.copy()) })
+        val version = Version(now(), revision, slots.map { it.copy(assignment = it.assignment?.copy()) }, restDays.toList())
         published = version
         versions += version
         draftOpen = false
@@ -335,6 +354,7 @@ class DemoWorld private constructor(
         if (!draftOpen || p == null) return fail(409, "NOT_DRAFT")
         draftOpen = false
         slots = p.slots.map { it.copy(assignment = it.assignment?.copy()) }.toMutableList()
+        restDays = p.restDays.toMutableList(); autoRests = restDays.filter { it.suggested }.map(::restKey).toSet()
         revision = p.revision
         job = null
         return DemoReply(204, null)
@@ -506,9 +526,12 @@ class DemoWorld private constructor(
             }
         }
         if (path == "$R/rest-days" && method == "PUT") {
-            restDays = demoJson.decodeFromJsonElement<List<DemoRestDay>>(input["items"] ?: JsonArray(emptyList()))
-                .filter { it.date.startsWith(nextMonth) }.map { it.copy(suggested = false) }.toMutableList()
-            autoRests = emptySet()
+            // Like the server, an item saved unchanged keeps its suggested mark; anything else is the admin's own.
+            val next = demoJson.decodeFromJsonElement<List<DemoRestDay>>(input["items"] ?: JsonArray(emptyList()))
+                .filter { it.date.startsWith(nextMonth) }.map { it.copy(suggested = restKey(it) in autoRests) }
+            if (next.any { r -> slots.any { it.date == r.date && it.assignment?.nurseId == r.nurseId } }) return fail(409, "REST_DAY_CONFLICT")
+            restDays = next.toMutableList()
+            autoRests = restDays.filter { it.suggested }.map(::restKey).toSet()
             revision++
             return ok(restDayBody(), etag())
         }

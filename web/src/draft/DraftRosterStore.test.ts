@@ -317,6 +317,28 @@ describe('grid editing', () => {
     expect(store.getSnapshot().notice).toContain('간호사에게는 공개본이 보여요')
   })
 
+  it('states OFF like a shift type, apart from an unassigned cell, and lets a shift replace it', async () => {
+    const { server, store, writes } = setup()
+    place(server, 0, 'n-1')
+    await store.reload()
+    expect(store.getSnapshot().restDays).toEqual([])
+    expect(await store.setOff('n-1', `${MONTH}-01`)).toBe(true)
+    // The shift is released (its slot stays unfilled) and an explicit OF is saved.
+    expect(writes().map(w => `${w.method} ${w.path.replace(/^.*\//, '')}`)).toEqual(['DELETE assignment', 'PUT rest-days'])
+    expect(store.getSnapshot().restDays).toMatchObject([{ nurseId: 'n-1', date: `${MONTH}-01`, kind: 'OF' }])
+    expect(store.getSnapshot().roster!.value.staffing.unfilled).toBeGreaterThan(0)
+    expect(store.getSnapshot().notice).toContain('미충원')
+    // Clearing the cell removes the OF and leaves it unassigned.
+    expect(await store.setCell('n-1', `${MONTH}-01`, null)).toBe(true)
+    expect(store.getSnapshot().restDays).toEqual([])
+    expect(await store.setOff('n-1', `${MONTH}-01`)).toBe(true)
+    // A shift on a stated OFF lifts the OF first, then places.
+    expect(await store.setCell('n-1', `${MONTH}-01`, 'D')).toBe(true)
+    expect(writes().slice(-2).map(w => `${w.method} ${w.path.replace(/^.*\//, '')}`)).toEqual(['PUT rest-days', 'PUT assignment'])
+    expect(store.getSnapshot().restDays).toEqual([])
+    expect(store.getSnapshot().roster!.value.slots[0]!.assignment?.nurseId).toBe('n-1')
+  })
+
   it('turns a cell off, refuses a shift with no empty slot, and does nothing for the same code', async () => {
     const { server, store, writes } = setup()
     place(server, 0, 'n-1')

@@ -120,7 +120,15 @@ data class PublishedWardCalendar(
     val timeZone: String,
     val staffing: StaffingSummary,
     val slots: List<SlotView>,
+    /** Rest days (OF, SOF) the roster states explicitly; a date with neither a shift nor one of these is unassigned. */
+    val restDays: List<PublishedRestDay> = emptyList(),
 )
+
+/** An explicit rest day of a published roster: OF (off) or SOF (Night compensation off). */
+data class PublishedRestDay(val nurseId: UUID, val displayName: String, val date: LocalDate, val kind: String)
+
+/** The nurse's own explicit rest day of a published roster. */
+data class PersonalRestDay(val date: LocalDate, val kind: String)
 
 data class PersonalAssignment(
     val date: LocalDate,
@@ -135,6 +143,7 @@ data class PublishedPersonalCalendar(
     val revision: Int,
     val timeZone: String,
     val assignments: List<PersonalAssignment>,
+    val restDays: List<PersonalRestDay> = emptyList(),
 )
 
 data class Items<T>(val items: List<T>)

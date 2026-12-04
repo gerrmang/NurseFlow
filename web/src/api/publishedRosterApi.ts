@@ -13,7 +13,12 @@ export function createPublishedRosterApi(fetch: AuthorizedFetch): PublishedRoste
   const path = (wardId: string, month: string, mine: boolean) =>
     `/wards/${encodeURIComponent(wardId)}/published-rosters${mine ? '/mine' : ''}?month=${encodeURIComponent(month)}`
   return {
-    mine: async (wardId, month) => readJson(await fetch(path(wardId, month, true))),
-    ward: async (wardId, month) => readJson(await fetch(path(wardId, month, false))),
+    // A server from before explicit rest days omits the list: treat that as no rest days, never as OFF everywhere.
+    mine: async (wardId, month) => withRests(await readJson<PersonalCalendar>(await fetch(path(wardId, month, true)))),
+    ward: async (wardId, month) => withRests(await readJson<WardCalendar>(await fetch(path(wardId, month, false)))),
   }
+}
+
+function withRests<T extends { restDays?: unknown[] }>(calendar: T): T {
+  return Array.isArray(calendar.restDays) ? calendar : { ...calendar, restDays: [] }
 }

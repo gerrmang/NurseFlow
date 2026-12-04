@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDemoResponder, demoRole, enterDemo, withoutServerFallback, type DemoRecording } from './demoMode'
+import { createDemoResponder, demoRole, enterDemo, withoutServerFallback, withRecordedRests, type DemoRecording } from './demoMode'
 
 function memoryStore() {
   const map = new Map<string, string>()
@@ -103,4 +103,16 @@ describe('restore without a server', () => {
     const other = withoutServerFallback(async () => new Response('x', { status: 502 }))
     expect((await other('/api/v1/wards')).status).toBe(502)
   })
+})
+
+it('answers a recorded published month without rest days with an OF on each nurse day without a shift', () => {
+  const slot = (date: string, nurseId: string | null) => ({ date, assignment: nurseId ? { nurseId, displayName: `가상 ${nurseId}` } : null })
+  const ward = withRecordedRests('/wards/w/published-rosters?month=2027-02', { month: '2027-02', slots: [slot('2027-02-01', 'a'), slot('2027-02-02', null)] }) as { restDays: { nurseId: string; date: string; kind: string }[] }
+  // The unfilled slot is not a nurse's day: only nurse a gets OF, on the 27 days without a shift.
+  expect(ward.restDays).toHaveLength(27)
+  expect(ward.restDays.every(r => r.nurseId === 'a' && r.kind === 'OF' && r.date !== '2027-02-01')).toBe(true)
+  const mine = withRecordedRests('/wards/w/published-rosters/mine?month=2027-02', { month: '2027-02', assignments: [{ date: '2027-02-03' }] }) as { restDays: { date: string }[] }
+  expect(mine.restDays.map(r => r.date)).not.toContain('2027-02-03')
+  const stated = { month: '2027-02', assignments: [], restDays: [] }
+  expect(withRecordedRests('/wards/w/published-rosters/mine?month=2027-02', stated)).toBe(stated)
 })
