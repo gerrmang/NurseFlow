@@ -364,6 +364,16 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val ward = service.publishedWard(wardId, "2026-11", admin)
         assertEquals(27, ward.restDays.count { it.nurseId == nurseId && it.kind == "OF" })
         assertTrue(ward.restDays.all { it.displayName.isNotBlank() })
+
+        // The leave day reads as VY, not as unassigned: to the nurse and the admin, but never to a colleague.
+        val leave = LocalDate.of(2026, 11, 10)
+        assertEquals(listOf(leave to "APPROVED_LEAVE"), mine.leaveDays.map { it.date to it.kind })
+        assertEquals(listOf(nurseId to leave), ward.leaveDays.map { it.nurseId to it.date })
+        assertEquals(listOf(leave), service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
     }
 
     @Test

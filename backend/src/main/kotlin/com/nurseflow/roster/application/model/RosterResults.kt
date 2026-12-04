@@ -122,7 +122,12 @@ data class PublishedWardCalendar(
     val slots: List<SlotView>,
     /** Rest days (OF, SOF) the roster states explicitly; a date with neither a shift nor one of these is unassigned. */
     val restDays: List<PublishedRestDay> = emptyList(),
+    /** Approved leave (VY) and half-days by date: every nurse's for a ward admin, only the viewer's own for a nurse. No reason. */
+    val leaveDays: List<PublishedLeaveDay> = emptyList(),
 )
+
+/** A date an approved absence covers in the ward's time zone; kind is APPROVED_LEAVE (VY) or APPROVED_HALF_DAY. */
+data class PublishedLeaveDay(val nurseId: UUID, val displayName: String, val date: LocalDate, val kind: String)
 
 /** An explicit rest day of a published roster: OF (off) or SOF (Night compensation off). */
 data class PublishedRestDay(val nurseId: UUID, val displayName: String, val date: LocalDate, val kind: String)
@@ -144,4 +149,9 @@ data class PublishedPersonalCalendar(
     val timeZone: String,
     val assignments: List<PersonalAssignment>,
     val restDays: List<PersonalRestDay> = emptyList(),
+    /** The nurse's own approved leave (VY) and half-days by date; no reason. */
+    val leaveDays: List<PersonalLeaveDay> = emptyList(),
 )
+
+/** A date the nurse's own approved absence covers: APPROVED_LEAVE (VY) or APPROVED_HALF_DAY. */
+data class PersonalLeaveDay(val date: LocalDate, val kind: String)

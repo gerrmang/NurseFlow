@@ -3133,6 +3133,20 @@ export interface components {
              *     근무도 휴식일도 없는 간호사·날짜는 미배정이며 OF로 추정하지 않는다.
              */
             restDays: components["schemas"]["PublishedRestDay"][];
+            /**
+             * @description 승인 휴가(VY)·반차가 걸친 날짜(병동 시간대). 병동 관리자에게는 모든 간호사의 것을, 간호사에게는 본인 것만 준다.
+             *     사유는 포함하지 않는다. 같은 날 VY와 반차가 겹치면 VY로 준다.
+             */
+            leaveDays?: components["schemas"]["PublishedLeaveDay"][];
+        };
+        PublishedLeaveDay: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "APPROVED_LEAVE" | "APPROVED_HALF_DAY";
         };
         PublishedRestDay: {
             /** Format: uuid */
@@ -3152,6 +3166,14 @@ export interface components {
             assignments: components["schemas"]["PersonalAssignment"][];
             /** @description 본인의 명시 휴식일(OF·SOF). 근무도 휴식일도 없는 날은 미배정이다. */
             restDays: components["schemas"]["PersonalRestDay"][];
+            /** @description 본인의 승인 휴가(VY)·반차가 걸친 날짜(병동 시간대). 사유는 포함하지 않는다. */
+            leaveDays?: components["schemas"]["PersonalLeaveDay"][];
+        };
+        PersonalLeaveDay: {
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "APPROVED_LEAVE" | "APPROVED_HALF_DAY";
         };
         PersonalRestDay: {
             /** Format: date */

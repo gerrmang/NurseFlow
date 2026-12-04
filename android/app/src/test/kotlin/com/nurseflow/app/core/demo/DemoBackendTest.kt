@@ -59,6 +59,13 @@ class DemoBackendTest {
         val whole = call("GET", "/wards/$ward/published-rosters?month=$next", admin).body.obj()
         assertTrue(whole["restDays"]!!.jsonArray.isNotEmpty())
         assertEquals(whole["slots"]!!.jsonArray.size, whole["staffing"]!!.jsonObject["required"]!!.jsonPrimitive.int)
+        // Approved leave is published by date; a nurse's ward view never carries a colleague's leave.
+        val absent = call("GET", "/rosters/$rosterId/absences", admin).body.obj()["items"]!!.jsonArray.map { it.jsonObject["nurseId"]!!.jsonPrimitive.content }.toSet()
+        val leaveOf = { auth: String -> call("GET", "/wards/$ward/published-rosters?month=$next", auth).body.obj()["leaveDays"]!!.jsonArray.map { it.jsonObject["nurseId"]!!.jsonPrimitive.content }.toSet() }
+        assertEquals(absent, leaveOf(admin))
+        val me = call("GET", "/wards/$ward/my-profile", nurse).body.obj()["nurseId"]!!.jsonPrimitive.content
+        assertTrue(leaveOf(nurse).all { it == me })
+        assertEquals(leaveOf(nurse).isNotEmpty(), mine.body.obj()["leaveDays"]!!.jsonArray.isNotEmpty())
         // 공개 후 수정: a revision draft keeps the published version for nurses until it is published again.
         assertEquals(201, call("POST", "/wards/$ward/rosters", admin, """{"month":"$next"}""").status)
         val slot = call("GET", "/rosters/$rosterId", admin).body.obj()["slots"]!!.jsonArray.first { it.jsonObject["assignment"] !is JsonNull }.jsonObject
