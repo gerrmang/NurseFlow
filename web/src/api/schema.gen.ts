@@ -1387,6 +1387,8 @@ export interface paths {
          *     연속근무는 간호사별 서로 다른 근무일을 센다. 알려진 월에서 명시된 OF·SOF만 누적을 끊으며
          *     미배정 날짜와 승인 연차·반차는 휴식일로 추정하지 않는다. 연속된 앞뒤 공개월도 포함하며 공개표가 없는 월에서 확인 범위가 끊긴다.
          *     휴식일을 바꾸면 초안 revision을 올리고 재검증 대상으로 표시한다. 내용이 같으면 ETag 확인 후 revision을 유지한다.
+         *     unassignSlotIds를 주면 새 휴식일과 같은 간호사·날짜에 배정된 해당 슬롯을 같은 트랜잭션에서 해제한다.
+         *     모든 ID는 이 초안에 배정되어 있어야 하며 실패하면 기존 배정·휴식일·revision을 모두 유지한다.
          *     휴식일이 없어지면 저장된 근무가 상한을 넘을 수 있으므로 서버에서 확정할 때 다시 검증한다.
          */
         put: operations["replaceRosterRestDays"];
@@ -2541,6 +2543,12 @@ export interface components {
             /** @default false */
             locked: boolean;
             /**
+             * @description 대상 간호사·날짜의 명시적 OF/SOF를 새 배정과 같은 트랜잭션에서 해제한다. 배정 거절 시 휴무도 유지한다.
+             *     확정 희망 오프·승인 부재·다른 날짜 휴무와 모든 필수 규칙은 그대로 적용한다. 서버를 먼저 배포한 뒤 사용한다.
+             * @default false
+             */
+            clearRestDay: boolean;
+            /**
              * Format: uuid
              * @description 근무표 그리드 편집(같은 날 D→E 등)용. 같은 간호사가 같은 날짜에 배정된 다른 슬롯 ID를 주면,
              *     그 배정 해제와 이 슬롯 배정을 한 트랜잭션으로 처리한다. 새 배정이 규칙에 거절되면 기존 배정은 그대로 남는다.
@@ -2953,6 +2961,14 @@ export interface components {
              *     요청에서 보낸 값은 무시하며, 같은 간호사·날짜·종류로 그대로 저장하면 제안 표시가 유지된다.
              */
             suggested?: boolean;
+        };
+        ReplaceRosterRestDays: {
+            items: components["schemas"]["RosterRestDay"][];
+            /**
+             * @description 새 휴식일로 대체할 배정 슬롯. 각 슬롯의 간호사·날짜가 items에 있어야 한다. 서버 선배포 필요.
+             * @default []
+             */
+            unassignSlotIds: string[];
         };
         RosterRestDays: {
             items: components["schemas"]["RosterRestDay"][];
@@ -6657,7 +6673,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RosterRestDays"];
+                "application/json": components["schemas"]["ReplaceRosterRestDays"];
             };
         };
         responses: {

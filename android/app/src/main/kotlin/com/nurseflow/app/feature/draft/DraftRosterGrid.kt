@@ -38,18 +38,19 @@ fun DraftRosterGrid(s: DraftReviewState, model: DraftReviewViewModel) {
     val roster = s.roster ?: return
     val rests = s.restDays
     val absences = s.absences
-    if (rests == null || absences == null) {
-        Text("오프·휴가 정보를 불러오지 못해 표를 열 수 없어요. 새로고침해 주세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    val nurseTeams = s.nurseTeams
+    if (rests == null || absences == null || nurseTeams == null) {
+        Text("오프·휴가·소속 팀 정보를 불러오지 못해 표를 열 수 없어요. 새로고침해 주세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         return
     }
     val dates = remember(roster.month) { RosterGridModel.dates(roster.month) }
     val codes = remember(roster.slots) { RosterGridModel.codes(roster.slots) }
     val leave = remember(absences, roster.timeZone) { RosterGridModel.leave(absences, roster.timeZone) }
-    val teamIds = remember(roster.slots) { roster.slots.mapNotNull { it.teamId }.distinct().sortedBy { s.teams[it] ?: "" } }
+    val teamIds = remember(nurseTeams, s.teams) { nurseTeams.values.filterNotNull().distinct().sortedBy { s.teams[it] ?: "" } }
     var team by rememberSaveable(roster.rosterId) { mutableStateOf("all") }
     var selected by rememberSaveable(roster.rosterId) { mutableStateOf<String?>(null) }
     val rows = s.nurses.filter { n -> (n.eligible || roster.slots.any { it.assignment?.nurseId == n.nurseId }) &&
-        (team == "all" || RosterGridModel.homeTeam(roster.slots, n.nurseId) == team) }
+        (team == "all" || nurseTeams[n.nurseId] == team) }
     val blank = rows.sumOf { n -> dates.count { d -> RosterGridModel.cell(roster.slots, rests, leave, n.nurseId, d) == null } }
 
     Text("간호사×날짜 표", style = MaterialTheme.typography.titleSmall, color = C.text)

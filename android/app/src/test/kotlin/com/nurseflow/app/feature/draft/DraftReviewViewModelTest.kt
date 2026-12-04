@@ -98,6 +98,11 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
     }
     override suspend fun eligibility(ward: String) = DraftEligibility(false, nurses)
     override suspend fun teams(ward: String) = DraftTeams(emptyList())
+    val nurseTeams = nurses.associate { it.nurseId to null as String? }.toMutableMap()
+    override suspend fun staff(ward: String) = Items(nurses.map { n ->
+        AdminStaff(n.nurseId, n.displayName, emptyList(), true, true, AdminCareerProfile("NONE"),
+            nurseTeams[n.nurseId]?.let { AdminTeam(it, it, 1) }, seniorEligible = true)
+    }.filter { it.nurseId in nurseTeams })
     override suspend fun startGeneration(roster: String, etag: String, key: String, body: StartGeneration): GenerationJobDto {
         writes += Triple("start", etag, key); before("start")
         jobReplays[key]?.let { return it }
@@ -125,6 +130,7 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         blocked[body.nurseId]?.let { throw error(422, "RULE_VIOLATION", it) }
         body.moveFromSlotId?.let { from -> val j = slots.indexOfFirst { it.slotId == from }; slots[j] = slots[j].copy(status = "UNFILLED", assignment = null) }
         val i = slots.indexOfFirst { it.slotId == slot }
+        if (body.clearRestDay) rests.removeAll { it.nurseId == body.nurseId && it.date == slots[i].date }
         slots[i] = slots[i].copy(status = "FILLED", assignment = SlotAssignmentDto(body.nurseId, nurses.first { it.nurseId == body.nurseId }.displayName, body.locked))
         revision++
         after("assign")
@@ -134,7 +140,8 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
     var absences = listOf(DraftAbsence("a-1", "n-2", "APPROVED_LEAVE", "${month}-02T15:00:00Z", "${month}-03T15:00:00Z"))
     override suspend fun restDays(roster: String): Response<DraftRestDays> { before("rests"); return Response.success(DraftRestDays(rests.toList()), Headers.headersOf("ETag", etag())) }
     override suspend fun saveRestDays(roster: String, etag: String, body: DraftRestDaysInput): Response<DraftRestDays> {
-        writes += Triple("saveRestDays", etag, null); stale(etag)
+        writes += Triple("saveRestDays", etag, null); before("saveRestDays"); stale(etag)
+        body.unassignSlotIds.forEach { id -> val i = slots.indexOfFirst { it.slotId == id }; slots[i] = slots[i].copy(status = "UNFILLED", assignment = null) }
         rests = body.items.map { DraftRestDay(it.nurseId, it.date, it.kind) }.toMutableList()
         revision++
         return Response.success(DraftRestDays(rests.toList()), Headers.headersOf("ETag", etag()))
@@ -318,10 +325,10 @@ class DraftReviewViewModelTest {
         model.setOff("n-1", day1)
         assertNull(api.slots[0].assignment)
         assertEquals(listOf(DraftRestDay("n-1", day1, "OF")), model.s.restDays)
-        assertEquals(listOf("assign", "unassign", "saveRestDays"), api.writes.map { it.first })
-        // A shift on a stated OFF lifts the OF first, then places.
+        assertEquals(listOf("assign", "saveRestDays"), api.writes.map { it.first })
+        // A shift on a stated OFF lifts it and places in a single write.
         model.setCell("n-1", day1, "D")
-        assertEquals(listOf("saveRestDays", "assign"), api.writes.takeLast(2).map { it.first })
+        assertEquals("assign", api.writes.last().first)
         assertTrue(model.s.restDays!!.isEmpty()); assertEquals("n-1", api.slots[0].assignment?.nurseId)
         // Clearing the cell releases the shift and leaves the day unassigned.
         model.setCell("n-1", day1, null)
@@ -332,6 +339,61 @@ class DraftReviewViewModelTest {
         model.setCell("n-1", day2, "D")
         assertEquals(before, api.writes.size)
         assertTrue(model.s.notice!!.contains("빈 칸이 없어요"))
+    }
+
+    @Test fun rejectedGridAssignmentKeepsRestAndRevisionWithoutAPrecedingDelete() {
+        val (api, model) = setup()
+        val date = "${api.month}-01"
+        for (kind in listOf("OF", "SOF")) {
+            api.rests = mutableListOf(DraftRestDay("n-2", date, kind)); model.reload()
+            val before = api.revision; val writes = api.writes.size
+            model.setCell("n-2", date, "D") // n-2 is rejected by the fake server's hard rule
+            assertEquals(before, api.revision)
+            assertEquals(listOf(DraftRestDay("n-2", date, kind)), model.s.restDays)
+            assertEquals(listOf("assign"), api.writes.drop(writes).map { it.first })
+        }
+    }
+
+    @Test fun gridUsesActualTeamEvenWhenUnassignedOrSupportingAnotherTeam() {
+        val (api, model) = setup()
+        val day = "${api.month}-01"
+        api.slots[0] = api.slots[0].copy(teamId = "a", seniorRequired = false)
+        api.slots += api.slots[0].copy(slotId = "s-b", teamId = "b")
+        api.nurseTeams["n-1"] = "b"; model.reload()
+        model.setCell("n-1", day, "D")
+        assertNull(api.slots[0].assignment)
+        assertEquals("n-1", api.slots.single { it.slotId == "s-b" }.assignment?.nurseId)
+        model.setCell("n-1", day, null)
+        // A previous support placement in A must not replace the actual B membership.
+        api.slots[1] = api.slots[1].copy(teamId = "a", assignment = SlotAssignmentDto("n-1", "가상 간호사 하나", false), status = "FILLED")
+        model.reload(); model.setCell("n-1", day, "D")
+        assertEquals("n-1", api.slots.single { it.slotId == "s-b" }.assignment?.nurseId)
+    }
+
+    @Test fun knownUnassignedTeamIsNotReplacedBySupportHistoryAndMissingMembershipBlocksEditing() {
+        val (api, model) = setup()
+        val day = "${api.month}-01"
+        api.slots[0] = api.slots[0].copy(teamId = "a", seniorRequired = false)
+        api.slots += api.slots[0].copy(slotId = "s-none", teamId = null)
+        api.slots[1] = api.slots[1].copy(teamId = "a", assignment = SlotAssignmentDto("n-1", "가상 간호사 하나", false), status = "FILLED")
+        model.reload(); model.setCell("n-1", day, "D")
+        assertEquals("n-1", api.slots.single { it.slotId == "s-none" }.assignment?.nurseId)
+        model.setCell("n-1", day, null)
+        api.nurseTeams.remove("n-1"); model.reload(); val before = api.writes.size
+        model.setCell("n-1", day, "D")
+        assertEquals(before, api.writes.size)
+        assertTrue(model.s.notice!!.contains("소속 팀"))
+    }
+
+    @Test fun rejectedOffTransitionKeepsTheAssignmentWithoutAPrecedingUnassign() {
+        val (api, model) = setup()
+        val day = "${api.month}-01"
+        model.setCell("n-1", day, "D"); val before = api.revision; val writes = api.writes.size
+        api.fail = "saveRestDays" to api.problem(409, "REST_DAY_CONFLICT")
+        model.setOff("n-1", day)
+        assertEquals(before, api.revision)
+        assertEquals("n-1", api.slots[0].assignment?.nurseId)
+        assertEquals(listOf("saveRestDays"), api.writes.drop(writes).map { it.first })
     }
 
     @Test fun gridIsHiddenWhenRestDaysCannotBeRead() {

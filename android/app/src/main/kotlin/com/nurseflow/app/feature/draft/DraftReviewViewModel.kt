@@ -40,6 +40,8 @@ data class DraftReviewState(
     val focusDay: String? = null,
     /** The draft's stated rest days and approved absences for the nurse × date grid; null when they could not be read. */
     val restDays: List<DraftRestDay>? = null, val absences: List<DraftAbsence>? = null,
+    /** Actual staff membership, including a known null team; never inferred from support placements. */
+    val nurseTeams: Map<String, String?>? = null,
 ) {
     /** The loaded draft was copied from the published roster: confirming it again publishes a new version. */
     val revising: Boolean get() = roster != null && publishedRoster != null
@@ -212,6 +214,7 @@ class DraftReviewViewModel(
             // The grid needs both: without them an OF would read as unassigned, so a failed read hides the grid instead.
             val rests = tagged?.let { (r, tag) -> optional { api.restDays(r.rosterId).taggedBody().takeIf { it.second == tag }?.first?.items } }
             val absences = tagged?.let { (r, _) -> optional { api.absences(r.rosterId).items } }
+            val nurseTeams = tagged?.let { optional { api.staff(wardId).items.associate { it.nurseId to it.team?.teamId } } }
             if (e != epoch || !usable()) return false
             val roster = tagged?.first
             val selected = state.value.selectedSlotId?.takeIf { id -> roster?.slots?.any { it.slotId == id } == true }
@@ -221,7 +224,7 @@ class DraftReviewViewModel(
                     teams = teams.associate { it.teamId to it.name }, loading = false, forbidden = false, selectedSlotId = selected, candidates = null,
                     precheck = precheck, check = check, checkFor = if (check != null) tagged?.second else null, checkFailed = roster != null && check == null, affected = affected,
                     offRequests = offRequests, offFailed = offRequests == null, publishedRoster = published, publishedSlots = publishedSlots,
-                    restDays = rests, absences = absences,
+                    restDays = rests, absences = absences, nurseTeams = nurseTeams,
                     // Acknowledgements survive only for items that are still listed unchanged.
                     ackedSlots = check?.let { c -> s.ackedSlots.intersect(slotAckIds(c).toSet()) } ?: emptySet(),
                     ackedHours = check?.let { c -> s.ackedHours.intersect(hourAckIds(c).toSet()) } ?: emptySet(),
@@ -469,8 +472,8 @@ class DraftReviewViewModel(
 
     /**
      * The grid's cell edit, as on the web: [code] is a shift code (D, E, N…) or null for unassigned. A stated OFF on the
-     * day is lifted first; a shift moves the nurse into an empty slot of that code (own team first) and releases the
-     * old one in the same server transaction, locked as a manual edit. The server re-checks every hard rule.
+     * day and the old placement are released in the same server transaction as the new assignment. The nurse's
+     * actual home team is preferred. The server re-checks every hard rule.
      */
     fun setCell(nurseId: String, date: String, code: String?) {
         val s = state.value
@@ -481,15 +484,16 @@ class DraftReviewViewModel(
         if (current?.shiftCode == code && (code != null || rest == null)) return
         val name = s.nurses.firstOrNull { it.nurseId == nurseId }?.displayName ?: "간호사"
         val day = date.takeLast(2).trimStart('0')
-        val target = code?.let { RosterGridModel.pickOpenSlot(roster.slots, date, it, current?.teamId ?: RosterGridModel.homeTeam(roster.slots, nurseId)) }
+        if (code != null && s.nurseTeams?.containsKey(nurseId) != true) {
+            patch { it.copy(error = true, notice = "소속 팀 정보를 확인하지 못했어요. 새로고침 후 다시 변경해 주세요.") }; return
+        }
+        val target = code?.let { RosterGridModel.pickOpenSlot(roster.slots, date, it, s.nurseTeams?.get(nurseId)) }
         if (code != null && current?.shiftCode != code && target == null) { patch { it.copy(error = true, notice = "${day}일 $code 근무에 빈 칸이 없어요. 필요 인원을 늘리거나 다른 사람을 먼저 빼 주세요.") }; return }
         write("cell:$nurseId:$date:${code ?: "-"}:${s.etag}", "근무 변경") { key ->
-            var etag = s.etag
-            if (rest != null) etag = api.saveRestDays(roster.rosterId, etag, DraftRestDaysInput(rests.filter { it !== rest }.map { DraftRestInput(it.nurseId, it.date, it.kind) })).etagOrThrow()
             when {
-                current?.shiftCode == code -> {}
-                target != null -> api.assign(roster.rosterId, target.slotId, etag, key, AssignInput(nurseId, true, current?.slotId)).etagOrThrow()
-                current != null -> api.unassign(roster.rosterId, current.slotId, etag).etagOrThrow()
+                target != null -> api.assign(roster.rosterId, target.slotId, s.etag, key, AssignInput(nurseId, true, current?.slotId, clearRestDay = rest != null)).etagOrThrow()
+                current != null -> api.unassign(roster.rosterId, current.slotId, s.etag).etagOrThrow()
+                rest != null -> api.saveRestDays(roster.rosterId, s.etag, DraftRestDaysInput(rests.filter { it !== rest }.map { DraftRestInput(it.nurseId, it.date, it.kind) })).etagOrThrow()
             }
             "$name ${day}일을 ${code ?: "미배정"}(으)로 바꿨어요." + if (s.revising) " 다시 확정하기 전까지 간호사에게는 공개본이 보여요." else ""
         }
@@ -504,10 +508,8 @@ class DraftReviewViewModel(
         if (current == null && rests.any { it.nurseId == nurseId && it.date == date && it.kind == "OF" }) return
         val name = s.nurses.firstOrNull { it.nurseId == nurseId }?.displayName ?: "간호사"
         write("off:$nurseId:$date:${s.etag}", "OFF 지정") {
-            var etag = s.etag
-            if (current != null) etag = api.unassign(roster.rosterId, current.slotId, etag).etagOrThrow()
             val kept = rests.filterNot { it.nurseId == nurseId && it.date == date }.map { DraftRestInput(it.nurseId, it.date, it.kind) }
-            api.saveRestDays(roster.rosterId, etag, DraftRestDaysInput(kept + DraftRestInput(nurseId, date, "OF"))).etagOrThrow()
+            api.saveRestDays(roster.rosterId, s.etag, DraftRestDaysInput(kept + DraftRestInput(nurseId, date, "OF"), listOfNotNull(current?.slotId))).etagOrThrow()
             "$name ${date.takeLast(2).trimStart('0')}일을 OFF로 지정했어요." + if (current != null) " 빠진 근무 칸은 미충원으로 남아요." else ""
         }
     }

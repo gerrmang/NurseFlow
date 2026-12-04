@@ -34,7 +34,7 @@ class RosterRestDayController(private val service: RosterService) {
         @CurrentSubject actor: String,
     ) = service.replaceRestDays(rosterId, ifMatch, request.items.map {
         RosterRestDay(it.nurseId, it.date, RestDayKind.valueOf(it.kind))
-    }, actor).toEntity(rosterId)
+    }, actor, request.unassignSlotIds).toEntity(rosterId)
 
     private fun RosterRestDays.toEntity(rosterId: UUID) = ResponseEntity.ok()
         .eTag(service.etag(rosterId, revision))

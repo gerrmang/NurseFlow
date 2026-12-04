@@ -48,10 +48,6 @@ object RosterGridModel {
             ?: rests.firstOrNull { it.nurseId == nurseId && it.date == date }?.kind
             ?: leave["$nurseId|$date"]?.let { if (it == "APPROVED_HALF_DAY") "반차" else "VY" }
 
-    /** The team the nurse mostly works for this month, to prefer an empty slot of that team. */
-    fun homeTeam(slots: List<DraftSlot>, nurseId: String): String? = slots.filter { it.assignment?.nurseId == nurseId && it.teamId != null }
-        .groupingBy { it.teamId!! }.eachCount().maxByOrNull { it.value }?.key
-
     /** An empty slot of [code] on [date]: the nurse's team first, then a slot without a team, a senior slot last within each. */
     fun pickOpenSlot(slots: List<DraftSlot>, date: String, code: String, teamId: String?): DraftSlot? =
         slots.filter { it.date == date && it.shiftCode == code && it.assignment == null }

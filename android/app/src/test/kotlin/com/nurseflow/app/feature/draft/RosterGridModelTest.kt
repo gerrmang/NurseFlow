@@ -33,6 +33,5 @@ class RosterGridModelTest {
         assertEquals("x", RosterGridModel.pickOpenSlot(slots, "2027-01-01", "E", "t-b")?.slotId)
         assertNull(RosterGridModel.pickOpenSlot(slots, "2027-01-01", "N", "t-a"))
         assertEquals(1 to 4, RosterGridModel.coverage(slots, "2027-01-01", "E"))
-        assertEquals("t-a", RosterGridModel.homeTeam(slots, "n-9"))
     }
 }

@@ -1,5 +1,16 @@
 # 공유 작업 현황
 
+## PR #123 리뷰 결함 2건 및 같은 패턴 수정 (2026-12-05, Codex)
+
+- OF/SOF→근무는 additive `clearRestDay=false` 요청으로 명시한 해당 간호사·날짜의 휴무만 검증에서 제외한 뒤 배정 성공과 같은 서버 트랜잭션에서 삭제한다. 실패 시 휴무·배정·revision을 유지한다. 확정 희망 오프·승인 부재 등 서버 필수 규칙은 그대로 적용한다.
+- 근무→OFF도 같은 선행 변경 패턴이 있어 `unassignSlotIds=[]`를 휴무 전체 교체 요청에 추가했다. 같은 초안의 배정된 슬롯이고 새 휴무가 같은 간호사·날짜를 대체하는 경우만 허용하며 후속 충돌은 전체 rollback한다. 기존 권한·병동 잠금·ETag·배정 멱등 리플레이를 유지한다.
+- Android 팀 필터와 슬롯 선호는 실제 staff 팀을 사용한다. 무소속(null)과 미조회/누락을 구분하며 정보 없는 간호사 배정은 새로고침을 안내한다. DemoWorld·Fake·OpenAPI·생성 웹 타입도 갱신했다.
+- 검증: `backend/gradlew.bat test --no-daemon` 413건 중 408통과·5건너뜀·실패/오류0. `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공, 단위 테스트 392건 중 388통과·4건너뜀·실패/오류0. 웹 `npm run api:check`, `npm run typecheck`, `npm run lint` 성공. 이후 주석만 명시적 휴무 대체 계약에 맞췄다. `git diff --check` 통과.
+- 회귀: OF/SOF 배정 거절·성공·멱등 재시도, 확정 희망 오프 차단, OFF 전환과 잘못된 슬롯 ID 전체 거절·연차 충돌 시 rollback, 실제 소속팀·타팀 지원 이력·명시적 무소속·팀 정보 누락, Android 실패 시 선행 삭제/해제 없음. 독립 정적 재리뷰(`review_roster_mutations`)에서 추가 결함 없음. 기기·실서버 동작 미실행.
+- API 요청 선택 필드 2개 추가, DB/환경변수 변경 없음. 서버를 먼저 배포한 뒤 Android를 배포해야 새 원자적 전환을 사용할 수 있다. 복구는 Android 변경을 먼저 되돌리고 서버 수정 커밋을 revert한다. 같은 worktree의 `feat/android-roster-grid`에서 이어가며 병합·운영 배포는 하지 않는다.
+- 전체 요청 인계: #119 `6a98352e`, #120 `f4c174e3`, #122 `41b11d7c`, #124 `070c4de6`은 각 기존 PR 브랜치에 푸시하고 설명에 수정·검증을 반영했다. #120 전체 백엔드 검사는 411건 중 406통과·5건너뜀·실패/오류0이었다. #121은 확정 결함이 없어 변경하지 않았고 #125도 유지했다. 앞선 독립 리뷰 원본 기록은 `codex/review-open-prs`의 `31d04037`에 보존한다. 로컬 DB 2개는 수정/커밋 대상에서 제외한다.
+
+
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
 
 - 기존 작업 브랜치 `feat/web-demo-mode`의 `df8bdbaa`에서 이어서 확인했다. GitHub 코멘트의 기존 P2 2건(연결 실패 시 세션 만료, 병원 정보 없는 병동 숨김)은 해당 커밋에서 해소됐으며 관련 회귀 테스트도 통과했다. 인라인 리뷰 스레드는 0개이고 기존 지적은 일반 PR 코멘트에 있다.
