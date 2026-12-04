@@ -122,6 +122,20 @@ describe('demo world', () => {
     expect(call('POST', `/rosters/${rosterId}/generation-jobs`, {}).status).toBe(409)
   })
 
+  it('fills the undecided days of a placed draft with OF and leaves the rest alone', () => {
+    const { generateNow, call, rosterId } = world()
+    generateNow()
+    const rests = () => (call('GET', `/rosters/${rosterId}/rest-days`).body as Json).items as Json[]
+    const before = rests()
+    // Take one OF away, as if the roster was made before OFF was stated; filling puts exactly that one back.
+    const dropped = before.find(r => r.kind === 'OF')!
+    call('PUT', `/rosters/${rosterId}/rest-days`, { items: before.filter(r => r !== dropped) })
+    expect(call('POST', `/rosters/${rosterId}/rest-days/fill-off`, {}).status).toBe(200)
+    const after = rests()
+    expect(after).toHaveLength(before.length)
+    expect(after.some(r => r.nurseId === dropped.nurseId && r.date === dropped.date && r.kind === 'OF')).toBe(true)
+  })
+
   it('edits a published month in a revision draft that nurses do not see until it is confirmed again', () => {
     const { generateNow, call, ward, rosterId, roster } = world()
     generateNow()

@@ -525,6 +525,12 @@ class DemoWorld private constructor(
                 return DemoReply(if (method == "POST") 201 else 200, enc(value), etag())
             }
         }
+        if (path == "$R/rest-days/fill-off" && method == "POST") {
+            if (!draftOpen) return fail(409, "NOT_DRAFT")
+            val added = fillOff(slots, restDays)
+            if (added.isNotEmpty()) { restDays += added; autoRests = autoRests + added.map(::restKey); revision++ }
+            return ok(restDayBody(), etag())
+        }
         if (path == "$R/rest-days" && method == "PUT") {
             // Like the server, an item saved unchanged keeps its suggested mark; anything else is the admin's own.
             val next = demoJson.decodeFromJsonElement<List<DemoRestDay>>(input["items"] ?: JsonArray(emptyList()))

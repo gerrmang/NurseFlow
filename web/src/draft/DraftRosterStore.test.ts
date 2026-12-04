@@ -339,6 +339,21 @@ describe('grid editing', () => {
     expect(store.getSnapshot().roster!.value.slots[0]!.assignment?.nurseId).toBe('n-1')
   })
 
+  it('fills every undecided day with OF in one request and keeps shifts and rest days', async () => {
+    const { server, store, writes } = setup()
+    place(server, 0, 'n-1')
+    await store.reload()
+    expect(await store.setOff('n-2', `${MONTH}-02`)).toBe(true)
+    expect(await store.fillOff()).toBe(true)
+    expect(writes().at(-1)!.path).toMatch(/\/rest-days\/fill-off$/)
+    const rests = store.getSnapshot().restDays
+    expect(rests.some(d => d.nurseId === 'n-1' && d.date === server.roster!.slots[0]!.date)).toBe(false)
+    expect(rests.filter(d => d.nurseId === 'n-2' && d.date === `${MONTH}-02`)).toHaveLength(1)
+    expect(store.getSnapshot().notice).toMatch(/^빈 칸 \d+개를 OF로 채웠어요\.$/)
+    expect(await store.fillOff()).toBe(true)
+    expect(store.getSnapshot().notice).toBe('채울 빈 칸이 없어요.')
+  })
+
   it('turns a cell off, refuses a shift with no empty slot, and does nothing for the same code', async () => {
     const { server, store, writes } = setup()
     place(server, 0, 'n-1')

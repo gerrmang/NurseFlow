@@ -12,6 +12,7 @@ import jakarta.validation.Valid
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -35,6 +36,14 @@ class RosterRestDayController(private val service: RosterService) {
     ) = service.replaceRestDays(rosterId, ifMatch, request.items.map {
         RosterRestDay(it.nurseId, it.date, RestDayKind.valueOf(it.kind))
     }, actor).toEntity(rosterId)
+
+    /** Fills OF into every day an active nurse has nothing stated: for a roster made before OFF was stated. */
+    @PostMapping("/fill-off")
+    fun fillOff(
+        @PathVariable rosterId: UUID,
+        @RequestHeader("If-Match") ifMatch: String,
+        @CurrentSubject actor: String,
+    ) = service.fillOffRestDays(rosterId, ifMatch, actor).toEntity(rosterId)
 
     private fun RosterRestDays.toEntity(rosterId: UUID) = ResponseEntity.ok()
         .eTag(service.etag(rosterId, revision))

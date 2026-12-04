@@ -457,6 +457,12 @@ export function createDemoWorld(admin: Recorded, nurse: Recorded, nextMonth: str
         }
       }
       if (path === `${R}/demand-plan` && method === 'PUT') return savePlan(input)
+      if (path === `${R}/rest-days/fill-off` && method === 'POST') {
+        if (!draftOpen) return fail(409, 'NOT_DRAFT')
+        const added = fillOff(slots, restDays)
+        if (added.length) { restDays = [...restDays, ...added]; autoRests = new Set([...autoRests, ...added.map(restKey)]); bump() }
+        return ok(restDayBody(), etag())
+      }
       if (path === `${R}/rest-days` && method === 'PUT') {
         // Like the server, an item saved unchanged keeps its suggested mark; anything else is the admin's own.
         const next = ((input.items ?? []) as RestDay[]).filter(r => r.date.startsWith(nextMonth)).map(r => ({ nurseId: r.nurseId, date: r.date, kind: r.kind, suggested: autoRests.has(restKey(r)) }))

@@ -30,6 +30,8 @@ interface DraftRosterApi {
      */
     @POST("api/v1/wards/{w}/rosters") suspend fun createRoster(@Path("w") ward: String, @Header("Idempotency-Key") key: String, @Body body: CreateRosterInput): Response<DraftRoster>
     /** Drops a draft (revision drafts only from this app). The published roster stays in force, untouched. */
+    /** Puts OF on every undecided nurse-day of the draft (no shift, rest day or annual leave); answers the rest days. */
+    @POST("api/v1/rosters/{r}/rest-days/fill-off") suspend fun fillOff(@Path("r") roster: String, @Header("If-Match") etag: String): Response<DraftRestDays>
     @DELETE("api/v1/rosters/{r}") suspend fun discard(@Path("r") roster: String, @Header("If-Match") etag: String): Response<Unit>
     @POST("api/v1/rosters/{r}/confirm") suspend fun confirm(@Path("r") roster: String, @Header("If-Match") etag: String, @Header("Idempotency-Key") key: String, @Body body: ConfirmInput): Response<RosterSummaryDto>
 }
@@ -114,6 +116,9 @@ suspend fun <T> draftCall(block: suspend () -> T): T = try {
 }
 
 /** Reads a tagged roster response; a missing or malformed ETag counts as an unreadable answer. */
+@kotlinx.serialization.Serializable data class DraftRestDay(val nurseId: String, val date: String, val kind: String, val suggested: Boolean = false)
+@kotlinx.serialization.Serializable data class DraftRestDays(val items: List<DraftRestDay>)
+
 fun <T> Response<T>.taggedBody(): Pair<T, String> {
     if (!isSuccessful) throw retrofit2.HttpException(this)
     val value = body() ?: throw DraftException(0, "INVALID_RESPONSE")
