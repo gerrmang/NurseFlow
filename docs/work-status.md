@@ -1,5 +1,12 @@
 # 공유 작업 현황
 
+## PR #122 리뷰 결함 수정 (2026-12-05, Codex)
+
+- 웹·Android 공개표의 팀 그룹 식별을 teamId/null로 변경하고 표시 이름을 분리했다. 이름이 `팀 없음`인 실제 팀과 무소속이 별개 그룹으로 유지되며 웹 인원수·React key도 팀 ID 기준이다.
+- 검증: Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 웹 `npm run typecheck`, `npm run lint`, `npx vitest run src/pages/PublishedRosterPage.test.tsx`(31통과), `npm run build` 성공. 양쪽 이름 충돌 회귀를 추가했다. 웹 500KB 초과 청크 경고 유지. 독립 재리뷰에서 추가 결함 없음. 기기·실서버 미실행. `git diff --check` 통과.
+- API/DB/환경변수 변경 없음. 웹·Android 공개표 그룹 표시 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/ward-table-by-team`에서 완료했으며 병합·배포 없음.
+
+
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
 
 - 기존 작업 브랜치 `feat/web-demo-mode`의 `df8bdbaa`에서 이어서 확인했다. GitHub 코멘트의 기존 P2 2건(연결 실패 시 세션 만료, 병원 정보 없는 병동 숨김)은 해당 커밋에서 해소됐으며 관련 회귀 테스트도 통과했다. 인라인 리뷰 스레드는 0개이고 기존 지적은 일반 PR 코멘트에 있다.

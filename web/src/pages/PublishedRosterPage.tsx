@@ -200,19 +200,21 @@ function WardMonthTable({ calendar, selected, onSelect, changedDates }: { calend
   for (const member of members) if (!nurses.has(member.nurseId)) nurses.set(member.nurseId, { name: member.displayName, days: new Map<string, WardCalendar['slots']>() })
   const position = new Map(members.map((member, i) => [member.nurseId, i]))
   const ordered = [...nurses].sort(([idA, a], [idB, b]) => (position.get(idA) ?? Infinity) - (position.get(idB) ?? Infinity) || a.name.localeCompare(b.name, 'ko') || idA.localeCompare(idB))
-  const teamOf = new Map(members.map(member => [member.nurseId, member.teamId ? member.teamName ?? '팀' : '팀 없음']))
+  const teamOf = new Map(members.map(member => [member.nurseId, member.teamId ?? null]))
+  const teamNames = new Map(members.map(member => [member.teamId ?? null, member.teamId ? member.teamName ?? '팀' : '팀 없음']))
   const grouped = members.length > 0 && new Set(teamOf.values()).size > 1
   const rows = ordered.flatMap(([id, nurse], i) => {
-    const team = teamOf.get(id) ?? '팀 없음'
-    const header = grouped && (i === 0 || (teamOf.get(ordered[i - 1]![0]) ?? '팀 없음') !== team)
-    return [...(header ? [{ kind: 'team' as const, team, count: ordered.filter(([other]) => (teamOf.get(other) ?? '팀 없음') === team).length }] : []), { kind: 'nurse' as const, id, nurse }]
+    const teamId = teamOf.get(id) ?? null
+    const team = teamNames.get(teamId) ?? '팀 없음'
+    const header = grouped && (i === 0 || (teamOf.get(ordered[i - 1]![0]) ?? null) !== teamId)
+    return [...(header ? [{ kind: 'team' as const, teamId, team, count: ordered.filter(([other]) => (teamOf.get(other) ?? null) === teamId).length }] : []), { kind: 'nurse' as const, id, nurse }]
   })
   return <div className="desktop-ward-grid" tabIndex={0} aria-label="병동 월간 근무표 가로 스크롤">
     <table>
       <thead><tr><th scope="col">간호사</th>{dates.map(date => <th key={date} scope="col" className={changedDates.includes(date) ? 'revision-changed' : ''}>
         <button type="button" aria-label={`${date} 선택${changedDates.includes(date) ? ' · 변경됨' : ''}`} aria-pressed={date === selected} onClick={() => onSelect(date)}>{Number(date.slice(-2))}{changedDates.includes(date) && <span className="revision-marker">변경</span>}</button>
       </th>)}</tr></thead>
-      <tbody>{rows.map(row => row.kind === 'team' ? <tr key={`team-${row.team}`} className="team-row"><th scope="rowgroup" colSpan={dates.length + 1}>{row.team} <span className="team-row-count">{row.count}명</span></th></tr> : <tr key={row.id}>
+      <tbody>{rows.map(row => row.kind === 'team' ? <tr key={`team-${row.teamId ?? 'none'}`} className="team-row"><th scope="rowgroup" colSpan={dates.length + 1}>{row.team} <span className="team-row-count">{row.count}명</span></th></tr> : <tr key={row.id}>
         <th scope="row">{row.nurse.name}</th>{dates.map(date => { const id = row.id, nurse = row.nurse; return <td key={date} className={date === selected ? 'selected-column' : ''}>
           {nurse.days.get(date)?.map(slot => <ShiftChip key={slot.slotId} code={slot.shiftCode} />) ?? (rests.has(`${id}:${date}`) ? <ShiftChip code={rests.get(`${id}:${date}`)!} /> : <Unassigned />)}
         </td> })}

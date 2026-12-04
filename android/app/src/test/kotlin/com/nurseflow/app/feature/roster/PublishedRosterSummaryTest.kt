@@ -109,6 +109,13 @@ class PublishedRosterSummaryTest {
         assertTrue(old.days.single().groups.single().byTeam.isEmpty())
     }
 
+    @Test fun aTeamNamedUnassignedStaysSeparateFromNursesWithoutATeam() {
+        val slot = { id: String -> StaffingSlotDto("2026-12-01", "s", "2026-12-01T00:00:00Z", "2026-12-01T08:00:00Z", "FILLED", AssignmentDto(id, id), "D") }
+        val members = listOf(PublishedMemberDto("a", "a", "actual-team", "팀 없음"), PublishedMemberDto("b", "b"))
+        val ward = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(slot("b"), slot("a")), members = members).toContent() as RosterContent.Ward
+        assertEquals(listOf("팀 없음" to listOf("a"), "팀 없음" to listOf("b")), ward.days.single().groups.single().byTeam)
+    }
+
     @Test fun publishedRestDaysMapApartFromUnfilledSlots() {
         val mine = PublishedPersonalCalendarDto("2026-12", "Asia/Seoul", emptyList(), restDays = listOf(PersonalRestDayDto("2026-12-03", "OF"))).toContent() as RosterContent.Mine
         assertEquals(mapOf(LocalDate.parse("2026-12-03") to "OF"), mine.rests)

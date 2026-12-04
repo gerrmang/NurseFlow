@@ -215,7 +215,8 @@ internal fun PublishedPersonalCalendarDto.toContent(): RosterContent {
 internal fun PublishedWardCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
     val position = members.withIndex().associate { (i, m) -> m.nurseId to i }
-    val teamOf = members.associate { it.nurseId to (if (it.teamId == null) "팀 없음" else it.teamName ?: "팀") }
+    val teamOf = members.associate { it.nurseId to it.teamId }
+    val teamNames = members.associate { it.teamId to (if (it.teamId == null) "팀 없음" else it.teamName ?: "팀") }
     val grouped = teamOf.values.toSet().size > 1
     fun order(list: List<AssignmentDto>) = list.sortedWith(compareBy<AssignmentDto> { position[it.nurseId] ?: Int.MAX_VALUE }.thenBy { it.displayName })
     val days = slots.groupBy { LocalDate.parse(it.date) }.toSortedMap().map { (date, daySlots) ->
@@ -229,7 +230,7 @@ internal fun PublishedWardCalendarDto.toContent(): RosterContent {
                     group.count { it.assignment == null },
                     group.first().shiftCode,
                     group.count { it.assignment == null && it.seniorRequired },
-                    if (grouped) people.groupBy { teamOf[it.nurseId] ?: "팀 없음" }.map { (team, list) -> team to list.map { it.displayName } } else emptyList(),
+                    if (grouped) people.groupBy { teamOf[it.nurseId] }.map { (team, list) -> (teamNames[team] ?: "팀 없음") to list.map { it.displayName } } else emptyList(),
                 )
             }
         WardDay(date, groups)
