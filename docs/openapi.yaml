@@ -6242,6 +6242,13 @@ components:
             근무도 휴식일도 없는 간호사·날짜는 미배정이며 OF로 추정하지 않는다.
           items:
             $ref: '#/components/schemas/PublishedRestDay'
+        members:
+          type: array
+          description: |
+            병동 전체 표의 간호사 줄 순서. 팀 순서(팀 없는 간호사는 마지막) → 팀 안 관리자 순서(선임순) → 이름 순.
+            이번 달 근무나 휴식일이 있는 간호사와 지금 배치 대상인 간호사를 모두 포함한다. 팀은 현재 설정을 따른다.
+          items:
+            $ref: '#/components/schemas/PublishedMember'
         leaveDays:
           type: array
           description: |
@@ -6249,6 +6256,21 @@ components:
             사유는 포함하지 않는다. 같은 날 VY와 반차가 겹치면 VY로 준다.
           items:
             $ref: '#/components/schemas/PublishedLeaveDay'
+    PublishedMember:
+      type: object
+      additionalProperties: false
+      required: [nurseId, displayName]
+      properties:
+        nurseId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        teamId:
+          type: [string, 'null']
+          format: uuid
+        teamName:
+          type: [string, 'null']
     PublishedLeaveDay:
       type: object
       additionalProperties: false

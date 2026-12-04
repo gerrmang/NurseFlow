@@ -59,6 +59,10 @@ class DemoBackendTest {
         val whole = call("GET", "/wards/$ward/published-rosters?month=$next", admin).body.obj()
         assertTrue(whole["restDays"]!!.jsonArray.isNotEmpty())
         assertEquals(whole["slots"]!!.jsonArray.size, whole["staffing"]!!.jsonObject["required"]!!.jsonPrimitive.int)
+        // Rows come grouped by team, in team order.
+        val teams = whole["members"]!!.jsonArray.map { (it.jsonObject["teamName"] as? JsonPrimitive)?.contentOrNull }
+        assertEquals(teams.distinct(), teams.filterIndexed { i, t -> i == 0 || t != teams[i - 1] })
+
         // Approved leave is published by date; a nurse's ward view never carries a colleague's leave.
         val absent = call("GET", "/rosters/$rosterId/absences", admin).body.obj()["items"]!!.jsonArray.map { it.jsonObject["nurseId"]!!.jsonPrimitive.content }.toSet()
         val leaveOf = { auth: String -> call("GET", "/wards/$ward/published-rosters?month=$next", auth).body.obj()["leaveDays"]!!.jsonArray.map { it.jsonObject["nurseId"]!!.jsonPrimitive.content }.toSet() }

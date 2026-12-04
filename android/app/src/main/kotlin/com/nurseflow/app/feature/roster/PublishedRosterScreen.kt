@@ -364,7 +364,13 @@ private fun WardContent(days: List<WardDay>, rests: Map<LocalDate, List<WardRest
                 if (g.unfilled > 0) NfBadge("미충원 ${g.unfilled}", Tone.Danger)
             }
             Spacer(Modifier.height(6.dp))
-            Text(if (g.names.isEmpty()) "배치 없음" else g.names.joinToString(", "), style = MaterialTheme.typography.bodyLarge, color = C.text)
+            if (g.byTeam.isNotEmpty()) g.byTeam.forEach { (team, names) ->
+                Row(Modifier.padding(vertical = 2.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(team, style = MaterialTheme.typography.labelMedium, color = C.secondary, modifier = Modifier.widthIn(min = 56.dp))
+                    Text(names.joinToString(", "), style = MaterialTheme.typography.bodyLarge, color = C.text)
+                }
+            }
+            else Text(if (g.names.isEmpty()) "배치 없음" else g.names.joinToString(", "), style = MaterialTheme.typography.bodyLarge, color = C.text)
         }
         // OFF is not a slot: it is listed apart and never counts toward 미충원.
         rests[selectedDate]?.takeIf { it.isNotEmpty() }?.let { off ->

@@ -3159,10 +3159,23 @@ export interface components {
              */
             restDays: components["schemas"]["PublishedRestDay"][];
             /**
+             * @description 병동 전체 표의 간호사 줄 순서. 팀 순서(팀 없는 간호사는 마지막) → 팀 안 관리자 순서(선임순) → 이름 순.
+             *     이번 달 근무나 휴식일이 있는 간호사와 지금 배치 대상인 간호사를 모두 포함한다. 팀은 현재 설정을 따른다.
+             */
+            members?: components["schemas"]["PublishedMember"][];
+            /**
              * @description 승인 휴가(VY)·반차가 걸친 날짜(병동 시간대). 병동 관리자에게는 모든 간호사의 것을, 간호사에게는 본인 것만 준다.
              *     사유는 포함하지 않는다. 같은 날 VY와 반차가 겹치면 VY로 준다.
              */
             leaveDays?: components["schemas"]["PublishedLeaveDay"][];
+        };
+        PublishedMember: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: uuid */
+            teamId?: string | null;
+            teamName?: string | null;
         };
         PublishedLeaveDay: {
             /** Format: uuid */

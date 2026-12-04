@@ -7,7 +7,7 @@ import type { OffRequest } from '../api/offRequestApi'
 import { OFF_ITEM } from '../test/offRequestFixtures'
 
 const path = `/wards/${WARD_1.wardId}/published-roster`
-function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean; at?: string; offs?: (Pick<OffRequest, 'requestId' | 'date' | 'status'> & Partial<Pick<OffRequest, 'nurseId'>>)[]; offFailure?: boolean } = {}) {
+function setup(options: { admin?: boolean; permission?: boolean; code?: string; status?: number; empty?: boolean; multipleNurses?: boolean; teams?: boolean; teamName?: string; at?: string; offs?: (Pick<OffRequest, 'requestId' | 'date' | 'status'> & Partial<Pick<OffRequest, 'nurseId'>>)[]; offFailure?: boolean } = {}) {
   const requests: string[] = []
   let failure = options.code
   let offFailure = !!options.offFailure
@@ -44,7 +44,9 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
             restDays: options.empty ? [] : [{ date: `${month}-03`, kind: 'OF' }], leaveDays: options.empty ? [] : [{ date: `${month}-04`, kind: 'APPROVED_LEAVE' }] })
           : json(200, { ...common, staffing: { required: slots.length, assigned: slots.length - 1, unfilled: 1, hardRuleViolations: 0 }, slots: reverseSlots ? slots.reverse() : slots,
             restDays: [{ nurseId: 'a', displayName: '가상 간호사', date: `${month}-02`, kind: 'OF' }],
-            leaveDays: [{ nurseId: 'a', displayName: '가상 간호사', date: `${month}-04`, kind: 'APPROVED_LEAVE' }] })
+            leaveDays: [{ nurseId: 'a', displayName: '가상 간호사', date: `${month}-04`, kind: 'APPROVED_LEAVE' }],
+            ...(options.teams ? { members: [{ nurseId: 'c', displayName: '가상 간호사', teamId: 't-b', teamName: options.teamName ?? '가상 B팀' }, { nurseId: 'b', displayName: '가상 나', teamId: 't-b', teamName: options.teamName ?? '가상 B팀' },
+              { nurseId: 'a', displayName: '가상 간호사', teamId: null, teamName: null }, { nurseId: 'd', displayName: '가상 새 간호사', teamId: null, teamName: null }] } : {}) })
       }
       return base(input, init)
     })
@@ -127,6 +129,25 @@ it('keeps nurse rows in name and ID order when the slot response is reversed', a
   await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
   expect(rows().map(row => row.textContent)).toEqual(['가상 간호사', '가상 간호사', '가상 나'])
   expect(firstDayCodes()).toEqual(['가상N', '가상D', '가상N'])
+})
+it('groups the ward table by team in the order the server gives', async () => {
+  setup({ admin: true, multipleNurses: true, teams: true })
+  await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
+  const heads = within(screen.getByRole('table')).getAllByRole('rowheader').map(row => row.textContent).filter(text => text !== '미충원')
+  // The admin's order inside the team wins over the name; a nurse with nothing published yet still gets a row.
+  expect(heads).toEqual(['가상 B팀 2명', '가상 간호사', '가상 나', '팀 없음 2명', '가상 간호사', '가상 새 간호사'])
+  const sameNameRows = within(screen.getByRole('table')).getAllByRole('rowheader', { name: '가상 간호사' })
+  const ownRow = sameNameRows.at(-1)!.parentElement!
+  expect(within(ownRow).getAllByRole('cell')[3]).toHaveTextContent('VY')
+  expect(screen.getByText(/팀별로 묶고, 팀 안에서는 관리자가 정한 순서대로/)).toBeInTheDocument()
+})
+it('keeps a real team named 팀 없음 separate from nurses without a team', async () => {
+  setup({ admin: true, multipleNurses: true, teams: true, teamName: '팀 없음' })
+  await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
+  const table = screen.getByRole('table')
+  const heads = within(table).getAllByRole('rowheader').map(row => row.textContent).filter(text => text !== '미충원')
+  expect(heads).toEqual(['팀 없음 2명', '가상 간호사', '가상 나', '팀 없음 2명', '가상 간호사', '가상 새 간호사'])
+  expect(table.querySelectorAll('.team-row')).toHaveLength(2)
 })
 it.each([['PUBLISHED_ROSTER_NOT_FOUND', 404, '근무표가 아직 공개되지 않았어요.'], ['WARD_NOT_FOUND', 404, '소속 병동을 확인하지 못했어요.'], ['FORBIDDEN', 403, '이 근무표를 볼 권한이 없어요.'], ['NETWORK', 0, '서버에 연결할 수 없어요.']])('distinguishes %s and retries', async (code, status, message) => {
   // NETWORK uses a synthetic server code to exercise the same user-facing mapping.

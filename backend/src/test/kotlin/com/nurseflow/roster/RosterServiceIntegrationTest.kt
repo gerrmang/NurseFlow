@@ -247,6 +247,30 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `the published ward table lists nurses by team, then the admin's order in the team`() {
+        // Published before the ward has teams; the table follows the teams as they are now.
+        val draft = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), nurseId)
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val teamA = UUID.randomUUID(); val teamB = UUID.randomUUID()
+        jdbc.update("INSERT INTO ward_teams(team_id,ward_id,name,sort_order) VALUES(?,?,?,?)", teamA, wardId, "가상 A팀", 2)
+        jdbc.update("INSERT INTO ward_teams(team_id,ward_id,name,sort_order) VALUES(?,?,?,?)", teamB, wardId, "가상 B팀", 1)
+        val senior = UUID.randomUUID(); val other = UUID.randomUUID(); val loose = UUID.randomUUID(); val gone = UUID.randomUUID()
+        for ((id, name) in listOf(senior to "가 선임", other to "나 B팀", loose to "다 무소속", gone to "라 퇴사"))
+            jdbc.update("INSERT INTO nurses(nurse_id,ward_id,display_name,qualifications,active) VALUES(?,?,?,'[]',TRUE)", id, wardId, name)
+        jdbc.update("UPDATE nurses SET team_id=?, team_order=? WHERE nurse_id=?", teamA, 2, nurseId)
+        jdbc.update("UPDATE nurses SET team_id=?, team_order=? WHERE nurse_id=?", teamA, 1, senior)
+        jdbc.update("UPDATE nurses SET team_id=? WHERE nurse_id=?", teamB, other)
+        jdbc.update("UPDATE nurses SET active=FALSE WHERE nurse_id=?", gone)
+        val members = service.publishedWard(wardId, "2026-11", admin).members
+        // B팀 sorts first; inside A팀 the admin's order wins over the name; no team comes last; an inactive nurse with nothing published is left out.
+        assertEquals(listOf(other, senior, nurseId, loose), members.map { it.nurseId })
+        assertEquals(listOf("가상 B팀", "가상 A팀", "가상 A팀", null), members.map { it.teamName })
+        assertEquals(members, service.publishedWard(wardId, "2026-11", "test-nurse").members)
+        // The admin's editing grid lists staff in the same order.
+        assertEquals(listOf(other, senior, nurseId, loose, gone), eligibility.get(wardId, admin).items.map { it.nurseId })
+    }
+
+    @Test
     fun `confirm rechecks next-month day against newly published night`() {
         val october = newRoster("2026-10", LocalDate.parse("2026-10-31"), nightTypeId)
         val november = newRoster("2026-11", LocalDate.parse("2026-11-01"), dayTypeId)

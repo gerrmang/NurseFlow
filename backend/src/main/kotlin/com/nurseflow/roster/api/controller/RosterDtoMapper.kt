@@ -56,7 +56,8 @@ internal fun com.nurseflow.roster.application.model.GenerationJob.toResponse() =
 internal fun com.nurseflow.roster.application.model.PublishedWardCalendar.toResponse() =
     PublishedWardCalendar(wardId, month, revision, timeZone, staffing.toResponse(), slots.map { it.toResponse() },
         restDays.map { com.nurseflow.roster.api.dto.response.PublishedRestDay(it.nurseId, it.displayName, it.date, it.kind) },
-        leaveDays.map { com.nurseflow.roster.api.dto.response.PublishedLeaveDay(it.nurseId, it.displayName, it.date, it.kind) })
+        members = members.map { com.nurseflow.roster.api.dto.response.PublishedMember(it.nurseId, it.displayName, it.teamId, it.teamName) },
+        leaveDays = leaveDays.map { com.nurseflow.roster.api.dto.response.PublishedLeaveDay(it.nurseId, it.displayName, it.date, it.kind) })
 internal fun com.nurseflow.roster.application.model.PersonalAssignment.toResponse() =
     PersonalAssignment(date, shiftType, startsAt, endsAt)
 internal fun com.nurseflow.roster.application.model.PublishedPersonalCalendar.toResponse() =
