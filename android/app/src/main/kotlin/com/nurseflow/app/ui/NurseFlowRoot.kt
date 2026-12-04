@@ -262,7 +262,8 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
                                                         }
                                                         DraftReviewScreen(ward.wardName, draft,
                                                             onBack = { goHome(); wardsModel.reload(silent = true) },
-                                                            onForbidden = { selectedWardId = null; wardsModel.reload() })
+                                                            onForbidden = { selectedWardId = null; wardsModel.reload() },
+                                                            onScheduleSettings = { scheduleWardId = ward.wardId })
                                                     } else {
                                                         // Keyed by role too: a nurse who became an admin (or the reverse) gets a fresh screen, not one built for the old role.
                                                         val roster = viewModel(key = "roster-${ward.wardId}-${ward.isAdmin}-$member") {
