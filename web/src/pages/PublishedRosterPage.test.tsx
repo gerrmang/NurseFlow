@@ -40,8 +40,10 @@ function setup(options: { admin?: boolean; permission?: boolean; code?: string; 
           slots.unshift({ ...slots[0]!, slotId: '3', assignment: { nurseId: 'b', displayName: '가상 나', locked: false } })
           slots.push({ ...slots[0]!, slotId: '4', shiftCode: '가상D', assignment: { nurseId: 'c', displayName: '가상 간호사', locked: false } })
         }
-        return input.includes('/mine?') ? json(200, { ...common, assignments: options.empty ? [] : [{ date: `${month}-01`, shiftType: '가상N', startsAt: start, endsAt: end }] })
-          : json(200, { ...common, staffing: { required: slots.length, assigned: slots.length - 1, unfilled: 1, hardRuleViolations: 0 }, slots: reverseSlots ? slots.reverse() : slots })
+        return input.includes('/mine?') ? json(200, { ...common, assignments: options.empty ? [] : [{ date: `${month}-01`, shiftType: '가상N', startsAt: start, endsAt: end }],
+            restDays: options.empty ? [] : [{ date: `${month}-03`, kind: 'OF' }] })
+          : json(200, { ...common, staffing: { required: slots.length, assigned: slots.length - 1, unfilled: 1, hardRuleViolations: 0 }, slots: reverseSlots ? slots.reverse() : slots,
+            restDays: [{ nurseId: 'a', displayName: '가상 간호사', date: `${month}-02`, kind: 'OF' }] })
       }
       return base(input, init)
     })
@@ -53,7 +55,7 @@ it('offers published roster entry from the ward home tab bar', async () => {
   const app = setup(); act(() => app.navigate(path.replace('/published-roster', '')))
   expect(await screen.findByRole('link', { name: '내 근무표' })).toHaveAttribute('href', path)
 })
-it('renders own night shift with ward timezone, selected date details and no inferred off', async () => {
+it('renders own night shift with ward timezone, selected date details, a stated OF and unassigned days apart', async () => {
   setup()
   const section = await screen.findByRole('region', { name: '본인 공개 근무표' })
   expect(section).not.toHaveTextContent('Asia/Seoul')
@@ -62,17 +64,38 @@ it('renders own night shift with ward timezone, selected date details and no inf
   // Today is selected first when it falls in the month, so pick the fixture day explicitly.
   await userEvent.setup().click(screen.getByRole('button', { name: `${month}-01 보기` }))
   expect(within(screen.getByRole('region', { name: '선택 날짜 근무' })).getByText(`22:00 → ${month}-02 07:00`)).toBeInTheDocument()
-  expect(section).toHaveTextContent('근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.')
+  expect(screen.getByRole('button', { name: `${month}-01 보기` })).not.toHaveTextContent('OF')
+  // Only the day the server states as OF shows OF; a day with neither is unassigned, never inferred as OFF.
+  expect(screen.getByRole('button', { name: `${month}-03 보기` })).toHaveTextContent('OF')
+  expect(screen.getByRole('button', { name: `${month}-02 보기` })).not.toHaveTextContent('OF')
+  expect(within(screen.getByRole('button', { name: `${month}-02 보기` })).getByLabelText('미배정')).toBeInTheDocument()
+  await userEvent.setup().click(screen.getByRole('button', { name: `${month}-03 보기` }))
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('오프예요. 쉬는 날이에요.')
+  await userEvent.setup().click(screen.getByRole('button', { name: `${month}-02 보기` }))
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('미배정이에요.')
 })
 it('renders full roster for admin including unfilled slots and supports date selection', async () => {
   const app = setup({ admin: true }); const user = userEvent.setup()
   const section = await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
-  expect(section).toHaveTextContent('필요 2 · 배치 1 · 빈 칸 1')
+  expect(section).toHaveTextContent('필요 2 · 배치 1 · 미충원 1')
   const month = (screen.getByLabelText('대상 월') as HTMLInputElement).value
+  // The unfilled slot is marked as 미충원, apart from the OFF a nurse has.
+  expect(screen.getByRole('button', { name: `${month}-01 보기` })).toHaveTextContent('미충원 1')
+  expect(screen.getByRole('button', { name: `${month}-02 보기` })).not.toHaveTextContent('미충원')
   await user.click(screen.getByRole('button', { name: `${month}-01 보기` }))
   expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('가상 간호사')
+  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('미충원')
   await user.click(screen.getByRole('button', { name: `${month}-02 보기` }))
-  expect(screen.getByRole('region', { name: '선택 날짜 근무' })).toHaveTextContent('표시할 근무가 없습니다.')
+  const day = screen.getByRole('region', { name: '선택 날짜 근무' })
+  expect(day).toHaveTextContent('표시할 근무가 없습니다.')
+  expect(within(day).getByLabelText('이날 오프')).toHaveTextContent('오프 1명')
+  expect(within(day).getByLabelText('이날 오프')).toHaveTextContent('가상 간호사')
+  // The month table shows OF, unassigned and the unfilled count in separate forms.
+  const row = within(screen.getByRole('table')).getByRole('rowheader', { name: '가상 간호사' }).parentElement!
+  const cells = within(row).getAllByRole('cell')
+  expect(cells[0]).toHaveTextContent('가상N'); expect(cells[1]).toHaveTextContent('OF'); expect(within(cells[2]!).getByLabelText('미배정')).toBeInTheDocument()
+  const unfilledRow = within(screen.getByRole('table')).getByRole('rowheader', { name: '미충원' }).parentElement!
+  expect(within(unfilledRow).getAllByRole('cell')[0]).toHaveTextContent('1')
   expect(app.requests.every(request => !request.includes('/mine?'))).toBe(true)
 })
 it('hides ward tab without permission, including for an admin', async () => {
@@ -84,7 +107,8 @@ it('hides ward tab without permission, including for an admin', async () => {
 it('keeps nurse rows in name and ID order when the slot response is reversed', async () => {
   const app = setup({ admin: true, multipleNurses: true })
   await screen.findByRole('region', { name: '병동 전체 공개 근무표' })
-  const rows = () => within(screen.getByRole('table')).getAllByRole('rowheader')
+  // The last row counts unfilled slots, not a nurse.
+  const rows = () => within(screen.getByRole('table')).getAllByRole('rowheader').filter(row => row.textContent !== '미충원')
   expect(rows().map(row => row.textContent)).toEqual(['가상 간호사', '가상 간호사', '가상 나'])
   const firstDayCodes = () => rows().map(row => within(row.parentElement!).getAllByRole('cell')[0]!.textContent)
   expect(firstDayCodes()).toEqual(['가상N', '가상D', '가상N'])

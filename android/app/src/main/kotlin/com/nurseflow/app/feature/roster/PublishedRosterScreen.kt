@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
@@ -119,10 +120,11 @@ fun PublishedRosterScreen(
                 is RosterContent.Failed -> Notice("근무표를 불러오지 못했어요", content.message) {
                     NfPrimaryButton("다시 불러오기", viewModel::retry)
                 }
-                is RosterContent.Mine -> MineContent(content.days, state.month, today, now, viewModel, changedDates)
-                is RosterContent.Ward -> WardContent(content.days, state.month, today, changedDates)
+                is RosterContent.Mine -> MineContent(content.days, content.rests, state.month, today, now, viewModel, changedDates)
+                is RosterContent.Ward -> WardContent(content.days, content.rests, state.month, today, changedDates)
             }
-            Text("근무가 없는 날이 꼭 오프나 휴가라는 뜻은 아니에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
+            Text(if (state.mode == RosterMode.WARD) "미충원은 사람이 배정되지 않은 근무 칸이에요. 오프(OF)는 근무 칸이 아니라 필요 인원에 들어가지 않아요."
+                else "OF·SOF는 관리자가 정한 오프예요. –는 근무도 오프도 아직 정해지지 않은 미배정 날이에요.", style = MaterialTheme.typography.bodySmall, color = C.muted)
         }
     }
 }
@@ -239,7 +241,7 @@ private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, c
                                     .background(if (isSelected) C.brandSoft else Color.Transparent)
                                     .then(if (date == today) Modifier.border(1.dp, C.brand, RoundedCornerShape(10.dp)) else Modifier)
                                     .selectable(isSelected, role = Role.Button) { onSelect(date) }
-                                    .semantics { contentDescription = "${dateLabel(date)}${if (date == today) " 오늘" else ""} ${dayCodes.joinToString(" ").ifEmpty { "근무 없음" }}${if (changed(date)) " 변경됨" else ""}" }
+                                    .semantics { contentDescription = "${dateLabel(date)}${if (date == today) " 오늘" else ""} ${dayCodes.joinToString(" ") { if (it == UNASSIGNED_MARK) "미배정" else it }.ifEmpty { "근무 없음" }}${if (changed(date)) " 변경됨" else ""}" }
                                     .padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
@@ -248,7 +250,7 @@ private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, c
                                         color = if (date == today) C.brand else C.text, fontWeight = if (date == today) FontWeight.Bold else FontWeight.Medium)
                                     if (changed(date)) Box(Modifier.padding(start = 2.dp).size(5.dp).clip(CircleShape).background(C.info))
                                 }
-                                dayCodes.take(2).forEach { ShiftChip(it, size = 22.dp) }
+                                dayCodes.take(2).forEach { if (it == UNASSIGNED_MARK) UnassignedChip(22.dp) else ShiftChip(it, size = 22.dp) }
                                 if (dayCodes.size > 2) Text("+${dayCodes.size - 2}", style = MaterialTheme.typography.labelSmall, color = C.muted)
                             }
                         }
@@ -262,8 +264,8 @@ private fun MonthGrid(month: YearMonth, today: LocalDate, selected: LocalDate, c
 private fun initialSelection(month: YearMonth, today: LocalDate) = if (YearMonth.from(today) == month) today else month.atDay(1)
 
 @Composable
-private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel, changedDates: Set<String>) {
-    if (days.isEmpty()) {
+private fun MineContent(days: List<MineDay>, rests: Map<LocalDate, String>, month: YearMonth, today: LocalDate, now: Instant, viewModel: PublishedRosterViewModel, changedDates: Set<String>) {
+    if (days.isEmpty() && rests.isEmpty()) {
         Notice("${month.monthValue}월에 배정된 근무가 없어요", "근무표는 공개됐지만 내 근무가 없어요. 다르다면 병동 관리자에게 확인해 주세요.") {
             if (viewModel.canViewWard) NfSecondaryButton("병동 전체 보기", { viewModel.selectMode(RosterMode.WARD) })
         }
@@ -286,21 +288,26 @@ private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate,
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("${month.monthValue}월 근무", style = MaterialTheme.typography.titleSmall, color = C.text)
-        shiftCounts(days).forEach { (code, n) ->
+        (shiftCounts(days) + rests.values.groupingBy { it }.eachCount().toList()).forEach { (code, n) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "$code ${n}번" }) {
                 ShiftChip(code, size = 22.dp); Text("$n", style = MaterialTheme.typography.labelMedium, color = C.secondary)
             }
         }
     }
-    MonthGrid(month, today, selectedDate, codes = { d -> days.filter { it.date == d }.map { it.shiftCode }.distinct() },
+    MonthGrid(month, today, selectedDate, codes = { d -> mineDayCodes(days, rests, d) },
         changed = { it.toString() in changedDates }) { selected = it.toString() }
     val onDay = days.filter { it.date == selectedDate }
+    val rest = rests[selectedDate]
     NfCard {
         Text(dateLabel(selectedDate) + if (selectedDate == today) " · 오늘" else "", style = MaterialTheme.typography.titleMedium, color = C.text)
         if (selected in changedDates) { Spacer(Modifier.height(4.dp)); NfBadge("변경 · 직전 공개본과 달라졌어요", Tone.Info) }
         Spacer(Modifier.height(10.dp))
-        if (onDay.isEmpty()) Text("이날은 배정된 근무가 없어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+        if (onDay.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // OFF only where the roster states it; otherwise the day is unassigned, not a day off.
+            if (rest != null) { ShiftChip(rest); Text(if (rest == "SOF") "Night 보상 오프예요." else "오프예요. 쉬는 날이에요.", style = MaterialTheme.typography.bodyLarge, color = C.text) }
+            else { UnassignedChip(); Text("미배정이에요. 근무도 오프도 아직 정해지지 않았어요.", style = MaterialTheme.typography.bodyMedium, color = C.secondary) }
+        }
         onDay.forEach { day ->
             Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ShiftChip(day.shiftCode); Text(day.timeLabel, style = MaterialTheme.typography.bodyLarge, color = C.text)
@@ -310,7 +317,7 @@ private fun MineContent(days: List<MineDay>, month: YearMonth, today: LocalDate,
 }
 
 @Composable
-private fun WardContent(days: List<WardDay>, month: YearMonth, today: LocalDate, changedDates: Set<String>) {
+private fun WardContent(days: List<WardDay>, rests: Map<LocalDate, List<WardRest>>, month: YearMonth, today: LocalDate, changedDates: Set<String>) {
     if (days.isEmpty()) {
         Notice("이번 달 병동 근무가 없어요", "공개된 근무표에 배치된 근무가 없어요.") {}
         return
@@ -331,10 +338,27 @@ private fun WardContent(days: List<WardDay>, month: YearMonth, today: LocalDate,
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShiftChip(g.code.ifEmpty { "근무" })
                 Text(g.timeLabel, style = MaterialTheme.typography.bodyMedium, color = C.secondary, modifier = Modifier.weight(1f))
-                if (g.unfilled > 0) NfBadge("빈 칸 ${g.unfilled}", Tone.Warning)
+                if (g.unfilled > 0) NfBadge("미충원 ${g.unfilled}", Tone.Danger)
             }
             Spacer(Modifier.height(6.dp))
             Text(if (g.names.isEmpty()) "배치 없음" else g.names.joinToString(", "), style = MaterialTheme.typography.bodyLarge, color = C.text)
         }
+        // OFF is not a slot: it is listed apart and never counts toward 미충원.
+        rests[selectedDate]?.takeIf { it.isNotEmpty() }?.let { off ->
+            Spacer(Modifier.height(8.dp)); NfDivider(); Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShiftChip("OF"); Text("오프 ${off.size}명", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(off.joinToString(", ") { if (it.kind == "OF") it.name else "${it.name}(${it.kind})" }, style = MaterialTheme.typography.bodyLarge, color = C.text)
+        }
+    }
+}
+
+/** A nurse-day with neither a shift nor a stated OFF: a dashed, empty mark so it never reads as OF. */
+@Composable
+private fun UnassignedChip(size: androidx.compose.ui.unit.Dp = 28.dp) {
+    Box(Modifier.defaultMinSize(size, size).border(1.dp, C.borderStrong, RoundedCornerShape(6.dp)).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+        Text(UNASSIGNED_MARK, color = C.muted, fontWeight = FontWeight.Bold, fontSize = if (size >= 28.dp) 13.sp else 11.sp, maxLines = 1)
     }
 }

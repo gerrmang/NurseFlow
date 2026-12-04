@@ -22,6 +22,7 @@ export type Requirement = S['StaffingRequirement']
 export type ShiftType = S['ShiftType']
 export type HolidayDay = S['HolidayCalendarDay']
 export type AffectedAssignment = S['AffectedAssignment']
+export type RestDay = S['RosterRestDay']
 export interface Tagged<T> { value: T; etag: string }
 
 /** An API error that also keeps the server's safe rule diagnostics (422 RULE_VIOLATION, SETUP_INCOMPLETE). */
@@ -55,6 +56,7 @@ const diagnostic = (v: unknown): v is Diagnostic => object(v) && text(v.code, 64
 const staffing = (v: unknown) => object(v) && ['required', 'assigned', 'unfilled', 'hardRuleViolations'].every(k => count(v[k])) && (v.seniorUnfilled == null || count(v.seniorUnfilled))
 const summary = (v: unknown) => object(v) && text(v.rosterId, 64) && text(v.wardId, 64) && month(v.month) && ['DRAFT', 'PUBLISHED'].includes(String(v.status)) && count(v.revision) && zone(v.timeZone) && staffing(v.staffing)
 const assignment = (v: unknown) => v == null || (object(v) && text(v.nurseId, 64) && text(v.displayName, 100) && typeof v.locked === 'boolean')
+const restList = (v: unknown) => object(v) && Array.isArray(v.items) && v.items.every(d => object(d) && text(d.nurseId, 64) && date(d.date) && (d.kind === 'OF' || d.kind === 'SOF'))
 const slot = (v: unknown) => object(v) && text(v.slotId, 64) && date(v.date) && text(v.shiftTypeId, 64) && text(v.shiftCode, 64) && ['DAY', 'EVENING', 'NIGHT', 'OTHER'].includes(String(v.shiftKind)) && instant(v.startAt) && instant(v.endAt) && ['FILLED', 'UNFILLED'].includes(String(v.status)) && assignment(v.assignment) && (v.status === 'FILLED') === (v.assignment != null)
 const roster = (v: unknown) => summary(v) && object(v) && Array.isArray(v.slots) && v.slots.every(slot) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
 const job = (v: unknown) => object(v) && text(v.jobId, 64) && text(v.rosterId, 64) && ['QUEUED', 'RUNNING', ...TERMINAL_JOB].includes(String(v.status)) && count(v.sourceRosterRevision) && instant(v.createdAt) && (v.progressPercent == null || (count(v.progressPercent) && Number(v.progressPercent) <= 100)) && (v.staffing == null || staffing(v.staffing)) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
@@ -164,6 +166,11 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
       const response = await fetch(roster$(id), init('DELETE', undefined, etag))
       if (!response.ok) return problem(response)
     },
+    /** The draft's explicit rest days (OF, SOF): OFF is stated like a shift, a cell with neither is unassigned. */
+    restDays: async (id: string) => tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days`), restList),
+    /** Replaces every rest day of the draft; the server refuses one on a day the nurse works. */
+    saveRestDays: async (id: string, items: RestDay[], etag: string) =>
+      tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days`, init('PUT', { items: items.map(({ nurseId, date, kind }) => ({ nurseId, date, kind })) }, etag)), restList),
     unassign: async (id: string, slotId: string, etag: string) => {
       const response = await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('DELETE', undefined, etag))
       if (!response.ok) return problem(response)
