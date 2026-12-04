@@ -457,6 +457,18 @@ class DraftReviewViewModel(
         }
     }
 
+    /**
+     * For a roster made before OFF was stated: the server puts OF on every day a nurse has no shift, rest day or annual
+     * leave. Placed shifts and existing rest days stay as they are.
+     */
+    fun fillOff() {
+        val s = state.value
+        val roster = s.roster ?: return
+        write("fill-off:${s.etag}", "빈 날 OF 채우기") {
+            if (api.fillOff(roster.rosterId, s.etag).etagOrThrow() == s.etag) "근무도 오프도 없는 날이 없어요." else "근무도 오프도 없던 날을 모두 OF로 채웠어요."
+        }
+    }
+
     fun unassign() {
         val s = state.value
         val roster = s.roster ?: return

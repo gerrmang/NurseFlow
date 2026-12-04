@@ -485,6 +485,21 @@ export class DraftRosterStore {
     })
   }
 
+  /**
+   * Fills every undecided nurse-day with OF on the server, as automatic placement does; shifts and rest days stay.
+   * On a published month without a draft it opens the revision draft first, like any edit there.
+   */
+  fillOff() {
+    const roster = this.state.roster
+    if (!roster && !(this.state.noDraft && this.state.publishedExists)) return Promise.resolve(false)
+    return this.write(`fill-off:${roster?.etag ?? 'new'}`, '빈 칸 OF 채우기', async key => {
+      const working = roster ?? await this.api.createRoster(this.state.month, key)
+      const before = (await this.api.restDays(working.value.rosterId)).value.items.length
+      const after = (await this.api.fillOff(working.value.rosterId, working.etag)).value.items.length
+      return after > before ? `빈 칸 ${after - before}개를 OF로 채웠어요.${roster ? '' : ' 다시 확정하면 간호사에게 보여요.'}` : '채울 빈 칸이 없어요.'
+    })
+  }
+
   /** Drops the revision draft: the published roster is what nurses saw all along and stays in force. */
   discardDraft() {
     const roster = this.state.roster
