@@ -54,11 +54,13 @@ internal fun com.nurseflow.roster.application.model.GenerationJob.toResponse() =
             )
         })
 internal fun com.nurseflow.roster.application.model.PublishedWardCalendar.toResponse() =
-    PublishedWardCalendar(wardId, month, revision, timeZone, staffing.toResponse(), slots.map { it.toResponse() })
+    PublishedWardCalendar(wardId, month, revision, timeZone, staffing.toResponse(), slots.map { it.toResponse() },
+        restDays.map { com.nurseflow.roster.api.dto.response.PublishedRestDay(it.nurseId, it.displayName, it.date, it.kind) })
 internal fun com.nurseflow.roster.application.model.PersonalAssignment.toResponse() =
     PersonalAssignment(date, shiftType, startsAt, endsAt)
 internal fun com.nurseflow.roster.application.model.PublishedPersonalCalendar.toResponse() =
-    PublishedPersonalCalendar(wardId, month, revision, timeZone, assignments.map { it.toResponse() })
+    PublishedPersonalCalendar(wardId, month, revision, timeZone, assignments.map { it.toResponse() },
+        restDays.map { com.nurseflow.roster.api.dto.response.PersonalRestDay(it.date, it.kind) })
 
 internal fun com.nurseflow.roster.application.model.UnfilledSlotDiagnostic.toResponse() =
     UnfilledSlotAcknowledgementItem(slotId, date, shiftTypeId, shiftCode, teamId, reason, message)
