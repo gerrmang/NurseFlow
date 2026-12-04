@@ -96,3 +96,28 @@ fun dayTotals(slots: List<DraftSlot>, date: String): List<DayTotal> =
     slots.filter { it.date == date }.groupBy { it.shiftCode }.entries
         .sortedWith(compareBy({ kindRank[it.value.first().shiftKind] ?: 3 }, { it.key }))
         .map { (code, list) -> DayTotal(code, list.count { it.assignment != null }, list.size) }
+
+/** One nurse's shift on one date that differs between the published roster and the revision draft (null = not working). */
+data class RevisionChange(val date: String, val nurseId: String, val displayName: String, val before: String?, val after: String?)
+
+/**
+ * What re-publishing would change for nurses, by nurse and date. Slot ids are not compared: a revision draft is a copy
+ * with its own slots. Null when the published roster is not loaded.
+ */
+fun revisionChanges(published: List<DraftSlot>?, draft: List<DraftSlot>): List<RevisionChange>? {
+    if (published == null) return null
+    fun codes(slots: List<DraftSlot>) = slots.mapNotNull { s -> s.assignment?.let { (it.nurseId to s.date) to s } }
+        .groupBy({ it.first }, { it.second }).mapValues { (_, list) -> list.map { it.shiftCode }.sorted().joinToString("/") }
+    val names = (published + draft).mapNotNull { it.assignment }.associate { it.nurseId to it.displayName }
+    val before = codes(published)
+    val after = codes(draft)
+    return (before.keys + after.keys).filter { before[it] != after[it] }
+        .map { (nurseId, date) -> RevisionChange(date, nurseId, names[nurseId] ?: "간호사", before[nurseId to date], after[nurseId to date]) }
+        .sortedWith(compareBy({ it.date }, { it.displayName }, { it.nurseId }))
+}
+
+/** Draft slots whose nurse and date appear in [changes], to mark them in the slot list. */
+fun changedSlotIds(changes: List<RevisionChange>?, draft: List<DraftSlot>): Set<String> {
+    val keys = changes.orEmpty().map { it.nurseId to it.date }.toSet()
+    return draft.filter { s -> s.assignment?.let { (it.nurseId to s.date) in keys } == true }.map { it.slotId }.toSet()
+}

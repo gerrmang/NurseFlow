@@ -66,10 +66,34 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         before("rosters")
         val items = mutableListOf<RosterSummaryDto>()
         if (status == "DRAFT") items += RosterSummaryDto("r-1", "w1", month, "DRAFT", revision, "Asia/Seoul", staffing())
-        if (published) items += RosterSummaryDto("p-1", "w1", month, "PUBLISHED", revision, "Asia/Seoul", staffing())
+        if (published) items += RosterSummaryDto("p-1", "w1", month, "PUBLISHED", publishedRevision, "Asia/Seoul", staffing())
         return RosterSummaries(items)
     }
-    override suspend fun roster(roster: String) = Response.success(snapshot(), Headers.headersOf("ETag", etag()))
+    /** The published copy nurses see; a revision draft edits [slots] while this stays as it was. */
+    var publishedSlots: List<DraftSlot> = emptyList()
+    var publishedRevision = 0
+    val createReplays = mutableMapOf<String, DraftRoster>()
+    override suspend fun roster(roster: String): Response<DraftRoster> {
+        before("roster:$roster")
+        if (roster == "p-1") return Response.success(DraftRoster("p-1", "w1", month, "PUBLISHED", publishedRevision, "Asia/Seoul", staffing(), publishedSlots), Headers.headersOf("ETag", "\"roster-p-1-r$publishedRevision\""))
+        return Response.success(snapshot(), Headers.headersOf("ETag", etag()))
+    }
+    override suspend fun createRoster(ward: String, key: String, body: CreateRosterInput): Response<DraftRoster> {
+        writes += Triple("create", null, key); before("create")
+        createReplays[key]?.let { return Response.success(it, Headers.headersOf("ETag", "\"roster-r-1-r${it.revision}\"")) }
+        if (status == "DRAFT") throw error(409, "DRAFT_EXISTS")
+        // A17: the revision draft copies the published roster and starts above every revision so far.
+        status = "DRAFT"; slots.clear(); slots += publishedSlots; revision++
+        createReplays[key] = snapshot()
+        after("create")
+        return Response.success(snapshot(), Headers.headersOf("ETag", etag()))
+    }
+    override suspend fun discard(roster: String, etag: String): Response<Unit> {
+        writes += Triple("discard", etag, null); before("discard"); stale(etag)
+        if (status != "DRAFT") throw error(409, "NOT_DRAFT")
+        status = "PUBLISHED"; slots.clear(); slots += publishedSlots
+        return Response.success(204, Unit)
+    }
     override suspend fun eligibility(ward: String) = DraftEligibility(false, nurses)
     override suspend fun teams(ward: String) = DraftTeams(emptyList())
     override suspend fun startGeneration(roster: String, etag: String, key: String, body: StartGeneration): GenerationJobDto {
@@ -130,7 +154,7 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         val acks = body.acknowledgements
         if (acks.generalUnfilledSlotIds.toSet() != c.generalUnfilled.items.map { it.slotId }.toSet() || acks.seniorUnfilledSlotIds.toSet() != c.seniorUnfilled.items.map { it.slotId }.toSet() ||
             acks.hourShortfalls.map { hourKey(it.nurseId, it.shortfallMinutes) }.toSet() != hourAckIds(c).toSet()) throw error(409, "CONFIRM_ACK_MISMATCH")
-        revision++; status = "PUBLISHED"; published = true
+        revision++; status = "PUBLISHED"; published = true; publishedSlots = slots.toList(); publishedRevision = revision
         val summary = RosterSummaryDto("r-1", "w1", month, "PUBLISHED", revision, "Asia/Seoul", staffing())
         confirmReplays[key] = summary
         after("confirm")
@@ -519,5 +543,106 @@ class DraftReviewViewModelTest {
         model.assign("n-1")
         assertEquals(setOf("s-1"), model.s.ackedSlots)
         assertTrue(model.s.confirmReady)
+    }
+
+    /** Fills and publishes the month as an admin would, leaving only the published roster. */
+    private fun publish(api: FakeDraftApi, model: DraftReviewViewModel) {
+        api.hours = emptyList()
+        for (id in listOf("s-1", "s-2")) { model.selectSlot(id); model.assign("n-1") }
+        model.reload()
+        model.confirm()
+        assertTrue(api.published)
+    }
+
+    @Test fun publishedMonthOffersEditingThroughARevisionDraft() {
+        val (api, model) = setup()
+        publish(api, model)
+        assertNull(model.s.roster)
+        assertEquals("p-1", model.s.publishedRosterId)
+        assertTrue(model.s.canStartRevision)
+        model.startRevision()
+        assertEquals("DRAFT", model.s.roster?.status)
+        assertTrue(model.s.revisionDraft)
+        assertEquals(api.publishedRevision, model.s.publishedRevision)
+        assertTrue(model.s.roster!!.revision > api.publishedRevision)
+        // Nothing differs yet; the published copy is loaded for comparing.
+        assertEquals(emptyList<RevisionChange>(), revisionChanges(model.s.publishedSlots, model.s.roster!!.slots))
+        assertTrue(model.s.notice!!.contains("공개본"))
+    }
+
+    @Test fun editsInARevisionDraftShowAsChangesAndKeepThePublishedCopy() {
+        val (api, model) = setup()
+        publish(api, model)
+        model.startRevision()
+        model.selectSlot("s-2")
+        model.unassign()
+        val changes = revisionChanges(model.s.publishedSlots, model.s.roster!!.slots)!!
+        assertEquals(1, changes.size)
+        assertEquals("D", changes.single().before)
+        assertNull(changes.single().after)
+        assertEquals("n-1", api.publishedSlots.first { it.slotId == "s-2" }.assignment?.nurseId)
+    }
+
+    @Test fun discardingARevisionDraftGoesBackToThePublishedRoster() {
+        val (api, model) = setup()
+        publish(api, model)
+        model.startRevision()
+        model.selectSlot("s-2")
+        model.unassign()
+        val etag = model.s.etag
+        model.discardRevision()
+        assertEquals(etag, api.writes.last { it.first == "discard" }.second)
+        assertNull(model.s.roster)
+        assertTrue(model.s.canStartRevision)
+        assertFalse(model.s.error)
+        assertEquals("n-1", api.slots.first { it.slotId == "s-2" }.assignment?.nurseId)
+    }
+
+    @Test fun republishingARevisionDraftPublishesANewVersion() {
+        val (api, model) = setup()
+        publish(api, model)
+        val first = api.publishedRevision
+        model.startRevision()
+        model.selectSlot("s-2")
+        model.unassign()
+        model.ackAll()
+        model.confirm()
+        assertTrue(api.publishedRevision > first)
+        assertNull(api.publishedSlots.first { it.slotId == "s-2" }.assignment)
+        assertTrue(model.s.notice!!.contains("다시 공개"))
+        assertTrue(model.s.canStartRevision)
+    }
+
+    @Test fun unknownRevisionStartIsRetriedWithTheSameKey() {
+        val (api, model) = setup()
+        publish(api, model)
+        api.fail = "create" to IOException("lost")
+        api.failAfterApply = true
+        model.startRevision()
+        assertTrue(model.s.uncertain)
+        // The draft was made; the reload shows it, so a second start is not needed.
+        assertTrue(model.s.revisionDraft)
+        assertEquals(1, api.writes.count { it.first == "create" })
+    }
+
+    @Test fun discardIsOnlyForRevisionDrafts() {
+        val (api, model) = setup()
+        model.discardRevision()
+        assertTrue(api.writes.none { it.first == "discard" })
+        assertFalse(model.s.canStartRevision)
+        model.startRevision()
+        assertTrue(api.writes.none { it.first == "create" })
+    }
+
+    @Test fun unreadablePublishedCopyKeepsTheRevisionDraftEditable() {
+        val (api, model) = setup()
+        publish(api, model)
+        model.startRevision()
+        api.fail = "roster:p-1" to IOException("lost")
+        model.reload()
+        assertTrue(model.s.revisionDraft)
+        assertNull(model.s.publishedSlots)
+        assertNull(revisionChanges(model.s.publishedSlots, model.s.roster!!.slots))
+        assertFalse(model.s.locked)
     }
 }
