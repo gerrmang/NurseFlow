@@ -22,6 +22,8 @@ interface OffRequestApi {
 @Serializable data class OffRequest(
     val requestId: String, val nurseId: String, val date: String, val status: String, val source: String,
     val submittedAt: String, val decidedAt: String? = null, val afterDeadline: Boolean,
+    /** Optional short reason the nurse or admin gave; visible to the nurse and ward admins only. */
+    val note: String? = null,
 ) {
     val holdsDate: Boolean get() = status == "SUBMITTED" || status == "CONFIRMED"
     /** A nurse's request filed after the deadline: like the server, it has no effect until an admin confirms it. */
@@ -42,7 +44,16 @@ interface OffRequestApi {
         items.forEach { it.checked(); require(YearMonth.from(LocalDate.parse(it.date)) == month) }
     }
 }
-@Serializable data class OffRequestInput(val date: String, val nurseId: String? = null)
+@Serializable data class OffRequestInput(val date: String, val nurseId: String? = null, val note: String? = null)
+
+/** Same limit as the server: one short line of at most this many characters. */
+const val OFF_NOTE_MAX_LENGTH = 100
+
+/** Trimmed note, or null when blank. */
+fun normalizedOffNote(note: String): String? = note.trim().ifEmpty { null }
+
+/** True when the server would accept [note]: no line breaks or other control characters, at most 100 characters. */
+fun offNoteValid(note: String): Boolean = note.trim().let { it.codePointCount(0, it.length) <= OFF_NOTE_MAX_LENGTH && it.none(Char::isISOControl) }
 @Serializable data class OffRequestPolicy(val monthlyLimit: Int, val deadlineDay: Int, val policyRevision: Int)
 @Serializable data class OffRequestPolicyInput(val monthlyLimit: Int, val deadlineDay: Int)
 @Serializable data class OffEligibleNurse(val nurseId: String, val displayName: String, val eligible: Boolean, val reason: String)

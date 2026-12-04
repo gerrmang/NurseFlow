@@ -14,7 +14,7 @@ enum class DemoRole { ADMIN, NURSE }
 
 @Serializable data class DemoOffRequest(
     val requestId: String, val nurseId: String, val date: String, var status: String, val source: String,
-    val submittedAt: String, var decidedAt: String? = null, val afterDeadline: Boolean = false,
+    val submittedAt: String, var decidedAt: String? = null, val afterDeadline: Boolean = false, val note: String? = null,
 )
 
 internal val demoJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = true }
@@ -382,13 +382,15 @@ class DemoWorld private constructor(
         val date = input.str("date") ?: ""
         val nurseId = if (role == DemoRole.NURSE) myNurseId else input.str("nurseId")
         if (nurseId.isNullOrBlank() || !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(date)) return fail(400, "INVALID_REQUEST")
+        val note = input.str("note")?.trim()?.ifEmpty { null }
+        if (note != null && !com.nurseflow.app.core.network.offNoteValid(note)) return fail(400, "INVALID_REQUEST")
         val month = date.take(7)
         val list = offLists.getOrPut(month) { mutableListOf() }
         val active = list.filter { it.nurseId == nurseId && (it.status == "SUBMITTED" || it.status == "CONFIRMED") }
         if (active.any { it.date == date }) return fail(409, "OFF_REQUEST_DUPLICATE")
         if (role == DemoRole.NURSE && active.size >= (offPolicy.int("monthlyLimit") ?: 4)) return fail(409, "OFF_REQUEST_LIMIT_REACHED")
         val request = DemoOffRequest(uuid(), nurseId, date, "SUBMITTED", if (role == DemoRole.NURSE) "NURSE" else "ADMIN", now(), null,
-            Instant.now() > Instant.parse(deadline(month)))
+            Instant.now() > Instant.parse(deadline(month)), note)
         list += request
         return ok(enc(request))
     }

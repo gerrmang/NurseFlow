@@ -5,8 +5,13 @@ import type { WardMembership } from '../api/types'
 import { moveMonth, validMonth } from '../roster/PublishedRosterStore'
 
 export interface OffData { ward: WardMembership; list: OffRequestList; policy: OffPolicy | null; eligibility: OffEligibility | null }
-interface Draft { date: string; nurseId: string; filterNurse: string; filterStatus: string; exceptions: boolean }
-const emptyDraft = (): Draft => ({ date: '', nurseId: '', filterNurse: '', filterStatus: '', exceptions: false })
+interface Draft { date: string; nurseId: string; note: string; filterNurse: string; filterStatus: string; exceptions: boolean }
+const emptyDraft = (): Draft => ({ date: '', nurseId: '', note: '', filterNurse: '', filterStatus: '', exceptions: false })
+/** Same limit as the server: one short line, at most 100 characters. */
+export const NOTE_MAX_LENGTH = 100
+/** Line breaks and other control characters (C0, DEL, C1), refused by the server. */
+export const hasControl = (text: string) => [...text].some(c => { const n = c.codePointAt(0)!; return n < 0x20 || (n >= 0x7f && n <= 0x9f) })
+export const noteValid = (note: string) => [...note.trim()].length <= NOTE_MAX_LENGTH && !hasControl(note.trim())
 interface State {
   draft: Draft
   month: string; data: OffData | null; loading: boolean; busy: boolean; uncertain: boolean; stale: boolean
@@ -87,13 +92,14 @@ export class OffRequestStore {
       return false
     }
   }
-  submit(date: string, nurseId?: string) {
+  submit(date: string, nurseId?: string, note = '') {
     const data = this.state.data
     if (!data || !validDate(date) || !date.startsWith(`${this.state.month}-`)) return Promise.resolve(false)
     const admin = isAdmin(data)
+    if (!noteValid(note)) return Promise.resolve(false)
     if (admin ? !data.eligibility?.items.some(item => item.nurseId === nurseId && item.eligible) : nurseId !== undefined || ownCount(data.list.items) >= data.list.monthlyLimit) return Promise.resolve(false)
-    return this.run('신청', () => this.api.submit(date, admin ? nurseId : undefined)).then(success => {
-      if (success) this.updateDraft({ date: '', nurseId: '' })
+    return this.run('신청', () => this.api.submit(date, admin ? nurseId : undefined, note)).then(success => {
+      if (success) this.updateDraft({ date: '', nurseId: '', note: '' })
       return success
     })
   }

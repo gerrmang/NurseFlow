@@ -91,6 +91,17 @@ class OffRequestViewModelTest {
         assertNull(api.lastInput!!.nurseId); assertEquals("2026-12-10", vm.state.value.data!!.list.items.single().date)
         assertTrue(vm.state.value.editable)
     }
+    @Test fun noteIsSentTrimmedAndRejectedLocallyWhenTooLongOrMultiLine() {
+        val vm = open()
+        vm.submit("2026-12-10", note = "   ")
+        assertNull(api.lastInput!!.note)
+        vm.submit("2026-12-11", note = "  가족 행사 ")
+        assertEquals("가족 행사", api.lastInput!!.note)
+        val writes = api.writes
+        vm.submit("2026-12-12", note = "가".repeat(101)); vm.submit("2026-12-12", note = "첫 줄\n둘째 줄")
+        assertEquals(writes, api.writes)
+        assertTrue(offNoteValid("가".repeat(100)))
+    }
     @Test fun adminNeedsEligibleTargetAndIgnoresOwnLimit() {
         api.limit = 0; val vm = open(true)
         vm.submit("2026-12-10"); vm.submit("2026-12-10", "n2"); assertEquals(0, api.writes)

@@ -33,6 +33,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nurseflow.app.core.network.OffRequest
+import com.nurseflow.app.core.network.OFF_NOTE_MAX_LENGTH
+import com.nurseflow.app.core.network.normalizedOffNote
+import com.nurseflow.app.core.network.offNoteValid
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -52,6 +55,7 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
     LaunchedEffect(model) { while (true) { now = Instant.now(); delay(1_000) } }
     // Reloads drop old input. Configuration changes retain the form and in-flight ViewModel work.
     var date by rememberSaveable(state.version) { mutableStateOf("") }
+    var note by rememberSaveable(state.version) { mutableStateOf("") }
     var target by rememberSaveable(state.version) { mutableStateOf<String?>(null) }
     var limit by rememberSaveable(state.version) { mutableStateOf(state.data?.policy?.value?.monthlyLimit?.toString() ?: "") }
     var deadlineDay by rememberSaveable(state.version) { mutableStateOf(state.data?.policy?.value?.deadlineDay?.toString() ?: "") }
@@ -149,8 +153,13 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
                     Spacer(Modifier.height(8.dp))
                     Text("선택 날짜: ${date.ifBlank { "없음" }}", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
                     Spacer(Modifier.height(8.dp))
+                    val noteOk = offNoteValid(note)
+                    OutlinedTextField(value = note, onValueChange = { note = it.replace("\n", " ") }, label = { Text("사유 (선택)") }, placeholder = { Text("예: 가족 행사, 교육 참석") },
+                        enabled = state.editable, singleLine = true, isError = !noteOk, modifier = Modifier.fillMaxWidth().testTag("off-note"),
+                        supportingText = { Text(if (noteOk) "건강·진단 같은 민감한 내용은 적지 마세요. 본인과 관리자만 봐요. ${note.trim().codePointCount(0, note.trim().length)}/$OFF_NOTE_MAX_LENGTH" else "사유는 한 줄, ${OFF_NOTE_MAX_LENGTH}자 이내로 적어 주세요.") })
+                    Spacer(Modifier.height(8.dp))
                     NfPrimaryButton(if (model.admin) "대리 입력" else "희망 오프 제출", { submitConfirmation = true }, Modifier.fillMaxWidth(),
-                        enabled = state.editable && date.isNotBlank() && (!model.admin || target != null) && (model.admin || ownCount(data.list) < data.list.monthlyLimit))
+                        enabled = state.editable && date.isNotBlank() && noteOk && (!model.admin || target != null) && (model.admin || ownCount(data.list) < data.list.monthlyLimit))
                 } }
                 if (model.admin) item { NfCard(padding = 14.dp) {
                     Text("취합 필터", style = MaterialTheme.typography.titleSmall, color = C.text)
@@ -178,6 +187,7 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
                             Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(statusTone(request.status).fg))
                         }
                         if (model.admin) Text(name(request.nurseId), style = MaterialTheme.typography.bodyLarge, color = C.text)
+                        request.note?.let { Text("사유: $it", style = MaterialTheme.typography.bodyMedium, color = C.text) }
                         Text("${if (request.source == "ADMIN") "관리자 대리 입력" else "본인 신청"}${if (request.afterDeadline) " · 마감 후 신청" else ""}", style = MaterialTheme.typography.bodyMedium, color = C.secondary)
                         Text("접수: ${displayInstant(request.submittedAt)}", style = MaterialTheme.typography.bodySmall, color = C.muted)
                         request.decidedAt?.let { Text("판단: ${displayInstant(it)}", style = MaterialTheme.typography.bodySmall, color = C.muted) }
@@ -241,7 +251,7 @@ fun OffRequestScreen(wardName: String, model: OffRequestViewModel, onBack: () ->
             }
         }, confirmButton = { TextButton(onClick = { choosing = null }) { Text("닫기") } })
     }
-    if (submitConfirmation) AlertDialog(onDismissRequest = { submitConfirmation = false }, title = { Text("${date} 희망 오프 제출") }, text = { Text("${if (model.admin) "${target?.let(::name)}의 희망 오프를 대리 입력해요." else "희망 오프를 제출해요."} 관리자 확정 전에는 배치 금지가 아니에요.${if (late) " 마감 후 요청은 확정 전 편성에 반영되지 않아요." else ""}") }, confirmButton = { TextButton(enabled = state.editable, onClick = { submitConfirmation = false; model.submit(date, if (model.admin) target else null) }) { Text("제출") } }, dismissButton = { TextButton(onClick = { submitConfirmation = false }) { Text("취소") } })
+    if (submitConfirmation) AlertDialog(onDismissRequest = { submitConfirmation = false }, title = { Text("${date} 희망 오프 제출") }, text = { Text("${if (model.admin) "${target?.let(::name)}의 희망 오프를 대리 입력해요." else "희망 오프를 제출해요."}${normalizedOffNote(note)?.let { " 사유: $it." } ?: ""} 관리자 확정 전에는 배치 금지가 아니에요.${if (late) " 마감 후 요청은 확정 전 편성에 반영되지 않아요." else ""}") }, confirmButton = { TextButton(enabled = state.editable, onClick = { submitConfirmation = false; model.submit(date, if (model.admin) target else null, note) }) { Text("제출") } }, dismissButton = { TextButton(onClick = { submitConfirmation = false }) { Text("취소") } })
     decision?.let { (request, action) -> AlertDialog(onDismissRequest = { decision = null }, title = { Text("${request.date} ${actionLabel(action)}") }, text = { Text(if (action == "confirm" || request.status == "CONFIRMED") "확정 또는 확정분 철회는 초안 재검증이 필요해요. 기존 공개본은 유지돼요." else "선택한 희망 오프를 ${actionLabel(action)}할까요?") }, confirmButton = { TextButton(enabled = model.canDecide(request, action, now), onClick = { decision = null; model.decide(request.requestId, action) }) { Text(actionLabel(action)) } }, dismissButton = { TextButton(onClick = { decision = null }) { Text("취소") } }) }
     if (policyConfirmation) AlertDialog(onDismissRequest = { policyConfirmation = false }, title = { Text("정책 저장") }, text = { Text("월 한도 ${limit}일, 전달 ${deadlineDay}일 마감으로 저장할까요? 기존 신청은 유지돼요.") }, confirmButton = { TextButton(enabled = state.editable, onClick = { policyConfirmation = false; model.savePolicy(limit, deadlineDay) }) { Text("저장") } }, dismissButton = { TextButton(onClick = { policyConfirmation = false }) { Text("취소") } })
 }
