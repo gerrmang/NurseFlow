@@ -1,5 +1,25 @@
 # 공유 작업 현황
 
+## Android #111~#114 디자인 시연·기기 동작 검사 (2026-12-05, Codex)
+
+- 사용자 요청으로 `dev` `9b43d373`의 디자인 수정 범위를 실제 MainActivity·앱 내 시연 모드로 확인했다. 같은 공유 worktree/`codex/cross-client-e2e`에서 기존 B12 변경을 보존했다. `AndroidRedesignDemoDeviceTest`와 `scripts/e2e/android-redesign-demo.mjs`를 추가했으며 제품 코드는 수정하지 않았다.
+- 최종 기기 검사: **2개 실행, 간호사 1개 통과·관리자 1개 실패(73.83초), 실행기 종료 코드 1**. 관리자는 초대 목록 오류를 수집하고 나머지 화면 검사를 마친 뒤 실패한다. 로그인·관리자/간호사 홈·역할별 하단 탭·병동 선택·구성원 상세·설정 Day 폼·휴일 달력·초안 검토·빈 수요→설정 대상 월 전달·회전 유지·로그아웃을 확인했다. 간호사 희망 오프 제출·회전·재진입 후 신청 유지와 관리자 메뉴 미노출을 확인했다. 재진입은 현재 월을 열고 회전은 선택 월을 유지하는 기존 계약을 따른다.
+- 재현 결함 1건: 관리자 시연의 더보기→초대 관리에서 `요청을 처리하지 못했어요.`가 나오며 목록이 로드되지 않는다(새로고침 뒤도 동일). 소스·녹화 자료를 대조하면 InvitationApi.staff의 `includeInactive=false` 조회에 해당하는 녹화 키가 없고 DemoBackend가 정확한 쿼리 키만 조회한다. 실제 서버 초대 API 장애로 확대 해석하지 않는다. 미수정 상태이며 최종 테스트도 실패를 숨기지 않는다.
+- 사용성 관찰: 초안 검토의 희망 오프 18건·미충원 558칸이 실제 근무 칸 편집 앞에 펼쳐져 긴 스크롤이 필요하다. 이는 기능 중단과 별개의 관찰이다. 녹화된 범위 밖인 2027-02의 오류는 앱 README에 있는 시연 자료 제한으로 분리하고, 대상 월 전달은 지원되는 2027-01의 수요를 시연 API로 비워 확인했다.
+- 시연 결과: `docs/verification/android-redesign/`에 주요 PNG 20개, 최종 실패 캡처, 720×1600 MP4 76.089초(3,961,750바이트), 기기 검사 원문과 `passed=false` 집계 JSON을 저장했다. 주요 화면 PNG를 열어 머리말·폼·달력·신청 결과와 오류를 확인했다. 상세·재현 명령·미검증 범위는 [Android 디자인 검증 기록](android-redesign-verification-2026-12-05.md)에 정리했다.
+- 검사: `:app:assembleDebug :app:assembleDebugAndroidTest --offline --no-daemon` 빌드 성공, 검사 fixture 보정 후 최종 계측 APK 재빌드 성공. 최종 `:app:lintDebug --offline --no-daemon` BUILD SUCCESSFUL(39초), 오류 0·경고 8·정보 6. Node 실행기 `node --check`와 `git diff --check` 통과. 전체 단위·B12 서버·실제 Kakao·물리 기기·실서버 설정 저장/자동배치/공개·Figma 픽셀 대조·독립 리뷰는 이번에 실행하지 않았다.
+- 인계: 같은 `C:\Users\jjang\IdeaProjects\NurseFlow`, `codex/cross-client-e2e`에 미커밋 상태로 남긴다. 사용자 DB와 B12 파일을 보존했다. 커밋·푸시·PR·배포 없음. 제품 코드·API·DB·환경변수 변경 없음. 롤백은 이번 추가 검사/도구/기록 복원이다. 이번 녹화 프로세스·전용 읽기 전용 에뮬레이터를 정리하고, 초대 시연의 녹화 키 보완과 실제 InvitationApi 회귀 검사가 후속이다.
+
+## B12 교차 클라이언트 E2E 구현·실행 (2026-12-05, Codex)
+
+- 같은 공유 worktree에서 `dev` `9b43d373`을 기준으로 `codex/cross-client-e2e`를 만들었다. `scripts/e2e/b12-cross-client.mjs` 한 명령이 가상 OIDC·별도 메모리 H2의 실제 Spring을 시작하고 관리자 생성·초대 가입·팀/경력/선임 설정·수요 입력·서버 자동배치·검토·명시 확인·확정·웹/Android 공개 조회를 연결한다. 사용자 `nurseflow.mv.db`·`nurseflow.trace.db`는 보존했다.
+- 완전 충원(2027-01-09 Day 2칸: 2배정·0미충원·COMPLETED)과 미충원(2027-02-09 Day 3칸: 2배정·1미충원·PARTIAL)을 확인했다. 각 공개 revision은 4다. 확인 없는 확정 422, 서버 필수 규칙 위반 0건, 확인 목록 제출, 멱등 재공개 결과 일치, 확인 기록, 간호사 초안 접근 403·외부 계정 공개표 404를 검증했다. 하루에 수요를 둔 작은 fixture이며 월 전체 성능·공정성 검증이 아니다.
+- 최종 통합 명령 종료 코드 0. 웹 실제 API/Store/React 실연동 Vitest 1개 통과, Chromium의 실제 가상 OIDC 웹 쿠키 로그인·본인/병동 표·버전 표시 통과. Android Pixel_10 `emulator-18082`에서 실제 세션 refresh·Retrofit·ViewModel·Compose 공개표 2개 통과(14.807초, 실패·오류·건너뜀 0). 두 클라이언트의 월·ward·revision·배정 날짜/코드/시작/종료를 같은 서버 기준값과 대조했고 Android 미충원 `빈 칸 1`의 표시를 확인했다. 가상 화면 캡처 8개와 허용한 집계 필드만 포함한 결과 JSON을 `docs/verification/b12/`에 남겼다.
+- 별도 검사: 최신 backend `bootJar --offline --no-daemon` 성공. Android 단위 XML 376개 중 372통과·기존 opt-in 4건너뜀·실패/오류 0. 웹 TypeScript 검사 및 새 B12 파일 ESLint 통과, 두 Node 실행기 `node --check`·`git diff --check` 통과. Android Lint 성공 결과와 최종 검증 범위는 [B12 검증 기록](b12-verification-2026-12-05.md)을 따른다. 서버/웹 전체 단위 검사는 이번 테스트 전용 변경에서 재실행하지 않았다.
+- 중간 실행: Android 선택자가 예전 `내 근무표` 문구를 기다려 2개가 시간 초과해 `내 근무`로 정정했다. Chromium은 전역 Playwright가 없어 웹 개발 의존성(1.65.2)·lockfile로 고정했고, 버전 기록에서 복귀한 뒤 병동 보기로 이동하도록 검사 경로를 고쳤다. 이후 화면 검사 2개는 통과했지만 Gradle의 앱 제거 후 캡처 pull이 실패해, 검사 중 로컬 수집기에 PNG를 전송하도록 바꿨다. 최종 실행은 화면 검사·캡처 수집을 모두 통과했다.
+- API·DB·환경변수·제품 코드 변경 없음. 변경은 B12 실행기·웹/기기 테스트·Playwright 개발 의존성·검증 문서다. 실제 Kakao·물리 기기·운영 DB·전체 앱 탭 이동·관리자 쓰기 화면 전체 클릭·운영 배포·GitHub CI·독립 재리뷰는 미실행이다. 쓰기는 실제 API로, 두 공개 조회는 실제 클라이언트 화면으로 검증했다. 롤백은 이번 테스트/도구/문서·개발 의존성 변경 복원이다.
+- 공유 인계: 같은 `C:\Users\jjang\IdeaProjects\NurseFlow`, `codex/cross-client-e2e`에 미커밋 상태로 남긴다. 커밋·푸시·PR 생성/병합·배포는 하지 않았다. 이번 실행의 Java·OIDC·Vite·adb reverse와 읽기 전용 에뮬레이터는 종료했다. 기능 단위 후속 리뷰·게시가 필요하면 이 브랜치에서 이어간다.
+
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
 
 - 기존 작업 브랜치 `feat/web-demo-mode`의 `df8bdbaa`에서 이어서 확인했다. GitHub 코멘트의 기존 P2 2건(연결 실패 시 세션 만료, 병원 정보 없는 병동 숨김)은 해당 커밋에서 해소됐으며 관련 회귀 테스트도 통과했다. 인라인 리뷰 스레드는 0개이고 기존 지적은 일반 PR 코멘트에 있다.

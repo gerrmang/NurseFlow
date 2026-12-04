@@ -1,0 +1,32 @@
+{
+  "recordedAt": "2026-12-04T16:30:45.158Z",
+  "scope": "android-on-device-demo-main-activity",
+  "passed": false,
+  "expectedTests": 2,
+  "testsRun": 2,
+  "failures": 1,
+  "checkpoints": [
+    "00-login.png",
+    "01-admin-home.png",
+    "02-ward-list.png",
+    "03-members.png",
+    "04-member-detail.png",
+    "05-admin-more.png",
+    "06-invitations.png",
+    "07-schedule.png",
+    "08-holidays.png",
+    "09-draft-review.png",
+    "09b-draft-slots.png",
+    "10-empty-demand.png",
+    "11-carried-month.png",
+    "12-nurse-home.png",
+    "13-personal-roster.png",
+    "14-ward-roster.png",
+    "15-off-requests.png",
+    "16-request-confirmation.png",
+    "17-request-saved.png",
+    "18-nurse-more.png"
+  ],
+  "realServer": false,
+  "realKakao": false
+}

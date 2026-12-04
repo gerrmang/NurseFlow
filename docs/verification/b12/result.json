@@ -1,0 +1,30 @@
+{
+  "recordedAt": "2026-12-04T16:02:53.590Z",
+  "scope": "web-client-and-android-device",
+  "scenarios": [
+    {
+      "scenario": "complete",
+      "month": "2027-01",
+      "revision": 4,
+      "required": 2,
+      "assigned": 2,
+      "unfilled": 0,
+      "generation": "COMPLETED",
+      "missingAcknowledgementRejected": true,
+      "idempotentPublication": true,
+      "permissionIsolation": true
+    },
+    {
+      "scenario": "shortage",
+      "month": "2027-02",
+      "revision": 4,
+      "required": 3,
+      "assigned": 2,
+      "unfilled": 1,
+      "generation": "PARTIAL",
+      "missingAcknowledgementRejected": true,
+      "idempotentPublication": true,
+      "permissionIsolation": true
+    }
+  ]
+}
