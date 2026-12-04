@@ -159,14 +159,14 @@ class ScheduleSettingsViewModel(
     fun acknowledge() { if (!state.value.stale && !state.value.busy && !state.value.loading) mutable.value = state.value.copy(uncertain = false, notice = "서버의 최신 결과를 확인했어요.") }
     fun message(text: String) { mutable.value = state.value.copy(notice = text) }
     fun clearPreview() { previewInput = null; mutable.value = state.value.copy(preview = null) }
-    private fun run(label: String, operation: suspend () -> Unit) {
+    private fun run(label: String, reloadData: Boolean = true, operation: suspend () -> Unit) {
         if (!state.value.editable || !active || !sessionValid()) return
         job?.cancel(); val e = ++epoch
         mutable.value = state.value.copy(busy = true, preview = null, notice = null)
         previewInput = null
         job = scope.launch {
-            var msg = "$label 완료. 서버에서 다시 조회한 값이에요."
-            try { checkAdmin(e); apiCall { operation() } }
+            var msg = if (reloadData) "$label 완료. 서버에서 다시 조회한 값이에요." else "$label 완료. 이번 달 편집 내용은 유지했어요."
+            try { checkAdmin(e); apiCall { operation() }; checkAdmin(e) }
             catch (ex: CancellationException) { throw ex }
             catch (ex: Exception) {
                 if (!current(e)) return@launch
@@ -174,10 +174,10 @@ class ScheduleSettingsViewModel(
                 val uncertain = p == null || p.status == 0 || p.status >= 500
                 msg = failure(ex)
                 if (uncertain) msg = "저장 결과를 확인하지 못했어요. 이미 처리됐을 수 있어요. 최신 결과를 확인하기 전에는 다시 보내지 마세요."
-                mutable.value = state.value.copy(uncertain = uncertain)
+                mutable.value = state.value.copy(uncertain = uncertain, stale = state.value.stale || !reloadData)
             }
             if (!current(e)) return@launch
-            if (!state.value.forbidden) load(e)
+            if (!state.value.forbidden && reloadData) load(e)
             if (current(e)) mutable.value = state.value.copy(busy = false, notice = if (state.value.forbidden) "관리 권한 또는 세션이 변경됐어요." else msg + if (state.value.stale) " 최신 값 재조회도 실패했어요." else "")
         }
     }
@@ -216,9 +216,11 @@ class ScheduleSettingsViewModel(
     /** Saves the usual counts as the ward's defaults for months to come; this month's draft is not changed. */
     fun saveDefaults(rows: List<DemandRow>) {
         val template = state.value.data?.template ?: return
-        run("다음 달 기본값 저장") {
+        run("다음 달 기본값 저장", reloadData = false) {
             val saved = body(api.saveDemandTemplate(wardId, DemandTemplate(template.revision, rows)))
             if (saved.rows.size != rows.size) invalid()
+            // Saving next month's defaults must not recreate this month's unsaved editor.
+            mutable.value = state.value.copy(data = state.value.data?.copy(template = saved))
         }
     }
     /** Applies the plan to this month's draft; [release] are the filled slots the admin let go where a count drops. */

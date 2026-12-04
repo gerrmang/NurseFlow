@@ -31,7 +31,13 @@ object DemandPlanModel {
      * date exceptions, else the ward's saved defaults, else zero for every team and active D/E/N shift.
      */
     fun initial(saved: DemandPlan?, template: DemandTemplate?, slots: List<ScheduleSlot>, teams: List<AdminTeam>, shifts: List<ScheduleShift>): DemandPlan {
-        if (saved != null && saved.rows.isNotEmpty()) return saved
+        fun complete(plan: DemandPlan): DemandPlan {
+            val active = shifts.filter { it.active && it.kind != "OTHER" }
+            val teamIds: List<String?> = teams.map { it.teamId }.ifEmpty { listOf(null) }
+            val keys = plan.rows.map { it.teamId to it.shiftTypeId }.toSet()
+            return plan.copy(rows = plan.rows + teamIds.flatMap { team -> active.filter { (team to it.shiftTypeId) !in keys }.map { DemandRow(team, it.shiftTypeId, 0) } })
+        }
+        if (saved != null && saved.rows.isNotEmpty()) return complete(saved)
         if (slots.isNotEmpty()) {
             val rows = mutableListOf<DemandRow>()
             val overrides = mutableListOf<DemandOverride>()
@@ -41,12 +47,10 @@ object DemandPlanModel {
                 if (at < 0) overrides += DemandOverride(slot.date, slot.teamId, slot.shiftTypeId, 1)
                 else overrides[at] = overrides[at].copy(requiredCount = overrides[at].requiredCount + 1)
             }
-            return DemandPlan(rows, overrides)
+            return complete(DemandPlan(rows, overrides))
         }
-        if (template != null && template.rows.isNotEmpty()) return DemandPlan(template.rows, emptyList())
-        val active = shifts.filter { it.active && it.kind != "OTHER" }
-        val teamIds: List<String?> = teams.map { it.teamId }.ifEmpty { listOf(null) }
-        return DemandPlan(teamIds.flatMap { team -> active.map { DemandRow(team, it.shiftTypeId, 0, null) } }, emptyList())
+        if (template != null && template.rows.isNotEmpty()) return complete(DemandPlan(template.rows, emptyList()))
+        return complete(DemandPlan(emptyList(), emptyList()))
     }
 
     fun baseline(row: DemandRow, date: String, off: Set<String>): Int = if (date in off) row.offdayCount ?: row.requiredCount else row.requiredCount
@@ -68,8 +72,10 @@ object DemandPlanModel {
 
     /** Dates and rows whose count differs from the draft's current slots. */
     fun changes(plan: DemandPlan, month: String, off: Set<String>, slots: List<ScheduleSlot>): List<Change> = dates(month).flatMap { date ->
-        plan.rows.map { row ->
-            Change(date, row, slots.count { it.date == date && it.teamId == row.teamId && it.shiftTypeId == row.shiftTypeId }, countOn(plan, row, date, off))
+        val rows = (plan.rows + slots.map { DemandRow(it.teamId, it.shiftTypeId, 0) }).distinctBy { it.teamId to it.shiftTypeId }
+        rows.map { row ->
+            val present = plan.rows.any { it.teamId == row.teamId && it.shiftTypeId == row.shiftTypeId }
+            Change(date, row, slots.count { it.date == date && it.teamId == row.teamId && it.shiftTypeId == row.shiftTypeId }, if (present) countOn(plan, row, date, off) else 0)
         }
     }.filter { it.before != it.after }
 
@@ -78,10 +84,10 @@ object DemandPlanModel {
         s.assignment != null && changes.any { c -> c.after < c.before && c.date == s.date && c.row.teamId == s.teamId && c.row.shiftTypeId == s.shiftTypeId }
     }
 
-    /** The saved defaults, plus rows the date exceptions still use so they keep their row. */
+    /** Keep editable rows and date exceptions; rows absent from the defaults start at zero. */
     fun withDefaults(plan: DemandPlan, template: DemandTemplate): DemandPlan {
         val rows = template.rows.toMutableList()
-        for (row in plan.rows) if (plan.overrides.any { it.teamId == row.teamId && it.shiftTypeId == row.shiftTypeId } && rows.none { it.teamId == row.teamId && it.shiftTypeId == row.shiftTypeId })
+        for (row in plan.rows) if (rows.none { it.teamId == row.teamId && it.shiftTypeId == row.shiftTypeId })
             rows += row.copy(requiredCount = 0, offdayCount = null)
         return plan.copy(rows = rows)
     }

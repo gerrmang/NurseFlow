@@ -42,6 +42,33 @@ class DemandPlanModelTest {
         assertNotNull(DemandPlanModel.invalid(plan.copy(rows = listOf(row.copy(requiredCount = 101))), month, off))
     }
 
+    @Test fun existingSourcesGainMissingCurrentTeamAndShiftRows() {
+        val teams = listOf(AdminTeam("t1", "가상 A팀", 1), AdminTeam("t2", "가상 B팀", 2))
+        val shifts = listOf(shift, shift.copy(shiftTypeId = "s2", code = "E", kind = "EVENING"), shift.copy(shiftTypeId = "old", active = false))
+        val row = DemandRow("t1", "s1", 3)
+        val exception = DemandOverride("2026-11-02", "t1", "s1", 5)
+        val sources = listOf(
+            DemandPlanModel.initial(DemandPlan(listOf(row), listOf(exception)), null, emptyList(), teams, shifts),
+            DemandPlanModel.initial(null, DemandTemplate(1, listOf(row)), emptyList(), teams, shifts),
+            DemandPlanModel.initial(null, null, listOf(slot("a", "2026-11-02")), teams, shifts))
+        sources.forEach { plan ->
+            assertEquals(setOf("t1" to "s1", "t1" to "s2", "t2" to "s1", "t2" to "s2"), plan.rows.map { it.teamId to it.shiftTypeId }.toSet())
+            assertEquals(0, plan.rows.single { it.teamId == "t2" && it.shiftTypeId == "s2" }.requiredCount)
+        }
+        assertEquals(row, sources[0].rows.first()); assertEquals(listOf(exception), sources[0].overrides)
+    }
+
+    @Test fun removedRowsAppearAsZeroAndTheirAssignmentsCanBeReleased() {
+        val slots = listOf(slot("a", "2026-11-02", filled = true).copy(teamId = "t2"))
+        val plan = DemandPlan(listOf(DemandRow("t1", "s1", 0)), emptyList())
+        val changes = DemandPlanModel.changes(plan, month, off, slots)
+        assertEquals(1, changes.size); assertEquals(1, changes.single().before); assertEquals(0, changes.single().after)
+        assertEquals("t2", changes.single().row.teamId)
+        assertEquals(listOf("a"), DemandPlanModel.releasable(changes, slots).map { it.slotId })
+        val imported = DemandPlanModel.withDefaults(plan.copy(rows = plan.rows + DemandRow("t2", "s1", 2)), DemandTemplate(1, plan.rows))
+        assertEquals(0, imported.rows.single { it.teamId == "t2" }.requiredCount)
+    }
+
     @Test fun onlyFilledSlotsInShrinkingCellsAreReleasable() {
         val slots = listOf(slot("a", "2026-11-02", filled = true), slot("b", "2026-11-03", filled = true), slot("c", "2026-11-03"))
         val plan = DemandPlan(listOf(DemandRow("t1", "s1", 0)), listOf(DemandOverride("2026-11-03", "t1", "s1", 2)))

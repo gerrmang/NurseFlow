@@ -170,8 +170,13 @@ class ScheduleSettingsViewModelTest {
         assertEquals(SaveDemandPlan(plan, listOf("slot")), captured); assertTrue(model.state.value.editable)
     }
     @Test fun savesNextMonthDefaultsWithLoadedRevision() {
-        open(); model.saveDefaults(listOf(DemandRow("t1", "s1", 2, 1)))
+        open(); val version = model.state.value.version; val before = model.state.value.data!!
+        model.saveDefaults(listOf(DemandRow("t1", "s1", 2, 1)))
         assertEquals(DemandTemplate(3, listOf(DemandRow("t1", "s1", 2, 1))), captured); assertEquals(4, model.state.value.data!!.template!!.revision)
+        assertEquals(version, model.state.value.version)
+        assertEquals(before.draft, model.state.value.data!!.draft)
+        assertEquals(before.plan, model.state.value.data!!.plan)
+        assertTrue(model.state.value.editable)
     }
     @Test fun assignmentsExistExplainsRelease() {
         open(); failure = ApiException(409, "ASSIGNMENTS_EXIST", "x")
