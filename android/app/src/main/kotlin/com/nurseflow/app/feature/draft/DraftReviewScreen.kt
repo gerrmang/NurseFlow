@@ -1,7 +1,16 @@
 package com.nurseflow.app.feature.draft
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import com.nurseflow.app.core.ui.*
+import com.nurseflow.app.ui.theme.NotoSansKr
+import com.nurseflow.app.ui.theme.NurseFlowColors as C
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -26,10 +35,16 @@ import com.nurseflow.app.core.network.RuleDiagnosticDto
 import com.nurseflow.app.core.network.UnfilledItemDto
 
 // Agreed type scale: 18 for screen and card titles, 15 for body, 13 for supporting text.
-private val TitleStyle = TextStyle(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
-private val SectionStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
-private val BodyStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp)
-private val CaptionStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+private val TitleStyle = TextStyle(fontFamily = NotoSansKr, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, color = C.text)
+private val SectionStyle = TextStyle(fontFamily = NotoSansKr, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, color = C.text)
+private val BodyStyle = TextStyle(fontFamily = NotoSansKr, fontSize = 14.sp, lineHeight = 20.sp, color = C.text)
+private val CaptionStyle = TextStyle(fontFamily = NotoSansKr, fontSize = 12.sp, lineHeight = 16.sp, color = C.secondary)
+
+/** The redesign's card (white, hairline border, 16dp corners) around a screen section; content keeps its own column. */
+@Composable
+private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.clip(RoundedCornerShape(16.dp)).background(C.surface).border(1.dp, C.border, RoundedCornerShape(16.dp))) { content() }
+}
 
 private val readinessLabels = mapOf("COMPLETE" to "설정됨", "DEFAULT" to "기본값 사용", "WARNING" to "확인 필요", "MISSING" to "설정 필요")
 private val shortageReasons = mapOf("NO_SENIOR" to "근무할 수 있는 선임이 없어요", "MONTHLY_CAPACITY" to "이 달 선임 근무일이 모자라요", "SAME_DAY" to "같은 시간 선임 칸이 선임 수보다 많아요")
@@ -40,7 +55,7 @@ private val kindLabels = mapOf("DAY" to "Day", "EVENING" to "Evening", "NIGHT" t
  * The next action is always the one primary button on screen; details open only when asked for.
  */
 @Composable
-fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () -> Unit, onForbidden: () -> Unit) {
+fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () -> Unit, onForbidden: () -> Unit, onScheduleSettings: ((month: String) -> Unit)? = null) {
     val s by model.state.collectAsStateWithLifecycle()
     val activity = generateSequence(LocalContext.current) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
     DisposableEffect(model) { model.activate(); onDispose { if (activity?.isChangingConfigurations != true) model.deactivate() } }
@@ -65,25 +80,29 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
     val changed = s.changedSlots
     val monthNumber = s.month.takeLast(2).toIntOrNull() ?: 0
 
+    Column(Modifier.fillMaxSize().background(C.canvas)) {
+    // Month header like the other tabs: ward caption, arrows, month, the stage badge and a refresh.
+    Row(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { model.selectMonth(moveDraftMonth(s.month, -1)) }, enabled = !s.locked, modifier = Modifier.semantics { contentDescription = "이전 달" }) { NfIcon(NfIcons.back, if (s.locked) C.borderStrong else C.secondary) }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(wardName, style = CaptionStyle, color = C.muted, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${draftMonthLabel(s.month)} 근무표 검토", style = TitleStyle, modifier = Modifier.semantics { heading() })
+                badge?.let { NfBadge(it, when (it) { "공개됨" -> Tone.Success; "수정 중" -> Tone.Info; "작성 중" -> Tone.Warning; else -> Tone.Muted }) }
+            }
+        }
+        IconButton(onClick = { model.selectMonth(moveDraftMonth(s.month, 1)) }, enabled = !s.locked, modifier = Modifier.semantics { contentDescription = "다음 달" }) { NfIcon(NfIcons.chevron, if (s.locked) C.borderStrong else C.secondary) }
+    }
+    NfDivider()
+    if (s.loading || s.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = C.brand, trackColor = C.brandSoft)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, enabled = canLeave) { Text("‹ 내 병동") }
+            if (step < draftSteps.size) StepDots(step)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = model::reload, enabled = !s.busy && !s.loading && !s.running && s.offBusy == null) { Text("새로고침") }
+            TextButton(onClick = model::reload, enabled = !s.busy && !s.loading && !s.running && s.offBusy == null) { Text("새로고침", color = C.brand) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${draftMonthLabel(s.month)} 근무표 검토", style = TitleStyle, modifier = Modifier.weight(1f, fill = false).semantics { heading() })
-            badge?.let { AssistChip(onClick = {}, enabled = false, label = { Text(it, style = CaptionStyle) }) }
-        }
-        Text(wardName, style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { model.selectMonth(moveDraftMonth(s.month, -1)) }, enabled = !s.locked, modifier = Modifier.semantics { contentDescription = "이전 달" }) { Text("‹") }
-            Text(draftMonthLabel(s.month), style = BodyStyle)
-            OutlinedButton(onClick = { model.selectMonth(moveDraftMonth(s.month, 1)) }, enabled = !s.locked, modifier = Modifier.semantics { contentDescription = "다음 달" }) { Text("›") }
-        }
-        if (step < draftSteps.size) Text("단계 ${step + 1}/${draftSteps.size} · ${draftSteps[step]}", style = CaptionStyle, color = MaterialTheme.colorScheme.primary,
+        if (step < draftSteps.size) Text("단계 ${step + 1}/${draftSteps.size} · ${draftSteps[step]}", style = SectionStyle, color = C.brandDeep,
             modifier = Modifier.semantics { contentDescription = "지금 단계: ${draftSteps[step]}" })
-        if (s.loading || s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         s.notice?.takeIf { asking != "confirm" }?.let { Text(it, style = BodyStyle, color = if (s.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
         if (s.violations.isNotEmpty() && asking != "confirm") Diagnostics("처리하지 못한 이유", s.violations)
 
@@ -120,14 +139,18 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
             }
         }
         if (!s.loading && s.noDraft && !s.canRevise && !s.forbidden && publishedHere == null) {
-            NoticeCard("${monthNumber}월 초안이 아직 없어요", "초안 만들기와 필요 인원 입력은 웹 관리자 화면에서 해 주세요. 만들고 나면 여기서 칸을 고치고 공개할 수 있어요.") {}
+            NoticeCard("${monthNumber}월 초안이 아직 없어요", "근무 설정의 \"팀별 필요 인원\"에서 이 달 초안을 만들고 필요 인원을 넣어 주세요. 만들고 나면 여기서 자동배치하고 고쳐서 공개할 수 있어요.") {
+                onScheduleSettings?.let { open -> Button(onClick = { open(s.month) }) { Text("근무 설정에서 초안 만들기") } }
+            }
         }
         // Readiness: undecided preferred days off are settled before the first placement.
         if (!s.loading && (roster == null || (!placed && !s.running)) && !s.forbidden) PendingOffCard(s, model)
         if (roster == null) return@Column
         val slots = roster.slots.sortedWith(compareBy<DraftSlot> { it.date }.thenBy { it.startAt }.thenBy { it.shiftCode }.thenBy { it.slotId })
         if (slots.isEmpty()) {
-            NoticeCard("필요 인원이 아직 없어요", "웹에서 필요 인원을 채우면 여기서 자동배치하고 검토할 수 있어요.") {}
+            NoticeCard("필요 인원이 아직 없어요", "근무 설정에서 날짜·근무별 필요 인원을 채우면 여기서 자동배치하고 검토할 수 있어요.") {
+                onScheduleSettings?.let { open -> Button(onClick = { open(s.month) }) { Text("필요 인원 입력하기") } }
+            }
             return@Column
         }
         if (s.revising) RevisionCard(s, changed.size, onDiscard = { asking = "discard" })
@@ -163,29 +186,42 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
         val problemIds = problems.mapNotNull { it.slotId }.toSet()
         slots.filter { !onlyProblems || it.assignment == null || it.slotId in problemIds }.groupBy { it.date }.forEach { (date, daySlots) ->
             val totals = dayTotals(roster.slots, date)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(draftDayLabel(date), style = CaptionStyle, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(draftDayLabel(date), style = SectionStyle, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 // Placed / required per shift code for the whole day, whatever the filter shows.
                 Text(totals.joinToString(" · ") { "${it.code} ${it.assigned}/${it.required}" }, style = CaptionStyle,
-                    color = if (totals.any { it.assigned < it.required }) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (totals.any { it.assigned < it.required }) C.danger else C.secondary,
                     modifier = Modifier.semantics { contentDescription = "${draftDayLabel(date)} 인원 " + totals.joinToString(" · ") { t -> "${t.code} ${t.assigned}/${t.required}" } })
             }
             daySlots.forEach { slot ->
                 val team = teamOf(slot.teamId)
                 val differs = slot.slotId in changed
                 val label = "${draftDayLabel(date)} ${team?.let { "$it " } ?: ""}${slot.shiftCode} ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.seniorRequired) " 선임 필요" else ""}${if (slot.assignment?.locked == true) " 고정" else ""}${if (differs) " 공개본과 다름" else ""}"
-                OutlinedButton(
-                    onClick = { model.selectSlot(if (slot.slotId == s.selectedSlotId) null else slot.slotId) }, enabled = !s.running,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = label; selected = slot.slotId == s.selectedSlotId },
+                val isSelected = slot.slotId == s.selectedSlotId
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(when { isSelected -> C.brandSoft; slot.assignment == null -> C.dangerSoft; else -> C.surface })
+                        .border(1.dp, if (isSelected) C.brand else C.border, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !s.running, role = Role.Button) { model.selectSlot(if (isSelected) null else slot.slotId) }
+                        .semantics(mergeDescendants = true) { contentDescription = label; selected = isSelected }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("${if (differs) "● " else ""}${slot.shiftCode}${team?.let { " · $it" } ?: ""} · ${slot.assignment?.displayName ?: "빈 칸"}${if (slot.assignment?.locked == true) " · 고정" else ""}${if (slot.seniorRequired) " · 선임" else ""}",
-                        color = if (slot.assignment == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, style = BodyStyle)
+                    ShiftChip(slot.shiftCode)
+                    Column(Modifier.weight(1f)) {
+                        Text(slot.assignment?.displayName ?: "빈 칸", style = BodyStyle, fontWeight = FontWeight.Medium, color = if (slot.assignment == null) C.danger else C.text)
+                        team?.let { Text(it, style = CaptionStyle) }
+                    }
+                    if (differs) NfBadge("변경", Tone.Info)
+                    if (slot.seniorRequired) NfBadge("선임", Tone.Brand)
+                    if (slot.assignment?.locked == true) NfBadge("고정", Tone.Muted)
                 }
             }
         }
 
         TextButton(onClick = { showDetails = !showDetails }) { Text(if (showDetails) "자세한 점검 접기" else "자세한 점검 보기") }
         if (showDetails) DetailedChecks(s)
+    }
     }
     when (asking) {
         "generate" -> GenerateDialog(s, placed, onDismiss = { asking = null }, onStart = { preserve -> asking = null; model.startGeneration(preserve) })
@@ -318,7 +354,7 @@ private fun GenerationCard(s: DraftReviewState, placed: Boolean, onStart: () -> 
             Text("필요 인원 ${roster.staffing.required}칸을 자동으로 채워요", style = TitleStyle)
             Text("근무 규칙, 승인된 휴가와 희망 오프를 지키며 배치해요. 결과는 공개 전까지 관리자에게만 보여요.", style = BodyStyle)
             if (blocking.isNotEmpty()) {
-                Text("자동배치 전에 웹에서 설정할 항목이 있어요.", style = BodyStyle, color = MaterialTheme.colorScheme.error)
+                Text("자동배치 전에 근무 설정에서 정할 항목이 있어요.", style = BodyStyle, color = MaterialTheme.colorScheme.error)
                 blocking.forEach { Text("· ${it.message}", style = BodyStyle) }
             }
             Button(onClick = onStart, enabled = !s.locked && blocking.isEmpty(), modifier = Modifier.fillMaxWidth()) { Text("자동배치 시작") }
@@ -507,5 +543,15 @@ private fun CheckRow(label: String, checked: Boolean, enabled: Boolean, onChange
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Checkbox(checked, onChange, enabled = enabled, modifier = Modifier.semantics { contentDescription = label })
         Text(label, Modifier.weight(1f), style = BodyStyle)
+    }
+}
+
+/** The four draft steps as dots, the current one wide (web stepper). */
+@Composable
+private fun StepDots(step: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        draftSteps.indices.forEach { i ->
+            Box(Modifier.height(6.dp).width(if (i == step) 22.dp else 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i <= step) C.brand else C.border))
+        }
     }
 }

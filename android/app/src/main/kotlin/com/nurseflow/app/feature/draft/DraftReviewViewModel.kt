@@ -78,7 +78,7 @@ private val messages = mapOf(
     "CONFIRM_ACK_MISMATCH" to "확인한 뒤 근무표나 설정이 바뀌어 확인 항목이 서버 계산과 달라요. 최신 확인 항목을 다시 확인해 주세요.",
     "UNFILLED_ACK_REQUIRED" to "미충원 칸을 모두 확인해야 확정할 수 있어요.",
     "HOUR_SHORTFALL_ACK_REQUIRED" to "목표시간이 부족한 간호사를 모두 확인해야 확정할 수 있어요.",
-    "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 공개할 수 없어요. 웹에서 필요 인원을 먼저 채워 주세요.",
+    "ROSTER_REQUIREMENTS_REQUIRED" to "근무 칸이 없어 공개할 수 없어요. 근무 설정에서 필요 인원을 먼저 채워 주세요.",
     "DRAFT_EXISTS" to "이 달에는 이미 수정 중인 초안이 있어요. 최신 초안을 불러왔어요.",
     "IDEMPOTENCY_KEY_REUSED" to "같은 요청이 다른 내용으로 처리됐어요. 최신 근무표를 확인해 주세요.",
 )
