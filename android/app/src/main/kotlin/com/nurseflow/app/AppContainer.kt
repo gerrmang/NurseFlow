@@ -1,5 +1,7 @@
 package com.nurseflow.app
 import android.content.Context
+import com.nurseflow.app.core.demo.DemoBackend
+import com.nurseflow.app.core.demo.DemoInterceptor
 import com.nurseflow.app.core.network.ApiFactory
 import com.nurseflow.app.core.session.SecureTokenStore
 import com.nurseflow.app.core.session.SessionManager
@@ -14,18 +16,24 @@ class AppContainer(
     private val apiBaseUrl: String = BuildConfig.API_BASE_URL,
     tokenStore: TokenStore = SecureTokenStore(context),
     val kakao: KakaoLoginClient = KakaoLoginClient(),
+    /** Set only for the in-app demo: every request is answered on the device from fictional recorded data. */
+    val demo: DemoBackend? = null,
 ) {
-    val session = SessionManager(ApiFactory.authApi(apiBaseUrl), tokenStore)
-    val api = ApiFactory.nurseFlowApi(apiBaseUrl, session)
-    val invitationApi = ApiFactory.invitationApi(apiBaseUrl, session)
-    val wardCreationApi = ApiFactory.wardCreationApi(apiBaseUrl, session)
+    private val responder = demo?.let(::DemoInterceptor)
+    // Declared before init, which starts the restore and records it here.
+    @Volatile private var restoring: Job? = null
+    val isDemo: Boolean get() = demo != null
+    val session = SessionManager(ApiFactory.authApi(apiBaseUrl, responder), tokenStore)
+    val api = ApiFactory.nurseFlowApi(apiBaseUrl, session, responder)
+    val invitationApi = ApiFactory.invitationApi(apiBaseUrl, session, responder)
+    val wardCreationApi = ApiFactory.wardCreationApi(apiBaseUrl, session, responder)
     /** Created inside the session-owned ViewModel factory, so queued writes keep that identity. */
-    fun staffAdminApi() = ApiFactory.staffAdminApi(apiBaseUrl, session)
-    fun offRequestApi() = ApiFactory.offRequestApi(apiBaseUrl, session)
-    fun scheduleSettingsApi() = ApiFactory.scheduleSettingsApi(apiBaseUrl, session)
-    fun holidaySettingsApi() = ApiFactory.holidaySettingsApi(apiBaseUrl, session)
-    fun draftRosterApi() = ApiFactory.draftRosterApi(apiBaseUrl, session)
-    fun revisionApi() = ApiFactory.revisionApi(apiBaseUrl, session)
+    fun staffAdminApi() = ApiFactory.staffAdminApi(apiBaseUrl, session, responder)
+    fun offRequestApi() = ApiFactory.offRequestApi(apiBaseUrl, session, responder)
+    fun scheduleSettingsApi() = ApiFactory.scheduleSettingsApi(apiBaseUrl, session, responder)
+    fun holidaySettingsApi() = ApiFactory.holidaySettingsApi(apiBaseUrl, session, responder)
+    fun draftRosterApi() = ApiFactory.draftRosterApi(apiBaseUrl, session, responder)
+    fun revisionApi() = ApiFactory.revisionApi(apiBaseUrl, session, responder)
     /** Invitation link being handled; memory only, never persisted. */
     val invites = PendingInvitationStore()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -45,13 +53,26 @@ class AppContainer(
             }
         }
     }
+    /** Demo buttons only: signs in a fictional demo account of [admin] or nurse role. */
+    @Volatile var loginPending: Boolean = false
+        private set
+    fun loginDemo(admin: Boolean) = scope.launch {
+        if (demo == null) return@launch
+        loginPending = true
+        try {
+            restoring?.join() // A login racing the start-up restore would be dropped as stale.
+            session.loginWithKakao(if (admin) DemoBackend.TOKEN_ADMIN else DemoBackend.TOKEN_NURSE, "demo") }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The login screen stays; the demo backend answers locally. */ }
+        finally { loginPending = false }
+    }
     // Startup and UI retries share the application lifetime, including Activity recreation.
-    fun restoreSession() = scope.launch { session.restore() }
+    fun restoreSession() = scope.launch { session.restore() }.also { restoring = it }
     fun logout() = scope.launch {
         invites.clear()
         // SDK tokens belong to the session being ended. Never clear them after waiting for
         // server revocation: another login may already have completed by then.
-        try { kakao.logout() }
+        try { if (demo == null) kakao.logout() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* NurseFlow logout still runs if the SDK cache is unavailable. */ }
         finally { session.logout() }

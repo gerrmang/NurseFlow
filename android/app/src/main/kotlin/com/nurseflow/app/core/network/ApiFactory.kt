@@ -27,7 +27,7 @@ object ApiJson {
 object ApiFactory {
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     private val staffJson = Json(ApiJson.json) { explicitNulls = true; encodeDefaults = false }
-    private fun baseClient() = OkHttpClient.Builder()
+    private fun baseClient(extra: Interceptor?) = DemoAwareBuilder(extra)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false) // A rotated refresh token must not be replayed automatically.
@@ -39,14 +39,14 @@ object ApiFactory {
         .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
         .build()
 
-    fun authApi(baseUrl: String): AuthApi = retrofit(baseUrl, baseClient()
+    fun authApi(baseUrl: String, extra: Interceptor? = null): AuthApi = retrofit(baseUrl, baseClient(extra)
         // Authentication is infrequent. Open a fresh connection rather than reusing an idle
         // socket: retrying a refresh after a lost response could replay a consumed token.
         .connectionPool(ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
         .build()).create(AuthApi::class.java)
 
-    fun nurseFlowApi(baseUrl: String, session: SessionManager): NurseFlowApi {
-        val client = baseClient()
+    fun nurseFlowApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): NurseFlowApi {
+        val client = baseClient(extra)
             // This interface contains read-only GETs. Recover stale pooled connections;
             // token rotation uses the separate, non-retrying auth client above.
             .retryOnConnectionFailure(true)
@@ -62,32 +62,32 @@ object ApiFactory {
      * socket that might already be closed. A lost response surfaces as a NETWORK error and the
      * screen resolves it explicitly. 401 still refreshes once: the server did not process it.
      */
-    fun invitationApi(baseUrl: String, session: SessionManager): InvitationApi =
-        retrofit(baseUrl, nonRetryingClient(session).build()).create(InvitationApi::class.java)
+    fun invitationApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): InvitationApi =
+        retrofit(baseUrl, nonRetryingClient(session, extra).build()).create(InvitationApi::class.java)
 
     /**
      * Hospital search and ward creation. Same non-retrying policy as [invitationApi]; creation
      * is protected by an Idempotency-Key the screen reuses for an explicit retry. The read
      * timeout is longer because the server may fall back to a live lookup.
      */
-    fun wardCreationApi(baseUrl: String, session: SessionManager): WardCreationApi =
-        retrofit(baseUrl, nonRetryingClient(session).readTimeout(30, TimeUnit.SECONDS).build())
+    fun wardCreationApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): WardCreationApi =
+        retrofit(baseUrl, nonRetryingClient(session, extra).readTimeout(30, TimeUnit.SECONDS).build())
             .create(WardCreationApi::class.java)
 
-    fun staffAdminApi(baseUrl: String, session: SessionManager): StaffAdminApi {
+    fun staffAdminApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): StaffAdminApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
-        val client = nonRetryingClient(session).build()
+        val client = nonRetryingClient(session, extra).build()
         return Retrofit.Builder().baseUrl(baseUrl)
             .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
             .addConverterFactory(staffJson.asConverterFactory("application/json".toMediaType()))
             .build().create(StaffAdminApi::class.java)
     }
 
-    fun offRequestApi(baseUrl: String, session: SessionManager): OffRequestApi {
+    fun offRequestApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): OffRequestApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
-        val client = nonRetryingClient(session).build()
+        val client = nonRetryingClient(session, extra).build()
         return Retrofit.Builder().baseUrl(baseUrl)
             .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
             .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
@@ -95,47 +95,47 @@ object ApiFactory {
     }
 
     /** Read-only comparison requests stay bound to the session that opened the screen. */
-    fun revisionApi(baseUrl: String, session: SessionManager): RevisionApi {
+    fun revisionApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): RevisionApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
-        val client = nonRetryingClient(session).build()
+        val client = nonRetryingClient(session, extra).build()
         return Retrofit.Builder().baseUrl(baseUrl)
             .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
             .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
             .build().create(RevisionApi::class.java)
     }
 
-    fun scheduleSettingsApi(baseUrl: String, session: SessionManager): ScheduleSettingsApi {
+    fun scheduleSettingsApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): ScheduleSettingsApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
-        val client = nonRetryingClient(session).build()
+        val client = nonRetryingClient(session, extra).build()
         return Retrofit.Builder().baseUrl(baseUrl)
             .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
             .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
             .build().create(ScheduleSettingsApi::class.java)
     }
 
-    fun holidaySettingsApi(baseUrl: String, session: SessionManager): HolidaySettingsApi {
+    fun holidaySettingsApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): HolidaySettingsApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
-        val client = nonRetryingClient(session).build()
+        val client = nonRetryingClient(session, extra).build()
         return Retrofit.Builder().baseUrl(baseUrl)
             .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
             .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
             .build().create(HolidaySettingsApi::class.java)
     }
 
-    fun draftRosterApi(baseUrl: String, session: SessionManager): DraftRosterApi {
+    fun draftRosterApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): DraftRosterApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
-        val client = nonRetryingClient(session).build()
+        val client = nonRetryingClient(session, extra).build()
         return Retrofit.Builder().baseUrl(baseUrl)
             .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
             .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
             .build().create(DraftRosterApi::class.java)
     }
 
-    private fun nonRetryingClient(session: SessionManager) = baseClient()
+    private fun nonRetryingClient(session: SessionManager, extra: Interceptor?) = baseClient(extra)
         .connectionPool(ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
         .addInterceptor(BearerInterceptor(session))
         .authenticator(RefreshAuthenticator(session))
@@ -188,4 +188,19 @@ internal data class RequestSessionIdentity(val userId: String?, val generation: 
         val now = snapshot?.identity
         return now?.userId == userId && now?.generation == generation
     }
+}
+
+/**
+ * An OkHttp builder whose [build] adds the demo responder last, after the bearer interceptor: in demo mode it answers
+ * every request with the session's demo token instead of the network. Without a responder it is a plain builder.
+ */
+private class DemoAwareBuilder(private val demo: Interceptor?) {
+    private val builder = OkHttpClient.Builder()
+    fun connectTimeout(timeout: Long, unit: TimeUnit) = apply { builder.connectTimeout(timeout, unit) }
+    fun readTimeout(timeout: Long, unit: TimeUnit) = apply { builder.readTimeout(timeout, unit) }
+    fun retryOnConnectionFailure(value: Boolean) = apply { builder.retryOnConnectionFailure(value) }
+    fun connectionPool(pool: ConnectionPool) = apply { builder.connectionPool(pool) }
+    fun addInterceptor(interceptor: Interceptor) = apply { builder.addInterceptor(interceptor) }
+    fun authenticator(authenticator: Authenticator) = apply { builder.authenticator(authenticator) }
+    fun build(): OkHttpClient = builder.apply { if (demo != null) addInterceptor(demo) }.build()
 }

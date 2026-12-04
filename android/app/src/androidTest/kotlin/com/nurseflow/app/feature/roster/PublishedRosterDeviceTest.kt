@@ -52,7 +52,7 @@ class PublishedRosterDeviceTest {
             click("가상 공개 병동")
             waitText("아직 확정된 근무표가 없습니다")
             waitText("${month.year}년 ${month.monthValue}월")
-            assertFalse(hasText("가상 근무표 시연 보기 (서버 미연동)"))
+            assertFalse(hasText("시연 계정으로 둘러보기"))
             click("‹ 병동 목록")
             publish("first")
             click("가상 공개 병동")

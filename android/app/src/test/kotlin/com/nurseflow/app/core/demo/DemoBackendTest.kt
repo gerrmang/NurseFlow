@@ -1,0 +1,99 @@
+package com.nurseflow.app.core.demo
+
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class DemoBackendTest {
+    private val backend = DemoBackend { File("src/main/assets/demo/demo-data.json").readText() }
+    private val recording = DemoRecording.parse(File("src/main/assets/demo/demo-data.json").readText())
+    private val admin = "Bearer ${DemoBackend.TOKEN_ADMIN}"
+    private val nurse = "Bearer ${DemoBackend.TOKEN_NURSE}"
+
+    private fun call(method: String, pathAndQuery: String, auth: String?, body: String? = null): DemoReply {
+        val path = pathAndQuery.substringBefore('?')
+        val query = pathAndQuery.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        return backend.handle(method, path, query, auth, body)
+    }
+    private fun JsonElement?.obj() = this!!.jsonObject
+    private fun wardId() = call("GET", "/wards", admin).body.obj()["items"]!!.jsonArray[0].jsonObject["wardId"]!!.jsonPrimitive.content
+
+    @Test fun `demo buttons sign in the fixed roles and other tokens are refused`() {
+        val session = call("POST", "/auth/kakao/session", null, """{"idToken":"demo-admin","nonce":"demo"}""")
+        assertEquals(200, session.status)
+        assertEquals("가상 병동 관리자", session.body.obj()["user"]!!.jsonObject["displayName"]!!.jsonPrimitive.content)
+        assertEquals(401, call("POST", "/auth/kakao/session", null, """{"idToken":"real-kakao-token","nonce":"x"}""").status)
+        assertEquals(401, call("GET", "/wards", "Bearer something-else").status)
+        assertEquals(200, call("POST", "/auth/session/refresh", null, """{"refreshToken":"demo-nurse"}""").status)
+    }
+
+    @Test fun `admin auto-assigns, confirms and the nurse then sees the next month`() {
+        val ward = wardId()
+        val next = recording.nextMonth
+        assertEquals(404, call("GET", "/wards/$ward/published-rosters/mine?month=$next", nurse).status)
+        val draft = call("GET", "/wards/$ward/rosters?month=$next", admin).body.obj()["items"]!!.jsonArray.single().jsonObject
+        assertEquals("DRAFT", draft["status"]!!.jsonPrimitive.content)
+        val rosterId = draft["rosterId"]!!.jsonPrimitive.content
+        val started = call("POST", "/rosters/$rosterId/generation-jobs", admin, """{"preserveLockedAssignments":true}""")
+        assertEquals(202, started.status)
+        val jobId = started.body.obj()["jobId"]!!.jsonPrimitive.content
+        var job = call("GET", "/generation-jobs/$jobId", admin).body.obj()
+        if (job["status"]!!.jsonPrimitive.content == "RUNNING") job = call("GET", "/generation-jobs/$jobId", admin).body.obj()
+        assertTrue(job["status"]!!.jsonPrimitive.content in setOf("COMPLETED", "PARTIAL"))
+        val roster = call("GET", "/rosters/$rosterId", admin).body.obj()
+        val staffing = roster["staffing"]!!.jsonObject
+        assertTrue("자동배치가 대부분 칸을 채워야 함", staffing["assigned"]!!.jsonPrimitive.int > staffing["required"]!!.jsonPrimitive.int * 8 / 10)
+        assertEquals(0, staffing["hardRuleViolations"]!!.jsonPrimitive.int)
+        val check = call("GET", "/rosters/$rosterId/confirmation-check", admin).body.obj()
+        assertTrue(check["confirmable"]!!.jsonPrimitive.boolean)
+        assertEquals(200, call("POST", "/rosters/$rosterId/confirm", admin, """{"acknowledgements":{}}""").status)
+        val mine = call("GET", "/wards/$ward/published-rosters/mine?month=$next", nurse)
+        assertEquals(200, mine.status)
+        assertTrue(mine.body.obj()["assignments"]!!.jsonArray.isNotEmpty())
+        // 공개 후 수정: a revision draft keeps the published version for nurses until it is published again.
+        assertEquals(201, call("POST", "/wards/$ward/rosters", admin, """{"month":"$next"}""").status)
+        val slot = call("GET", "/rosters/$rosterId", admin).body.obj()["slots"]!!.jsonArray.first { it.jsonObject["assignment"] !is JsonNull }.jsonObject
+        assertEquals(204, call("DELETE", "/rosters/$rosterId/slots/${slot["slotId"]!!.jsonPrimitive.content}/assignment", admin).status)
+        assertEquals(mine.body.toString(), call("GET", "/wards/$ward/published-rosters/mine?month=$next", nurse).body.toString())
+        assertEquals(204, call("DELETE", "/rosters/$rosterId", admin).status)
+    }
+
+    @Test fun `a manual placement that breaks a hard rule is refused with the rule`() {
+        val ward = wardId()
+        val rosterId = call("GET", "/wards/$ward/rosters?month=${recording.nextMonth}", admin).body.obj()["items"]!!.jsonArray[0].jsonObject["rosterId"]!!.jsonPrimitive.content
+        val slots = call("GET", "/rosters/$rosterId", admin).body.obj()["slots"]!!.jsonArray.map { it.jsonObject }
+        val first = slots.first { !it["seniorRequired"]!!.jsonPrimitive.boolean }
+        val sameDay = slots.first { it["date"] == first["date"] && it["slotId"] != first["slotId"] && it["teamId"] == first["teamId"] && !it["seniorRequired"]!!.jsonPrimitive.boolean }
+        val staff = call("GET", "/wards/$ward/staff?includeInactive=true", admin).body.obj()["items"]!!.jsonArray.map { it.jsonObject }
+        val nurseId = staff.first { it["team"]!!.jsonObject["teamId"] == first["teamId"] }["nurseId"]!!.jsonPrimitive.content
+        // Find a day this nurse may work: rest days of the rotation are recorded.
+        val ok = call("PUT", "/rosters/$rosterId/slots/${first["slotId"]!!.jsonPrimitive.content}/assignment", admin, """{"nurseId":"$nurseId","locked":false}""")
+        if (ok.status == 200) {
+            val second = call("PUT", "/rosters/$rosterId/slots/${sameDay["slotId"]!!.jsonPrimitive.content}/assignment", admin, """{"nurseId":"$nurseId","locked":false}""")
+            assertEquals(422, second.status)
+            assertTrue(second.body.toString().contains("SAME_DAY_SHIFT"))
+        } else {
+            assertEquals(422, ok.status)
+        }
+    }
+
+    @Test fun `nurse files a preferred day off that the admin then confirms`() {
+        val ward = wardId()
+        val next = recording.nextMonth
+        val filed = call("POST", "/wards/$ward/off-requests", nurse, """{"date":"$next-20"}""")
+        assertEquals(200, filed.status)
+        val id = filed.body.obj()["requestId"]!!.jsonPrimitive.content
+        assertEquals(403, call("POST", "/wards/$ward/off-requests/$id/confirm", nurse).status)
+        assertEquals("CONFIRMED", call("POST", "/wards/$ward/off-requests/$id/confirm", admin).body.obj()["status"]!!.jsonPrimitive.content)
+        val mine = call("GET", "/wards/$ward/off-requests?month=$next", nurse).body.obj()["items"]!!.jsonArray
+        assertTrue(mine.any { it.jsonObject["requestId"]!!.jsonPrimitive.content == id })
+    }
+
+    @Test fun `writes the demo cannot keep are refused and unknown reads are not invented`() {
+        val ward = wardId()
+        assertEquals("DEMO_READ_ONLY", call("POST", "/wards/$ward/teams", admin, """{"name":"x","sortOrder":9}""").body.obj()["code"]!!.jsonPrimitive.content)
+        assertEquals(404, call("GET", "/wards/$ward/unknown", admin).status)
+        assertEquals(403, call("GET", "/wards/$ward/staff?includeInactive=true", nurse).status)
+    }
+}

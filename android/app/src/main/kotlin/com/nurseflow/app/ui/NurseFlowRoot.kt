@@ -43,13 +43,12 @@ import com.nurseflow.app.feature.schedule.ScheduleSettingsScreen
 import com.nurseflow.app.feature.schedule.ScheduleSettingsViewModel
 
 @Composable
-fun NurseFlowRoot(container: AppContainer) {
+fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? = null) {
     val session by container.session.state.collectAsStateWithLifecycle()
     val pendingInvite by container.invites.current.collectAsStateWithLifecycle()
     val invalidInvite by container.invites.invalidLink.collectAsStateWithLifecycle()
     val sessionModels: SessionViewModelStore = viewModel()
     val owner = sessionModels.ownerFor(session)
-    var demo by remember { mutableStateOf(false) }
     // Selection belongs to one signed-in session; a new session identity starts without one.
     val sessionKey = (session as? SessionState.SignedIn)?.let { "${it.userId}:${it.generation}" }
     var selectedWardId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
@@ -81,12 +80,8 @@ fun NurseFlowRoot(container: AppContainer) {
         }
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        if (demo) {
-            BackHandler { demo = false }
-            Text("가상 데이터 시연 · 서버와 공유되지 않음", Modifier.padding(8.dp))
-            TextButton(onClick = { demo = false }) { Text("시연 나가기") }
-            Box(Modifier.weight(1f)) { NurseFlowApp() }
-        } else {
+        if (container.isDemo) DemoBanner()
+        run {
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
                 Box(Modifier.weight(1f)) {
                     when (val current = session) {
@@ -283,10 +278,8 @@ fun NurseFlowRoot(container: AppContainer) {
                 text = { Text("올바른 초대 링크가 아니에요. 관리자에게 받은 링크를 다시 열어 주세요.") },
                 confirmButton = { TextButton(onClick = container.invites::dismissInvalidLink) { Text("확인") } },
             )
-            // Demo data is reachable only outside a signed-in session and never substitutes for server data.
-            if (session !is SessionState.SignedIn) {
-                TextButton(onClick = { demo = true }) { Text("가상 근무표 시연 보기 (서버 미연동)") }
-            }
+            // The demo is offered only on the login screen of the real app and never mixes with server data.
+            if (onDemo != null && session == SessionState.SignedOut) DemoLoginButtons(onDemo)
         }
     }
 }
