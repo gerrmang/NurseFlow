@@ -12,6 +12,18 @@ class DraftFlowTest {
     private fun check(blocking: List<RuleDiagnosticDto> = emptyList(), general: List<UnfilledItemDto> = emptyList(), senior: List<UnfilledItemDto> = emptyList()) =
         ConfirmationCheckDto("r-1", "DRAFT", 1, blocking.isEmpty(), blocking, UnfilledGroupDto(general.size, general), UnfilledGroupDto(senior.size, senior), HourShortfallGroupDto(0, 0, emptyList()))
 
+    @Test fun calendarMarksRuleDaysThenShortDaysAndExplainsEachSlot() {
+        val senior = slot("s", "2027-01-02").copy(seniorRequired = true, startAt = "2027-01-02T08:00:00Z")
+        val r = roster(slot("a", "2027-01-01", assigned = true), slot("b", "2027-01-02"), senior, slot("c", "2027-01-03", assigned = true))
+        val affected = listOf(AffectedAssignmentDto("c", "2027-01-03", "D", "n-1", null, listOf(RuleDiagnosticDto("REST", "ERROR", "휴식 시간이 부족해요."))))
+        val problems = draftProblems(check(general = listOf(item("b", "2027-01-02", "UNFILLED_SLOT"))), r, affected)
+        assertEquals(mapOf("2027-01-01" to DayMark.OK, "2027-01-02" to DayMark.SHORT, "2027-01-03" to DayMark.RULE), dayMarks(r, problems))
+        // Senior slot first; the check's message when it names the slot, a plain reason otherwise.
+        assertEquals(listOf("s" to "선임 자격자가 아직 배치되지 않았어요.", "b" to "빈 칸"), dayShortages(r, problems, "2027-01-02").map { it.slot.slotId to it.reason })
+        assertEquals(listOf("c" to "휴식 시간이 부족해요."), dayShortages(r, problems, "2027-01-03").map { it.slot.slotId to it.reason })
+        assertTrue(dayShortages(r, problems, "2027-01-01").isEmpty())
+    }
+
     @Test fun stepFollowsTheLoadedDraft() {
         assertEquals(1, draftStep(null, running = false, confirming = false, published = false))
         assertEquals(1, draftStep(roster(), running = false, confirming = false, published = false))

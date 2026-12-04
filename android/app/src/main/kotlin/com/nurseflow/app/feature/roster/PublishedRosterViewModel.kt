@@ -22,7 +22,7 @@ enum class RosterMode { MINE, WARD }
 /** One own shift; [start] and [end] are the published instants, so "next" never relies on the date alone. */
 data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String, val start: Instant? = null, val end: Instant? = null)
 data class NextShift(val day: MineDay, val inProgress: Boolean)
-data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "")
+data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "", val seniorUnfilled: Int = 0)
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
 
 sealed interface RosterContent {
@@ -214,6 +214,7 @@ internal fun PublishedWardCalendarDto.toContent(): RosterContent {
                     group.mapNotNull { it.assignment?.displayName }.sorted(),
                     group.count { it.assignment == null },
                     group.first().shiftCode,
+                    group.count { it.assignment == null && it.seniorRequired },
                 )
             }
         WardDay(date, groups)
@@ -243,6 +244,14 @@ fun nextRefreshDelay(days: List<MineDay>, now: Instant): java.time.Duration {
 }
 
 /** Shift counts in the order the codes first appear in the month, e.g. D 8 · E 6 · N 4. No hours: those are for admins. */
+/** A published day still has empty slots: what an admin fixes with a revision. */
+val WardDay.short: Boolean get() = groups.any { it.unfilled > 0 }
+
+/** Why [day] falls short, one line per shift with empty slots: "D 2명 부족 · 선임 1명 필요". */
+fun shortageLines(day: WardDay): List<String> = day.groups.filter { it.unfilled > 0 }.map { g ->
+    "${g.code.ifEmpty { "근무" }} ${g.unfilled}명 부족" + if (g.seniorUnfilled > 0) " · 선임 ${g.seniorUnfilled}명 필요" else ""
+}
+
 /** Code shown for a published-month day without any shift of the nurse (rest day), as the web roster grid. */
 const val OFF_CODE = "OF"
 

@@ -113,3 +113,35 @@ fun changedFromPublished(draft: DraftRoster?, published: List<DraftSlot>?): Set<
         list.filter { s -> s.assignment?.let { it.nurseId !in was } ?: someoneLeft }.map { it.slotId }
     }.toSet()
 }
+
+/** How a date stands on the review calendar: a placed slot breaks a rule, a slot is empty, or all is filled. */
+enum class DayMark { RULE, SHORT, OK }
+
+/** Calendar mark per date of [roster]: rule problems first, then empty slots. Dates without slots are absent. */
+fun dayMarks(roster: DraftRoster?, problems: List<DraftProblem>): Map<String, DayMark> {
+    val rules = problems.filter { it.kind == ProblemKind.RULE }.map { it.date }.toSet()
+    return roster?.slots.orEmpty().groupBy { it.date }.mapValues { (date, slots) ->
+        when { date in rules -> DayMark.RULE; slots.any { it.assignment == null } -> DayMark.SHORT; else -> DayMark.OK }
+    }
+}
+
+/** One empty or rule-breaking slot of a date with the reason to show when the admin taps that date. */
+data class DayShortage(val slot: DraftSlot, val reason: String)
+
+/**
+ * What to fix on [date]: rule problems on placed slots, then empty slots with senior ones first. The reason is the
+ * server's message from the review check; an empty slot the check does not name yet gets a plain explanation.
+ */
+fun dayShortages(roster: DraftRoster?, problems: List<DraftProblem>, date: String): List<DayShortage> {
+    val slots = roster?.slots.orEmpty().filter { it.date == date }
+    val byId = problems.filter { it.date == date && it.slotId != null }.groupBy { it.slotId!! }
+    val rules = slots.filter { s -> byId[s.slotId]?.any { it.kind == ProblemKind.RULE } == true }
+        .map { s -> DayShortage(s, byId[s.slotId]!!.filter { it.kind == ProblemKind.RULE }.joinToString(" ") { it.message }) }
+    val empty = slots.filter { it.assignment == null }
+        .sortedWith(compareBy<DraftSlot>({ !it.seniorRequired }, { it.startAt }, { it.shiftCode }, { it.slotId }))
+        .map { s ->
+            val message = byId[s.slotId]?.firstOrNull { it.kind != ProblemKind.RULE }?.message
+            DayShortage(s, message ?: if (s.seniorRequired) "선임 자격자가 아직 배치되지 않았어요." else "필요 인원보다 배치된 간호사가 적어요.")
+        }
+    return rules + empty
+}

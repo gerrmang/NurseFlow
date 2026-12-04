@@ -65,6 +65,18 @@ class PublishedRosterSummaryTest {
         assertEquals("OF", OFF_CODE)
     }
 
+    @Test fun shortDaysListEachShiftWithEmptySlotsAndSeniorGaps() {
+        val calendar = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(
+            StaffingSlotDto("2026-12-01", "t-d", "2026-11-30T22:00:00Z", "2026-12-01T06:00:00Z", "UNFILLED", null, "D", seniorRequired = true),
+            StaffingSlotDto("2026-12-01", "t-d", "2026-11-30T22:00:00Z", "2026-12-01T06:00:00Z", "UNFILLED", null, "D"),
+            StaffingSlotDto("2026-12-01", "t-n", "2026-12-01T14:00:00Z", "2026-12-01T22:00:00Z", "FILLED", AssignmentDto("가상 간호사 둘"), "N"),
+            StaffingSlotDto("2026-12-02", "t-n", "2026-12-02T14:00:00Z", "2026-12-02T22:00:00Z", "FILLED", AssignmentDto("가상 간호사 둘"), "N"),
+        ))
+        val days = (calendar.toContent() as RosterContent.Ward).days
+        assertEquals(listOf(true, false), days.map { it.short })
+        assertEquals(listOf("D 2명 부족 · 선임 1명 필요"), shortageLines(days[0]))
+    }
+
     @Test fun wardGroupsCarryThePublishedShiftCode() {
         val calendar = PublishedWardCalendarDto("2026-12", "Asia/Seoul", listOf(
             StaffingSlotDto("2026-12-01", "t-n", "2026-12-01T14:00:00Z", "2026-12-01T22:00:00Z", "FILLED", AssignmentDto("가상 간호사 둘"), "N"),

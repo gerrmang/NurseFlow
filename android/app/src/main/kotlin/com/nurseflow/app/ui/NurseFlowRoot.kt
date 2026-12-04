@@ -72,6 +72,8 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
     var tabName by rememberSaveable(sessionKey) { mutableStateOf(WardTab.HOME.name) }
     /** Admin roster tab: draft work (true) or the published month (false). */
     var rosterDraft by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    // A published date the admin chose to fill: the draft review opens on it once, then forgets it.
+    var draftFocus by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     /** A lone ward opens by itself only on the first ward list of a session. */
     var autoOpened by rememberSaveable(sessionKey) { mutableStateOf(false) }
     var pasting by remember(sessionKey) { mutableStateOf(false) }
@@ -265,6 +267,7 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
                                                                 memberships = { container.api.wards().items }, sessionValid = sessionValid,
                                                                 onSessionInvalid = { container.logout() })
                                                         }
+                                                        LaunchedEffect(draftFocus) { draftFocus?.let { draft.focusDate(it); draftFocus = null } }
                                                         DraftReviewScreen(ward.wardName, draft,
                                                             onBack = { goHome(); wardsModel.reload(silent = true) },
                                                             onForbidden = { selectedWardId = null; wardsModel.reload() },
@@ -280,6 +283,7 @@ fun NurseFlowRoot(container: AppContainer, onDemo: ((admin: Boolean) -> Unit)? =
                                                         PublishedRosterScreen(ward.wardName, wardEntry, roster,
                                                             // Not published yet: a member can still send preferred days off for that month.
                                                             onOffRequests = if (ward.isAdmin || member) ({ month -> openRequests(month) }) else null,
+                                                            onFillDay = if (ward.isAdmin) ({ date -> draftFocus = date.toString(); rosterDraft = true }) else null,
                                                         ) { goHome() }
                                                     }
                                                 }

@@ -66,6 +66,9 @@ data class StaffingSlotDto(
     val assignment: AssignmentDto? = null,
     /** Code stored with the published slot (D, E, N…); empty from an older server. */
     val shiftCode: String = "",
+    val teamId: String? = null,
+    /** The slot needs a senior-eligible nurse; false from an older server. */
+    val seniorRequired: Boolean = false,
 )
 
 @Serializable
