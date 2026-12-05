@@ -16,6 +16,16 @@ class DemoClientStackTest {
     private val responder = DemoInterceptor(backend)
     private val base = DemoBackend.BASE_URL
 
+    @Test fun `invitation admin loads its default active staff query`(): Unit = runBlocking {
+        val session = signedIn(DemoBackend.TOKEN_ADMIN)
+        val ward = ApiFactory.nurseFlowApi(base, session, responder).wards().items.single()
+        val invitation = ApiFactory.invitationApi(base, session, responder)
+        invitation.list(ward.wardId)
+        val staff = invitation.staff(ward.wardId).items
+        assertEquals(24, staff.size)
+        assertTrue(staff.all { it.active })
+    }
+
     private fun signedIn(token: String): SessionManager = runBlocking {
         SessionManager(ApiFactory.authApi(base, responder), MemoryTokenStore()).also { it.loginWithKakao(token, "demo") }
     }

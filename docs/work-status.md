@@ -1,5 +1,61 @@
 # 공유 작업 현황
 
+## PR #125 병합 전 전체 독립 리뷰 완료 (2026-12-05, Codex)
+
+- 사용자 요청에 따라 PR125 전체 변경을 새 독립 에이전트 `/root/review_pr125_full`이 읽기 전용 검토했다. 기준 dev `21e5d84b60496e46c4007bb98eb900debb4f379c`, 검토 HEAD `1bf9ae786b51c1974bb2003a4fe9a74c793c10cc`. 조치 가능한 P1~P3 결함을 발견하지 못했다.
+- CI·실행기/취소 하네스·Android 계측/회귀·DemoBackend 별칭·웹 실연동/의존성·문서/결과 JSON 및 관련 기존 runtime/API/runner를 대조했다. 프로세스/adb 소유·정리, 실패 판정, 토큰/가상 데이터, 회귀를 중점 확인했고 PNG2개도 확인했다. 리뷰어는 빌드·기기·동적 검사를 재실행하거나 MP4 전체를 재생하지 않았으며 GitHub 승인을 제출하지 않았다.
+- 검토한 코드 HEAD의 Backend tests·Android debug build·Web checks·Demo seed checks·Vercel·Preview Comments가 모두 성공임을 확인했다. 기존 아래 실제 B12·시연/전체 검증 결과를 재사용하며 이번 리뷰에서 동적 검사를 새로 실행했다고 기록하지 않는다.
+- 이번 추가는 리뷰 기록만이며 제품/테스트/API/DB/환경변수 변경 없음. 이 문서 커밋의 원격 검사와 최신 head를 확인한 뒤 사용자 지시대로 dev에 스쿼시 병합한다. 복구는 PR125 스쿼시 커밋 revert. 같은 공유 worktree와 codex/cross-client-e2e에서 이어가며 로컬 DB2개를 보존한다. 운영 배포는 하지 않는다.
+
+## PR #125 B12 최신 dev 재검증 시작 (2026-12-05, Codex)
+
+- 사용자 요청으로 기존 codex/cross-client-e2e에서 최신 dev 21e5d84b(#119~#124 병합)을 통합했다. 제품 코드는 자동 병합됐고 작업 현황 충돌은 양쪽 기록을 보존했다. 기존 로컬 DB 2개는 보존한다. B12 완전 충원/미충원 실제 웹·Android 교차 검사와 시연을 다시 실행하고 결과를 갱신한다.
+- B12 전체 실행 종료0: 실제 Spring·가상 OIDC·메모리 H2에서 완전 충원2/2·미충원2/3, 웹 실연동1건, Chromium 양월 본인/병동/공개본v4, Android 기기2건(8.508초) 통과. 필수 규칙 위반0·명시 확인 없는 확정 거부·멱등 공개·권한 격리도 통과했다. 결과 JSON과 양쪽 PNG를 갱신했다.
+- MainActivity 시연을 최신 수요 표·규칙 저장·그리드로 확장했다. 첫 확장 실행은 규칙 저장 버튼이 키보드에 가려져 확인창 대기 실패(1통과1실패)였고, 키보드 닫기·실제 표시 버튼 클릭으로 보완했다. 달력 로딩 완료 대기와 요약/그리드 캡처 스크롤도 보강했다. 최종2건 통과(47.803초), PNG23개·6,060,638바이트 MP4·집계/계측 출력을 갱신하고 실패 캡처를 보존했다. 제품 코드는 추가 변경하지 않았다.
+- backend test·bootJar 성공(415건 중410통과·5건너뜀·실패/오류0; test는 캐시 재사용). Android 단위419건 중415통과·4건너뜀·실패/오류0, 앱/계측 APK/Lint 성공. 시연 테스트 수정 후 해당 APK/Lint·실제 시연 재검사 성공. 웹 api:check·typecheck·lint·build 및 전체 Vitest(--maxWorkers=2 --testTimeout=15000)755통과·8건너뜀·실패0. 청크 크기 경고 유지. Node 취소 하네스2건·구문·공백 검사 통과.
+- 독립 정적 재리뷰에서 추가 결함 없음. 리뷰어는 기기/전체 검사를 독립 실행하지 않았다. 실제 Kakao·물리 기기·운영 DB·실제 OS Ctrl+C 전체 흐름·Figma 픽셀 비교는 미실행이다. 추가 관리자 설정 시연은 앱 내부 가상 backend이며 실제 서버 B12와 구분한다. 증거 PNG를 열어 미충원1·최종 달력·그리드 표시를 확인했다.
+- API/DB/운영 환경변수 추가 변경 없음. 복구는 PR125의 시연 쿼리 별칭·실행기·테스트·개발 의존성·검증 기록 revert다. 실행한 서버/Vite/Chromium·adb reverse·읽기 전용 에뮬레이터를 정리했다. 같은 공유 worktree의 PR125 브랜치에서 기록·증거를 푸시하고 CI를 확인한다. PR 병합·운영 배포는 하지 않는다.
+
+
+## B12·시연 초대 수정 PR #125 게시 (2026-12-05, Codex)
+
+- 사용자 요청에 따라 초대 시연 실패 수정·기기 재검증·독립 리뷰 및 지적 수정 재확인을 마친 코드 `6031fbc0f2b169512f0699447a2ca66ecdd97d41`을 `origin/codex/cross-client-e2e`에 푸시하고 [PR #125](https://github.com/gerrmang/NurseFlow/pull/125)를 일반 PR(`draft=false`), `codex/cross-client-e2e` → `dev`로 게시했다. GitHub 연결 도구의 생성은 403 권한 부족으로 실패해 인증된 `gh pr create --body-file`로 게시했다. 임시 본문 파일은 제거했다.
+- 독립 코드리뷰는 아래 스냅샷에서 완료됐고 P3 3건 수정 후 추가 조치할 P1~P3는 없었다. 실제 사람의 GitHub 승인·독립 동적 검사로 표시하지 않는다. 로컬 B12·디자인 시연·서버/Android/웹 전체 검증 및 생략 항목은 아래 기록과 PR 본문을 따른다. 이 게시 기록은 문서만 변경하며 제품 코드를 다시 바꾸지 않는다.
+- 게시 직후 원격 Verify `47410635210`의 Demo seed checks·Backend tests·Android debug build·Web checks는 진행 중이었다. Vercel은 대기, Vercel Preview Comments는 성공으로 조회됐다. 이 기록 푸시 후 최신 HEAD의 상태는 별도로 확인하며, 완료 전 CI 통과·브랜치 보호 강제를 주장하지 않는다.
+- 공유 인계: 같은 `C:\Users\jjang\IdeaProjects\NurseFlow`, `codex/cross-client-e2e`에서 PR 후속을 이어간다. 사용자 DB 두 파일만 미추적 상태로 보존했다. PR 병합·자동 병합·운영 배포는 하지 않았다. 실제 Kakao·물리 기기·운영 DB 인수는 별도 후속이다.
+
+## B12·Android 시연 실패 수정·독립 리뷰·PR 준비 (2026-12-05, Codex)
+
+- 최종 독립 리뷰 지점: 2026-12-05 04:38:26 KST, `C:\Users\jjang\IdeaProjects\NurseFlow`/`codex/cross-client-e2e`, HEAD `47c50bd3`, staged binary diff SHA-256 `d06510aa1dd142b5aa324435d65fb574da97e8fc118694fb4081f656f5061290`, 리뷰 주체 `/root/b12_independent_review`. 3건 수정 및 결과 원문/JSON/문서 재확인 완료, 추가 조치할 P1~P3 없음. 이 리뷰 지점 메타데이터만 확인 후 추가했다.
+
+- 사용자 최종 지시인 실패 수정 → 독립 리뷰 → PR 게시 순서로 진행했다. 기존 검사/시연을 `f5102ae2`에 체크포인트 커밋한 뒤 최신 `origin/dev` `cc143b56`(#115~#118)을 `47c50bd3`으로 통합했다. 현재 브랜치 `codex/cross-client-e2e`, 공유 worktree 유지. 사용자 `nurseflow.mv.db`·`nurseflow.trace.db`는 제외·보존한다.
+- Android 시연 초대 목록 실패 수정: 정확한 녹화를 우선하고 `/wards/{id}/staff`의 단일 `includeInactive=false`만 같은 역할의 기본 staff 녹화로 연결했다. 다른 필터·잘못된 값·다른 경로의 404는 유지한다. 실제 InvitationApi 회귀는 수정 전 HTTP 404 실패, 수정 후 통과를 확인했다. 기본 쿼리/알 수 없는 쿼리 회귀도 추가했다. 서버 API·DB·운영 환경변수 변경 없음, 실제 계정 경로의 동작 변경 없음.
+- 명시적으로 요청된 독립 리뷰(`/root/b12_independent_review`)에서 P3 3건을 확인했다: 기존 adb reverse 덮어쓰기·삭제, 고정 월/최신 초안 초기 월 혼용, 취소 시 비동기 정리 누락. `--no-rebind`와 성공 Set, 시연 녹화 월 전제·opt-in·동적 월 및 올바른 초기 월, 소유 프로세스/브라우저/서버/포워딩/원격 녹화 취소 정리를 반영했다. 수정 diff 재검토에서 3건 해결 및 추가 P1~P3 없음. 독립 리뷰어는 구문·공백 검사를 수행했고 전체 동적 검사를 독립 재실행하거나 GitHub 승인을 제출하지 않았다.
+- 최종 실행: Android 디자인 시연 **2/2 통과(44.262초)**, 주요 PNG 20개·45.819초 MP4·passed=true JSON 갱신. B12 웹 실연동 Vitest **1/1**, 실제 Chromium 양월 본인/병동·버전 확인, Android **2/2(10.327초, 실패·오류·건너뜀 0)**, 전체 실행기 종료 0. 최신 dev의 한국 시연 이름·희망 오프 제출 제목/버튼·초안 기본 다음 달·인원 부족 접근성/미충원 문구에 맞춰 선택자를 보정했다. 실제 활성 클릭 노드를 고르고 지연 목록은 스크롤한다. 이전 오류 PNG는 before-fix-invitations.png에 남겼다.
+- 전체 검증: backend `test bootJar --offline --no-daemon` 성공, XML 410개 중 **405통과·opt-in 5건너뜀·실패/오류 0**. Android 단위 385개 중 **381통과·opt-in 4건너뜀·실패/오류 0**, 앱·계측 APK·Lint 성공. 웹 api:check·typecheck·lint·build 성공, 전체 `--run --maxWorkers=2 --testTimeout=15000`에서 **749통과·opt-in 8건너뜀·실패 0**. 첫 웹 기본 실행 6실패(시간 초과·비동기 UI), worker2 실행 1시간 초과를 기록하고 제한 시간을 명시해 재검증했다. 기존 테스트 기대값은 바꾸지 않았다. 대형 청크 경고는 유지한다.
+- 실행기 취소 하네스 **2/2 통과**: 소유 자식 종료·다른 live 프로세스 보존, SIGINT handler의 비동기 정리 후 종료를 확인했다. 실제 OS Ctrl+C로 전체 기기 흐름을 독립 재현한 결과로 과장하지 않는다. Verify Demo seed checks에 이 Node 하네스를 추가했다. Node 구문 검사·git diff --check 통과. 실제 Kakao·물리 기기·운영 DB·Figma 픽셀 대조·실제 배포는 미실행이다.
+- 배포 영향은 Android 시연 읽기·개발 의존성/검사 도구이며 운영 DB 마이그레이션은 없다. 롤백은 시연 쿼리 보완·추가 검사/도구/개발 의존성/기록을 복원한다. 길게 펼쳐지는 초안 진단 목록은 기존 사용성 관찰로 남기고 이번에 제품 화면을 재설계하지 않았다. 임시 Java/OIDC/Vite·adb reverse·녹화·읽기 전용 에뮬레이터를 정리했다. 이 브랜치에서 최종 커밋·푸시하고 dev 대상 일반 PR을 게시한다. 병합·배포는 하지 않는다. 원격 CI와 PR 번호는 게시 후 별도 확인한다.
+
+## Android #111~#114 디자인 시연·기기 동작 검사 (2026-12-05, Codex)
+
+- 사용자 요청으로 `dev` `9b43d373`의 디자인 수정 범위를 실제 MainActivity·앱 내 시연 모드로 확인했다. 같은 공유 worktree/`codex/cross-client-e2e`에서 기존 B12 변경을 보존했다. `AndroidRedesignDemoDeviceTest`와 `scripts/e2e/android-redesign-demo.mjs`를 추가했으며 제품 코드는 수정하지 않았다.
+- 최종 기기 검사: **2개 실행, 간호사 1개 통과·관리자 1개 실패(73.83초), 실행기 종료 코드 1**. 관리자는 초대 목록 오류를 수집하고 나머지 화면 검사를 마친 뒤 실패한다. 로그인·관리자/간호사 홈·역할별 하단 탭·병동 선택·구성원 상세·설정 Day 폼·휴일 달력·초안 검토·빈 수요→설정 대상 월 전달·회전 유지·로그아웃을 확인했다. 간호사 희망 오프 제출·회전·재진입 후 신청 유지와 관리자 메뉴 미노출을 확인했다. 재진입은 현재 월을 열고 회전은 선택 월을 유지하는 기존 계약을 따른다.
+- 재현 결함 1건: 관리자 시연의 더보기→초대 관리에서 `요청을 처리하지 못했어요.`가 나오며 목록이 로드되지 않는다(새로고침 뒤도 동일). 소스·녹화 자료를 대조하면 InvitationApi.staff의 `includeInactive=false` 조회에 해당하는 녹화 키가 없고 DemoBackend가 정확한 쿼리 키만 조회한다. 실제 서버 초대 API 장애로 확대 해석하지 않는다. 미수정 상태이며 최종 테스트도 실패를 숨기지 않는다.
+- 사용성 관찰: 초안 검토의 희망 오프 18건·미충원 558칸이 실제 근무 칸 편집 앞에 펼쳐져 긴 스크롤이 필요하다. 이는 기능 중단과 별개의 관찰이다. 녹화된 범위 밖인 2027-02의 오류는 앱 README에 있는 시연 자료 제한으로 분리하고, 대상 월 전달은 지원되는 2027-01의 수요를 시연 API로 비워 확인했다.
+- 시연 결과: `docs/verification/android-redesign/`에 주요 PNG 20개, 최종 실패 캡처, 720×1600 MP4 76.089초(3,961,750바이트), 기기 검사 원문과 `passed=false` 집계 JSON을 저장했다. 주요 화면 PNG를 열어 머리말·폼·달력·신청 결과와 오류를 확인했다. 상세·재현 명령·미검증 범위는 [Android 디자인 검증 기록](android-redesign-verification-2026-12-05.md)에 정리했다.
+- 검사: `:app:assembleDebug :app:assembleDebugAndroidTest --offline --no-daemon` 빌드 성공, 검사 fixture 보정 후 최종 계측 APK 재빌드 성공. 최종 `:app:lintDebug --offline --no-daemon` BUILD SUCCESSFUL(39초), 오류 0·경고 8·정보 6. Node 실행기 `node --check`와 `git diff --check` 통과. 전체 단위·B12 서버·실제 Kakao·물리 기기·실서버 설정 저장/자동배치/공개·Figma 픽셀 대조·독립 리뷰는 이번에 실행하지 않았다.
+- 인계: 같은 `C:\Users\jjang\IdeaProjects\NurseFlow`, `codex/cross-client-e2e`에 미커밋 상태로 남긴다. 사용자 DB와 B12 파일을 보존했다. 커밋·푸시·PR·배포 없음. 제품 코드·API·DB·환경변수 변경 없음. 롤백은 이번 추가 검사/도구/기록 복원이다. 이번 녹화 프로세스·전용 읽기 전용 에뮬레이터를 정리하고, 초대 시연의 녹화 키 보완과 실제 InvitationApi 회귀 검사가 후속이다.
+
+## B12 교차 클라이언트 E2E 구현·실행 (2026-12-05, Codex)
+
+- 같은 공유 worktree에서 `dev` `9b43d373`을 기준으로 `codex/cross-client-e2e`를 만들었다. `scripts/e2e/b12-cross-client.mjs` 한 명령이 가상 OIDC·별도 메모리 H2의 실제 Spring을 시작하고 관리자 생성·초대 가입·팀/경력/선임 설정·수요 입력·서버 자동배치·검토·명시 확인·확정·웹/Android 공개 조회를 연결한다. 사용자 `nurseflow.mv.db`·`nurseflow.trace.db`는 보존했다.
+- 완전 충원(2027-01-09 Day 2칸: 2배정·0미충원·COMPLETED)과 미충원(2027-02-09 Day 3칸: 2배정·1미충원·PARTIAL)을 확인했다. 각 공개 revision은 4다. 확인 없는 확정 422, 서버 필수 규칙 위반 0건, 확인 목록 제출, 멱등 재공개 결과 일치, 확인 기록, 간호사 초안 접근 403·외부 계정 공개표 404를 검증했다. 하루에 수요를 둔 작은 fixture이며 월 전체 성능·공정성 검증이 아니다.
+- 최종 통합 명령 종료 코드 0. 웹 실제 API/Store/React 실연동 Vitest 1개 통과, Chromium의 실제 가상 OIDC 웹 쿠키 로그인·본인/병동 표·버전 표시 통과. Android Pixel_10 `emulator-18082`에서 실제 세션 refresh·Retrofit·ViewModel·Compose 공개표 2개 통과(14.807초, 실패·오류·건너뜀 0). 두 클라이언트의 월·ward·revision·배정 날짜/코드/시작/종료를 같은 서버 기준값과 대조했고 Android 미충원 `빈 칸 1`의 표시를 확인했다. 가상 화면 캡처 8개와 허용한 집계 필드만 포함한 결과 JSON을 `docs/verification/b12/`에 남겼다.
+- 별도 검사: 최신 backend `bootJar --offline --no-daemon` 성공. Android 단위 XML 376개 중 372통과·기존 opt-in 4건너뜀·실패/오류 0. 웹 TypeScript 검사 및 새 B12 파일 ESLint 통과, 두 Node 실행기 `node --check`·`git diff --check` 통과. Android Lint 성공 결과와 최종 검증 범위는 [B12 검증 기록](b12-verification-2026-12-05.md)을 따른다. 서버/웹 전체 단위 검사는 이번 테스트 전용 변경에서 재실행하지 않았다.
+- 중간 실행: Android 선택자가 예전 `내 근무표` 문구를 기다려 2개가 시간 초과해 `내 근무`로 정정했다. Chromium은 전역 Playwright가 없어 웹 개발 의존성(1.65.2)·lockfile로 고정했고, 버전 기록에서 복귀한 뒤 병동 보기로 이동하도록 검사 경로를 고쳤다. 이후 화면 검사 2개는 통과했지만 Gradle의 앱 제거 후 캡처 pull이 실패해, 검사 중 로컬 수집기에 PNG를 전송하도록 바꿨다. 최종 실행은 화면 검사·캡처 수집을 모두 통과했다.
+- API·DB·환경변수·제품 코드 변경 없음. 변경은 B12 실행기·웹/기기 테스트·Playwright 개발 의존성·검증 문서다. 실제 Kakao·물리 기기·운영 DB·전체 앱 탭 이동·관리자 쓰기 화면 전체 클릭·운영 배포·GitHub CI·독립 재리뷰는 미실행이다. 쓰기는 실제 API로, 두 공개 조회는 실제 클라이언트 화면으로 검증했다. 롤백은 이번 테스트/도구/문서·개발 의존성 변경 복원이다.
+- 공유 인계: 같은 `C:\Users\jjang\IdeaProjects\NurseFlow`, `codex/cross-client-e2e`에 미커밋 상태로 남긴다. 커밋·푸시·PR 생성/병합·배포는 하지 않았다. 이번 실행의 Java·OIDC·Vite·adb reverse와 읽기 전용 에뮬레이터는 종료했다. 기능 단위 후속 리뷰·게시가 필요하면 이 브랜치에서 이어간다.
+
 ## PR #123·#124 순차 스쿼시 병합 재개 (2026-12-05, Codex)
 
 - 사용자 재개 지시로 #125를 제외한 남은 #123·#124를 순서대로 검증하고 dev에 스쿼시 병합한다. 앞선 #122 중지 지시는 이번 재개 요청으로 종료됐다. #122는 35fc5cd4로 병합됐고 해당 dev CI도 성공했다.

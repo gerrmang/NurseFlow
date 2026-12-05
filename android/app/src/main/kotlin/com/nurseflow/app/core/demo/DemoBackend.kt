@@ -56,7 +56,12 @@ class DemoBackend(private val loadRecording: () -> String) {
         world?.handle(role, method, path, query, input)?.let { return it }
         if (method != "GET") return DemoReply(409, error("DEMO_READ_ONLY", "시연 모드에서는 이 변경을 저장하지 않아요."))
         val key = if (query.isEmpty()) path else path + "?" + query.entries.joinToString("&") { "${it.key}=${it.value}" }
-        val hit = recording.roles[role]?.responses?.get(key) ?: return DemoReply(404, error("DEMO_NOT_RECORDED", "시연 자료에 없는 화면이에요."))
+        val responses = recording.roles[role]?.responses.orEmpty()
+        // Retrofit sends the staff endpoint's false default explicitly; the recording omits that default.
+        // Prefer an exact recording and only alias this endpoint's single known default, never other filters.
+        val hit = responses[key] ?: responses[path]?.takeIf {
+            path.matches(Regex("/wards/[^/]+/staff")) && query == mapOf("includeInactive" to "false")
+        } ?: return DemoReply(404, error("DEMO_NOT_RECORDED", "시연 자료에 없는 화면이에요."))
         return DemoReply(hit.status, withRecordedRests(path, hit.body), hit.etag)
     }
 

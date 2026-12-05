@@ -19,6 +19,18 @@ class DemoBackendTest {
     private fun JsonElement?.obj() = this!!.jsonObject
     private fun wardId() = call("GET", "/wards", admin).body.obj()["items"]!!.jsonArray[0].jsonObject["wardId"]!!.jsonPrimitive.content
 
+    @Test fun `only the staff false default aliases an omitted query`() {
+        val path = "/wards/${wardId()}/staff"
+        val active = call("GET", path, admin)
+        val explicit = call("GET", "$path?includeInactive=false", admin)
+        assertEquals(200, explicit.status)
+        assertEquals(active.body, explicit.body)
+        assertEquals(200, call("GET", "$path?includeInactive=true", admin).status)
+        assertEquals(404, call("GET", "$path?includeInactive=false&unrecorded=1", admin).status)
+        assertEquals(404, call("GET", "$path?includeInactive=invalid", admin).status)
+        assertEquals(404, call("GET", "/wards?includeInactive=false", admin).status)
+    }
+
     @Test fun `demo buttons sign in the fixed roles and other tokens are refused`() {
         val session = call("POST", "/auth/kakao/session", null, """{"idToken":"demo-admin","nonce":"demo"}""")
         assertEquals(200, session.status)
