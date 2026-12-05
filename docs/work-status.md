@@ -5,6 +5,9 @@
 - 사용자 재개 지시로 #125를 제외한 남은 #123·#124를 순서대로 검증하고 dev에 스쿼시 병합한다. 앞선 #122 중지 지시는 이번 재개 요청으로 종료됐다. #122는 35fc5cd4로 병합됐고 해당 dev CI도 성공했다.
 - #123에 최신 dev를 통합하면서 DraftRosterApi·DraftReviewViewModel·회귀 테스트·작업 현황의 충돌을 해결했다. 그리드 편집과 OF 일괄 채우기, 실제 팀 조회, clearRestDay/unassignSlotIds 요청, 양쪽 회귀를 모두 보존했다. 독립 정적 재리뷰에서 추가 제품 결함 없음. 충돌 해결 파일은 스테이징 완료했다.
 - 통합 검증을 완료하고 CI 통과 후 병합한다. 기기·실서버 시연은 이번 통합에서 실행하지 않는다. 기존 DB 2개는 보존하고 API 필수 규칙은 서버가 계속 검증한다. #125의 브랜치·커밋은 변경하지 않는다.
+- #123은 통합 커밋 396fc3d2의 원격 CI와 Vercel 검사 모두 성공 후 b64b824d로 스쿼시 병합했다. #124에 이 dev를 통합했고 제품 코드는 자동 병합됐다. 작업 현황 충돌은 양쪽 기록을 보존했다.
+- #124 재리뷰에서 시연 모드 지원 허용의 배치 규칙 연결 누락(P3)을 추가 확인해 수정했다. ACTIVE·간호사·대상 팀·포함 날짜 범위·근무 유형을 공통 validate에 연결했고 후보/직접 배정/자동배치/기존 배정 진단이 같은 규칙을 사용한다. 확정 희망 오프 등 다른 하드 룰은 그대로 유지한다. API 생성·철회 전후와 날짜 경계·자동배치·확정 OFF 보호 회귀를 추가했다. 수정 독립 정적 재리뷰에서 추가 결함 없음.
+- #124 최종 Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공(417건 중 413통과·4건너뜀·실패/오류0). `git diff --check` 통과. 서버/웹은 #123 병합 후 dev CI 성공 결과와 통합 후 원격 CI로 확인하며 로컬에서 중복 실행하지 않았다. 기기·실서버 시연은 미실행. 실제 서버 API/DB/환경변수 변경 없음. 시연 지원 규칙과 Android 설정에 영향, 복구는 #124 스쿼시 커밋 revert다. 원격 검사 성공 후 병합하며 #125는 유지한다.
 - #123 통합 검증: backend `gradlew.bat test --no-daemon` 415건 중 410통과·5건너뜀·실패/오류0. Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공(406건 중 402통과·4건너뜀·실패/오류0). 웹 api:check·typecheck·lint 성공. `git diff --check` 통과. 요청 선택 필드 clearRestDay/unassignSlotIds는 서버 선배포가 필요하며 DB/환경변수 변경은 없다. 되돌리기는 해당 스쿼시 커밋 revert다.
 
 ## PR #123 리뷰 결함 2건 및 같은 패턴 수정 (2026-12-05, Codex)
@@ -47,6 +50,12 @@
 - 변경 계산에 기존 슬롯과 새 행의 합집합을 사용해 삭제되는 수요와 배정 해제 선택을 표시한다. 다음 달 기본값 저장은 template만 갱신하고 이번 달 편집 패널/version·날짜 예외·해제 선택을 보존한다. 실패 시 stale/uncertain으로 재전송을 막고 명시적 재조회를 요구한다.
 - 검증: `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 누락 조합 3경로·삭제 행 해제·기본값 저장 시 version/draft/plan 유지 회귀를 포함한다. 이후 성공 안내 문구만 편집 상태 유지로 정정했다. 독립 재리뷰에서 추가 결함 없음. 기기·실서버 동작 미실행. `git diff --check` 통과.
 - API/DB/환경변수 변경 없음. Android 수요 편집에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/android-daily-demand`에서 완료했으며 병합·배포 없음.
+
+## PR #124 리뷰 결함 수정 (2026-12-05, Codex)
+
+- 지원 허용 철회 응답을 서버의 `{ allowance, flaggedDraftCount }` 계약과 맞췄다. 데모·Fake 응답을 함께 수정하고 실제 DTO 역직렬화 회귀를 추가했다.
+- 검증: `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 독립 읽기 전용 재리뷰에서 추가 결함 없음. 실제 기기·실서버 동작은 미실행. `git diff --check` 통과.
+- 서버 API/DB/환경변수 변경 없음. Android·데모 응답 소비에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/android-rule-settings`에서 완료했으며 병합·배포 없음.
 
 
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)

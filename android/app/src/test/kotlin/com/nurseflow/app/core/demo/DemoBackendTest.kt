@@ -135,6 +135,51 @@ class DemoBackendTest {
         assertTrue(mine.any { it.jsonObject["requestId"]!!.jsonPrimitive.content == id })
     }
 
+    @Test fun `admin sets Night dedicated terms and team support allowances the demo then lists`() {
+        val ward = wardId()
+        val next = recording.nextMonth
+        val staff = call("GET", "/wards/$ward/staff", admin).body.obj()["items"]!!.jsonArray.map { it.jsonObject }
+        val nurseId = staff.first()["nurseId"]!!.jsonPrimitive.content
+        val term = call("POST", "/wards/$ward/night-dedicated-terms", admin, """{"nurseId":"$nurseId","startMonth":"$next","endMonth":"$next"}""")
+        assertEquals(200, term.status)
+        val termId = term.body.obj()["termId"]!!.jsonPrimitive.content
+        // Repeating the same period returns the same term; an overlapping one is refused.
+        assertEquals(termId, call("POST", "/wards/$ward/night-dedicated-terms", admin, """{"nurseId":"$nurseId","startMonth":"$next","endMonth":"$next"}""").body.obj()["termId"]!!.jsonPrimitive.content)
+        assertEquals("NIGHT_DEDICATED_TERM_OVERLAP", call("POST", "/wards/$ward/night-dedicated-terms", admin, """{"nurseId":"$nurseId","startMonth":"$next"}""").body.obj()["code"]!!.jsonPrimitive.content)
+        assertEquals(403, call("GET", "/wards/$ward/night-dedicated-terms?includeCancelled=false", nurse).status)
+        val before = java.time.YearMonth.parse(next).minusMonths(1).toString()
+        assertEquals("CANCELLED", call("POST", "/wards/$ward/night-dedicated-terms/$termId/end", admin, """{"lastMonth":"$before"}""").body.obj()["status"]!!.jsonPrimitive.content)
+        assertTrue(call("GET", "/wards/$ward/night-dedicated-terms?includeCancelled=false", admin).body.obj()["items"]!!.jsonArray.none { it.jsonObject["termId"]!!.jsonPrimitive.content == termId })
+        assertTrue(call("GET", "/wards/$ward/night-dedicated-terms?includeCancelled=true", admin).body.obj()["items"]!!.jsonArray.any { it.jsonObject["termId"]!!.jsonPrimitive.content == termId })
+
+        val teams = call("GET", "/wards/$ward/teams", admin).body.obj()["items"]!!.jsonArray.map { it.jsonObject["teamId"]!!.jsonPrimitive.content }
+        val homeTeam = staff.first()["team"]?.let { it as? JsonObject }?.get("teamId")?.jsonPrimitive?.content
+        assertEquals("INVALID_SUPPORT_ALLOWANCE", call("POST", "/wards/$ward/support-allowances", admin,
+            """{"nurseId":"$nurseId","teamId":"${homeTeam ?: "x"}","startDate":"$next-10","endDate":"$next-01","shiftTypeIds":[]}""").body.obj()["code"]!!.jsonPrimitive.content)
+        val other = teams.firstOrNull { it != homeTeam } ?: return
+        val rosterId = call("GET", "/wards/$ward/rosters?month=$next", admin).body.obj()["items"]!!.jsonArray[0].jsonObject["rosterId"]!!.jsonPrimitive.content
+        val target = call("GET", "/rosters/$rosterId", admin).body.obj()["slots"]!!.jsonArray.map { it.jsonObject }
+            .first { it["teamId"]?.jsonPrimitive?.content == other && it["date"]!!.jsonPrimitive.content <= "$next-10" }
+        fun crossTeamBlocked(): Boolean = call("POST", "/rosters/$rosterId/assignments/validate", admin,
+            """{"slotId":"${target["slotId"]!!.jsonPrimitive.content}","nurseId":"$nurseId"}""").body.obj()["hardViolations"]!!.jsonArray.any {
+                it.jsonObject["code"]!!.jsonPrimitive.content == "CROSS_TEAM_NOT_ALLOWED"
+            }
+        assertTrue(crossTeamBlocked())
+        val allowed = call("POST", "/wards/$ward/support-allowances", admin, """{"nurseId":"$nurseId","teamId":"$other","startDate":"$next-01","endDate":"$next-10","shiftTypeIds":[]}""")
+        assertEquals(200, allowed.status)
+        val id = allowed.body.obj()["allowanceId"]!!.jsonPrimitive.content
+        assertEquals(1, call("GET", "/wards/$ward/support-allowances", admin).body.obj()["items"]!!.jsonArray.size)
+        assertFalse(crossTeamBlocked())
+        val revoked = call("POST", "/wards/$ward/support-allowances/$id/revoke", admin).body!!
+        val response = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromJsonElement(
+            com.nurseflow.app.core.network.SupportAllowanceRevocation.serializer(), revoked)
+        assertEquals("REVOKED", response.allowance.status)
+        assertEquals(id, response.allowance.allowanceId)
+        assertEquals(0, response.flaggedDraftCount)
+        assertEquals(0, call("GET", "/wards/$ward/support-allowances", admin).body.obj()["items"]!!.jsonArray.size)
+        assertTrue(crossTeamBlocked())
+    }
+
     @Test fun `writes the demo cannot keep are refused and unknown reads are not invented`() {
         val ward = wardId()
         assertEquals("DEMO_READ_ONLY", call("POST", "/wards/$ward/teams", admin, """{"name":"x","sortOrder":9}""").body.obj()["code"]!!.jsonPrimitive.content)
