@@ -41,12 +41,12 @@ class RuleSettingsScreenUiTest {
     @Test fun consecutiveLimitIsSavedAfterConfirmationAndSummaryFollows() {
         rule.setContent { NurseFlowTheme { RuleSettingsScreen("가상 병동", model, {}, {}) } }
         rule.waitUntil(5_000) { model.state.value.editable }
-        rule.onNodeWithText("연속근무 최대 5일", substring = true).assertExists()
+        rule.onNodeWithContentDescription("연속근무 최대 5일").assertExists()
         rule.onNodeWithTag("limit").performTextReplacement("6")
         rule.onNodeWithTag("limit-save").performScrollTo().performClick()
         rule.onNodeWithText("확인").performClick()
         rule.waitUntil(5_000) { limit == 6 && model.state.value.editable }
-        rule.onNodeWithText("연속근무 최대 6일", substring = true).assertExists()
+        rule.onNodeWithContentDescription("연속근무 최대 6일").assertExists()
         assertFalse(model.state.value.limitDirty)
     }
 }

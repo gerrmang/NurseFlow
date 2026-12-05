@@ -6,12 +6,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -330,4 +336,211 @@ fun NfIconButton(icon: ImageVector, description: String, onClick: () -> Unit, mo
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { NfIcon(icon, if (enabled) C.secondary else C.borderStrong, 20.dp) }
+}
+
+/** Title and optional caption at the top of a section card, with an optional trailing badge or action. */
+@Composable
+fun NfCardHeader(title: String, caption: String? = null, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = C.text, modifier = Modifier.weight(1f).semantics { heading() })
+            trailing?.invoke()
+        }
+        if (caption != null) Text(caption, style = MaterialTheme.typography.bodySmall, color = C.secondary)
+    }
+}
+
+/**
+ * Numbered steps of a flow: done steps show a check, the current one is filled and labelled in brand colour.
+ * [current] past the last index means every step is done.
+ */
+@Composable
+fun NfStepBar(steps: List<String>, current: Int, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        steps.forEachIndexed { i, label ->
+            val done = i < current
+            val now = i == current
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).height(2.dp).background(if (i == 0) Color.Transparent else if (i <= current) C.brand else C.border))
+                    Box(
+                        Modifier.size(24.dp).clip(CircleShape)
+                            .background(when { done -> C.brand; now -> C.brand; else -> C.surface })
+                            .border(if (done || now) 0.dp else 1.5.dp, if (done || now) Color.Transparent else C.borderStrong, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (done) NfIcon(NfIcons.check, Color.White, 14.dp)
+                        else Text("${i + 1}", color = if (now) Color.White else C.muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.weight(1f).height(2.dp).background(if (i == steps.lastIndex) Color.Transparent else if (i < current) C.brand else C.border))
+                }
+                Text(label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (now) FontWeight.Bold else FontWeight.Medium,
+                    color = when { now -> C.brandDeep; done -> C.text; else -> C.muted })
+            }
+        }
+    }
+}
+
+/** One summary number with its label (필요·배치·빈 칸): a tinted tile so the figure reads first. */
+@Composable
+fun NfMetric(label: String, value: String, modifier: Modifier = Modifier, tone: Tone = Tone.Muted, unit: String? = null) {
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).background(if (tone == Tone.Muted) C.subtle else tone.bg)
+            .semantics(mergeDescendants = true) { contentDescription = "$label $value${unit.orEmpty()}" }
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (tone == Tone.Muted) C.secondary else tone.fg, maxLines = 1)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, color = if (tone == Tone.Muted) C.text else tone.fg, maxLines = 1)
+            if (unit != null) Text(unit, style = MaterialTheme.typography.labelMedium, color = C.secondary, modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
+        }
+    }
+}
+
+/** Metrics side by side in equal widths. */
+@Composable
+fun NfMetricRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+/**
+ * A count with − and + around an editable number, for headcounts. Typing replaces the value; [tag] goes on the text field
+ * so tests can still type into it.
+ */
+@Composable
+fun NfStepper(value: Int, onChange: (Int) -> Unit, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, tag: String? = null, max: Int = 999) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier.height(40.dp).clip(shape).background(if (enabled) C.surface else C.subtle).border(1.dp, C.borderStrong, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StepperButton("−", "$label 줄이기", enabled && value > 0) { onChange(value - 1) }
+        androidx.compose.foundation.text.BasicTextField(
+            value.toString(), { t -> (t.filter(Char::isDigit).take(3).toIntOrNull() ?: 0).coerceAtMost(max).let(onChange) },
+            enabled = enabled, singleLine = true,
+            textStyle = MaterialTheme.typography.titleSmall.copy(color = if (enabled) C.text else C.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            modifier = Modifier.width(36.dp).semantics { contentDescription = label }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        )
+        StepperButton("+", "$label 늘리기", enabled && value < max) { onChange(value + 1) }
+    }
+}
+
+@Composable
+private fun StepperButton(text: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (enabled) C.brand else C.borderStrong) }
+}
+
+/** Sideways-scrolling tabs for one level of navigation inside a page (settings sections). */
+@Composable
+fun NfTabs(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.subtle)
+            .horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEachIndexed { index, label ->
+            val on = index == selected
+            Box(
+                Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(9.dp))
+                    .background(if (on) C.surface else Color.Transparent)
+                    .then(if (on) Modifier.border(1.dp, C.border, RoundedCornerShape(9.dp)) else Modifier)
+                    .selectable(on, enabled = enabled, role = Role.Tab, onClick = { onSelect(index) })
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = MaterialTheme.typography.titleSmall, color = if (on) C.brandDeep else C.secondary, maxLines = 1) }
+        }
+    }
+}
+
+/** A dropdown that looks like a form field: small label above the chosen value and a down chevron. */
+@Composable
+fun NfSelectField(
+    label: String, value: String?, options: List<Pair<String, String>>, onPick: (String) -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true, placeholder: String = "선택해 주세요", tag: String? = null,
+) {
+    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    Box(modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(if (enabled) C.surface else C.subtle).border(1.dp, C.borderStrong, shape)
+                .clickable(enabled = enabled && options.isNotEmpty(), role = Role.Button) { expanded = true }
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = C.secondary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(value ?: placeholder, style = MaterialTheme.typography.bodyLarge, color = if (value == null) C.muted else if (enabled) C.text else C.muted,
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                NfIcon(NfIcons.down, C.secondary, 18.dp)
+            }
+        }
+        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            options.forEach { (id, title) -> DropdownMenuItem(text = { Text(title) }, onClick = { expanded = false; onPick(id) }) }
+        }
+    }
+}
+
+/** A setting turned on or off: label and help on the left, a switch on the right. */
+@Composable
+fun NfSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, help: String? = null, enabled: Boolean = true, tag: String? = null) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = if (enabled) C.text else C.muted)
+            if (help != null) Text(help, style = MaterialTheme.typography.bodySmall, color = C.secondary)
+        }
+        Switch(checked, null, enabled = enabled, modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
+            colors = SwitchDefaults.colors(checkedTrackColor = C.brand, checkedThumbColor = Color.White))
+    }
+}
+
+/**
+ * A tappable row inside a card: leading content (shift chip, avatar), a title with an optional subtitle, and trailing
+ * chips. Used for slots, problems and requests so every list reads the same.
+ */
+@Composable
+fun NfItemRow(
+    title: String, modifier: Modifier = Modifier, subtitle: String? = null, subtitleColor: Color = C.secondary,
+    selected: Boolean = false, onClick: (() -> Unit)? = null, enabled: Boolean = true, description: String? = null,
+    leading: (@Composable () -> Unit)? = null, trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(shape)
+            .background(if (selected) C.brandSoft else C.surface)
+            .border(1.dp, if (selected) C.brand else C.border, shape)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (description != null) Modifier.semantics(mergeDescendants = true) { contentDescription = description; this.selected = selected } else Modifier)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        leading?.invoke()
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = C.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        trailing?.invoke(this)
+    }
+}
+
+/** A small coloured square with a label, for calendar and grid legends. */
+@Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+fun NfLegend(items: List<Triple<String, Color, Color>>, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.layout.FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        items.forEach { (label, bg, border) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(bg).border(1.dp, border, RoundedCornerShape(3.dp)))
+                Text(label, style = MaterialTheme.typography.labelMedium, color = C.secondary)
+            }
+        }
+    }
 }
