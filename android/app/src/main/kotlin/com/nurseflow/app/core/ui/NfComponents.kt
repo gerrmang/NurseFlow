@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +61,11 @@ object NfIcons {
     val invite = line("invite", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M19 8v6M16 11h6")
     val clock = line("clock", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2")
     val check = line("check", "M5 12l4 4 10-10")
+    val up = line("up", "M6 15l6-6 6 6")
+    val down = line("down", "M6 9l6 6 6-6")
+    val plus = line("plus", "M12 5v14M5 12h14")
+    /** Vertical ellipsis drawn as three short round-capped strokes (overflow menu). */
+    val moreVert = line("moreVert", "M12 5v.5M12 12v.5M12 19v.5")
 }
 
 @Composable
@@ -256,4 +262,72 @@ fun NfPage(
             verticalArrangement = Arrangement.spacedBy(spacing), content = content,
         )
     }
+}
+
+/** Two or more equal segments in a soft track, the selected one raised (web .segmented). */
+@Composable
+fun NfSegmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.subtle).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEachIndexed { index, label ->
+            val on = index == selected
+            Box(
+                Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(9.dp))
+                    .background(if (on) C.surface else Color.Transparent)
+                    .then(if (on) Modifier.border(1.dp, C.border, RoundedCornerShape(9.dp)) else Modifier)
+                    .selectable(on, role = Role.Tab, onClick = { onSelect(index) }),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = MaterialTheme.typography.titleSmall, color = if (on) C.brandDeep else C.secondary, maxLines = 1) }
+        }
+    }
+}
+
+/** A label on the left and its value on the right, for read-only facts inside a card. */
+@Composable
+fun NfLabelValue(label: String, value: String, modifier: Modifier = Modifier, valueContent: (@Composable () -> Unit)? = null) {
+    Row(modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = C.secondary, modifier = Modifier.width(104.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            if (valueContent != null) valueContent()
+            else Text(value, style = MaterialTheme.typography.bodyLarge, color = C.text, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+    }
+}
+
+/** A short tinted note (info, warning) instead of loose body text. */
+@Composable
+fun NfNote(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.Info) {
+    Text(
+        text, modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tone.bg).padding(horizontal = 14.dp, vertical = 10.dp),
+        color = tone.fg, style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+/** A selectable pill for choosing one value among a few (team, rank, stage). */
+@Composable
+fun NfChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier.heightIn(min = 36.dp).clip(shape)
+            .background(if (selected) C.brandSoft else C.surface)
+            .border(1.dp, if (selected) C.brand else C.borderStrong, shape)
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = when { selected -> C.brandDeep; enabled -> C.text; else -> C.muted }, maxLines = 1)
+    }
+}
+
+/** Small round icon button (36dp visual, 44dp touch) with an accessibility label. */
+@Composable
+fun NfIconButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Box(
+        modifier.size(40.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { NfIcon(icon, if (enabled) C.secondary else C.borderStrong, 20.dp) }
 }
