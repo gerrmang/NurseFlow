@@ -1,5 +1,12 @@
 # 공유 작업 현황
 
+## PR #125 병합 전 전체 독립 리뷰 완료 (2026-12-05, Codex)
+
+- 사용자 요청에 따라 PR125 전체 변경을 새 독립 에이전트 `/root/review_pr125_full`이 읽기 전용 검토했다. 기준 dev `21e5d84b60496e46c4007bb98eb900debb4f379c`, 검토 HEAD `1bf9ae786b51c1974bb2003a4fe9a74c793c10cc`. 조치 가능한 P1~P3 결함을 발견하지 못했다.
+- CI·실행기/취소 하네스·Android 계측/회귀·DemoBackend 별칭·웹 실연동/의존성·문서/결과 JSON 및 관련 기존 runtime/API/runner를 대조했다. 프로세스/adb 소유·정리, 실패 판정, 토큰/가상 데이터, 회귀를 중점 확인했고 PNG2개도 확인했다. 리뷰어는 빌드·기기·동적 검사를 재실행하거나 MP4 전체를 재생하지 않았으며 GitHub 승인을 제출하지 않았다.
+- 검토한 코드 HEAD의 Backend tests·Android debug build·Web checks·Demo seed checks·Vercel·Preview Comments가 모두 성공임을 확인했다. 기존 아래 실제 B12·시연/전체 검증 결과를 재사용하며 이번 리뷰에서 동적 검사를 새로 실행했다고 기록하지 않는다.
+- 이번 추가는 리뷰 기록만이며 제품/테스트/API/DB/환경변수 변경 없음. 이 문서 커밋의 원격 검사와 최신 head를 확인한 뒤 사용자 지시대로 dev에 스쿼시 병합한다. 복구는 PR125 스쿼시 커밋 revert. 같은 공유 worktree와 codex/cross-client-e2e에서 이어가며 로컬 DB2개를 보존한다. 운영 배포는 하지 않는다.
+
 ## PR #125 B12 최신 dev 재검증 시작 (2026-12-05, Codex)
 
 - 사용자 요청으로 기존 codex/cross-client-e2e에서 최신 dev 21e5d84b(#119~#124 병합)을 통합했다. 제품 코드는 자동 병합됐고 작업 현황 충돌은 양쪽 기록을 보존했다. 기존 로컬 DB 2개는 보존한다. B12 완전 충원/미충원 실제 웹·Android 교차 검사와 시연을 다시 실행하고 결과를 갱신한다.
