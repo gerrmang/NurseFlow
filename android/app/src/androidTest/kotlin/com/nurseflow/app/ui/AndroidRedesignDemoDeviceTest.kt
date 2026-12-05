@@ -38,6 +38,10 @@ class AndroidRedesignDemoDeviceTest {
     private fun waitText(text: String) = rule.waitUntil(15_000) {
         rule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
     }
+    private fun waitCalendar(month: String) {
+        val prefix = "${YearMonth.parse(month).monthValue}월 1일"
+        rule.waitUntil(15_000) { rule.onAllNodesWithContentDescription(prefix, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
     private fun reveal(text: String, clickable: Boolean = false) {
         val match = if (clickable) hasText(text, substring = false) and hasClickAction() else hasText(text, substring = false)
         rule.waitUntil(15_000) {
@@ -120,6 +124,29 @@ class AndroidRedesignDemoDeviceTest {
                 click("근무 유형: 새 근무 유형")
                 click("D · 데이")
                 capture("07-schedule")
+                click("설정 항목: 근무 유형")
+                click("팀별 필요 인원")
+                rule.onNodeWithText("대상 월 (YYYY-MM)").performTextReplacement(recorded.nextMonth)
+                click("월 조회")
+                reveal("팀별 기본 인원")
+                rule.onNodeWithTag("demand-daily-0").performScrollTo().assertIsDisplayed()
+                capture("07b-team-demand")
+                back()
+                click("근무 규칙·Night")
+                rule.waitUntil(15_000) { rule.onAllNodesWithTag("rules-summary").fetchSemanticsNodes().isNotEmpty() }
+                val nextLimit = runBlocking {
+                    val demo = (instrumentation.targetContext.applicationContext as NurseFlowApplication).demoContainer
+                    val ward = demo.api.wards().items.single().wardId
+                    val before = requireNotNull(demo.ruleSettingsApi().consecutive(ward).body()).maxConsecutiveWorkDays
+                    if (before < 31) before + 1 else 30
+                }
+                rule.onNodeWithTag("limit").performScrollTo().performTextReplacement(nextLimit.toString())
+                androidx.test.espresso.Espresso.closeSoftKeyboard()
+                rule.onNodeWithTag("limit-save").performScrollTo().assertIsDisplayed().performClick()
+                click("확인")
+                reveal("· 연속근무 최대 ${nextLimit}일")
+                rule.onNodeWithTag("rules-summary").performScrollTo().assertIsDisplayed()
+                capture("07c-rules-saved")
                 back()
                 click("휴일·목표시간")
                 waitText("저장된 월 목표")
@@ -130,6 +157,11 @@ class AndroidRedesignDemoDeviceTest {
                 waitText("${monthLabel(recorded.nextMonth)} 근무표 검토")
                 waitText("근무 칸")
                 capture("09-draft-review")
+                click("간호사×날짜 표")
+                reveal("팀 전체")
+                rule.onAllNodesWithText(firstName, substring = false).onLast().performScrollTo().assertIsDisplayed()
+                capture("09a-roster-grid")
+                click("날짜별 보기")
                 rule.onNodeWithText("근무 칸", substring = false).performScrollTo()
                 capture("09b-draft-slots")
                 // Empty the supported January draft as fixture setup; February is intentionally not recorded in demo mode.
@@ -175,8 +207,10 @@ class AndroidRedesignDemoDeviceTest {
                 capture("12-nurse-home")
                 tab("ROSTER")
                 waitText("내 근무")
+                waitCalendar(recorded.thisMonth)
                 capture("13-personal-roster")
                 click("병동 전체")
+                waitCalendar(recorded.thisMonth)
                 capture("14-ward-roster")
                 tab("REQUESTS")
                 click("다음 달 ›")

@@ -240,6 +240,8 @@ button.roster-day:hover { background: var(--subtle); }
   .desktop-ward-grid .shift-chip { min-width: 18px; min-height: 20px; padding: 2px; font-size: 10px; border-radius: 4px; }
   .desktop-ward-grid thead button[aria-pressed='true'], .selected-column { background: var(--brand-soft); }
   .desktop-ward-grid .notice { padding: 12px; }
+  .desktop-ward-grid .team-row th { position: sticky; left: 0; background: var(--subtle, #f4f6f8); color: var(--text); font-weight: 700; font-size: 12px; text-align: left; padding: 6px 12px; }
+  .desktop-ward-grid .team-row-count { color: var(--muted, #667085); font-weight: 400; margin-left: 4px; }
 }
 @media (prefers-reduced-motion: no-preference) { button, a.button { transition: background-color .15s, border-color .15s; } }
 .roster-my-off { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }

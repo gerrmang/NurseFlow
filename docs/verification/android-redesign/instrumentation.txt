@@ -1,6 +1,6 @@
 
 com.nurseflow.app.ui.AndroidRedesignDemoDeviceTest:..
 
-Time: 44.262
+Time: 47.803
 
 OK (2 tests)

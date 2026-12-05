@@ -32,6 +32,9 @@ class ScheduleSettingsViewModelTest {
     private var pauseWrite = false
     private var captured: Any? = null
     private var draftWard = "w1"
+    private var templateRevision = 3
+    private val calendar = HolidayCalendar("2026-11", emptyList(), listOf(HolidayDay("2026-11-04", "PUBLIC_HOLIDAY", "가상 공휴일")), HolidaySource(false, null),
+        HolidayTarget("2026-11", 30, 9, 1, 0, 0, 10, 20, 480, 9600), 1)
     private fun roster() = ScheduleRoster("r1", draftWard, "2026-11", "DRAFT", revision, "Asia/Seoul", ScheduleStaffing(1, assigned, 1 - assigned, 0, 1), listOf(ScheduleSlot("slot", "2026-11-01", "s1", "D", if (assigned == 0) "UNFILLED" else "FILLED", "t1", true)))
     private fun <T> tagged(value: T) = Response.success(value, Headers.headersOf(*if (noTag) emptyArray() else arrayOf("ETag", "\"$revision\"")))
     private val api = Proxy.newProxyInstance(ScheduleSettingsApi::class.java.classLoader, arrayOf(ScheduleSettingsApi::class.java)) { _, method, args ->
@@ -43,6 +46,9 @@ class ScheduleSettingsViewModelTest {
                 "rosters" -> Response.success(Items(if (drafts) listOf(roster()) else emptyList()))
                 "roster" -> { rosterReads++; if (shiftedSnapshot && rosterReads % 2 == 0) revision++; tagged(roster()) }
                 "absences" -> Response.success(Items<ScheduleAbsence>(emptyList()))
+                "demandTemplate" -> Response.success(DemandTemplate(templateRevision, listOf(DemandRow("t1", "s1", 1))))
+                "demandPlan" -> Response.success(DemandPlan(emptyList(), emptyList()))
+                "holidays" -> Response.success(calendar)
                 "pattern" -> { if (patternFailure) throw ApiException(503, "UNAVAILABLE", "일시 오류"); Response.success(SchedulePattern(pattern)) }
                 "preview" -> Response.success(SchedulePreview(shift, 1, true, true, listOf(ScheduleAffectedDraft("2026-11", 1, 0)), 0))
                 else -> {
@@ -56,7 +62,9 @@ class ScheduleSettingsViewModelTest {
                         revision++
                         when (method.name) {
                             "createShift", "updateShift", "deactivateShift" -> tagged(shift)
-                            "createRoster", "requirements" -> { drafts = true; tagged(roster()) }
+                            "createRoster" -> { drafts = true; tagged(roster()) }
+                            "saveDemandPlan" -> tagged(roster())
+                            "saveDemandTemplate" -> { templateRevision++; Response.success(DemandTemplate(templateRevision, (captured as DemandTemplate).rows)) }
                             "savePattern" -> { pattern = (captured as SchedulePattern).workPattern; Response.success(SchedulePattern(pattern)) }
                             "createAbsence", "updateAbsence" -> { val i = captured as ScheduleAbsenceInput; tagged(ScheduleAbsence("a1", i.nurseId, i.kind, i.startsAt, i.endsAt)) }
                             "deleteAbsence" -> Response.success<Unit>(204, null)
@@ -149,12 +157,31 @@ class ScheduleSettingsViewModelTest {
         open(); pauseWrite = true; model.saveShift(null, input); valid = false
         model.deactivate(); gate!!.resumeWith(Result.success(tagged(shift))); assertNull(model.state.value.data)
     }
-    @Test fun assignedDraftCannotReplaceRequirements() {
-        assigned = 1; open(); model.replaceRequirements(emptyList()); assertEquals(0, writes)
+    @Test fun loadsDemandDefaultsAndWeekendHolidayDates() {
+        open(); val data = model.state.value.data!!
+        assertEquals(3, data.template!!.revision)
+        assertTrue("2026-11-01" in data.offDays); assertTrue("2026-11-04" in data.offDays); assertFalse("2026-11-02" in data.offDays)
     }
-    @Test fun replacesEntireDemandIncludingExplicitEmptyList() {
-        open(); model.replaceRequirements(emptyList()); assertEquals(ScheduleRequirements(emptyList()), captured)
-        assertEquals(1, writes); assertTrue(model.state.value.editable)
+    @Test fun appliesPlanWithReleasedSlotsAndRejectsOutOfRangeCounts() {
+        open()
+        model.applyPlan(DemandPlan(listOf(DemandRow("t1", "s1", 101)), emptyList()), emptyList()); assertEquals(0, writes)
+        val plan = DemandPlan(listOf(DemandRow("t1", "s1", 0, 1)), listOf(DemandOverride("2026-11-02", "t1", "s1", 2)))
+        model.applyPlan(plan, listOf("slot")); assertEquals(1, writes)
+        assertEquals(SaveDemandPlan(plan, listOf("slot")), captured); assertTrue(model.state.value.editable)
+    }
+    @Test fun savesNextMonthDefaultsWithLoadedRevision() {
+        open(); val version = model.state.value.version; val before = model.state.value.data!!
+        model.saveDefaults(listOf(DemandRow("t1", "s1", 2, 1)))
+        assertEquals(DemandTemplate(3, listOf(DemandRow("t1", "s1", 2, 1))), captured); assertEquals(4, model.state.value.data!!.template!!.revision)
+        assertEquals(version, model.state.value.version)
+        assertEquals(before.draft, model.state.value.data!!.draft)
+        assertEquals(before.plan, model.state.value.data!!.plan)
+        assertTrue(model.state.value.editable)
+    }
+    @Test fun assignmentsExistExplainsRelease() {
+        open(); failure = ApiException(409, "ASSIGNMENTS_EXIST", "x")
+        model.applyPlan(DemandPlan(listOf(DemandRow("t1", "s1", 0)), emptyList()), emptyList())
+        assertTrue(model.state.value.notice!!.contains("해제할 배치"))
     }
     @Test fun missingDraftCanBeExplicitlyCreatedAndReloaded() {
         drafts = false; open(); assertNull(model.state.value.data!!.draft)

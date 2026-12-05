@@ -10,6 +10,7 @@ interface DraftRosterApi {
     @GET("api/v1/rosters/{r}") suspend fun roster(@Path("r") roster: String): Response<DraftRoster>
     @GET("api/v1/wards/{w}/roster-eligibility") suspend fun eligibility(@Path("w") ward: String): DraftEligibility
     @GET("api/v1/wards/{w}/teams") suspend fun teams(@Path("w") ward: String): DraftTeams
+    @GET("api/v1/wards/{w}/staff?includeInactive=true") suspend fun staff(@Path("w") ward: String): Items<AdminStaff>
     @POST("api/v1/rosters/{r}/generation-jobs") suspend fun startGeneration(@Path("r") roster: String, @Header("If-Match") etag: String, @Header("Idempotency-Key") key: String, @Body body: StartGeneration): GenerationJobDto
     @GET("api/v1/generation-jobs/{j}") suspend fun job(@Path("j") job: String): GenerationJobDto
     @POST("api/v1/generation-jobs/{j}/cancel") suspend fun cancel(@Path("j") job: String, @Header("Idempotency-Key") key: String): GenerationJobDto
@@ -30,6 +31,15 @@ interface DraftRosterApi {
      */
     @POST("api/v1/wards/{w}/rosters") suspend fun createRoster(@Path("w") ward: String, @Header("Idempotency-Key") key: String, @Body body: CreateRosterInput): Response<DraftRoster>
     /** Drops a draft (revision drafts only from this app). The published roster stays in force, untouched. */
+    /** The draft's stated rest days (OF, SOF); the ETag is the roster revision. */
+    @GET("api/v1/rosters/{r}/rest-days") suspend fun restDays(@Path("r") roster: String): Response<DraftRestDays>
+    /** Replaces the list, atomically releasing explicitly named placements replaced by a rest day. Annual leave still blocks. */
+    @PUT("api/v1/rosters/{r}/rest-days") suspend fun saveRestDays(@Path("r") roster: String, @Header("If-Match") etag: String, @Body body: DraftRestDaysInput): Response<DraftRestDays>
+    /** Approved leave and half-days of the draft, shown as VY/반차 in the grid. Never carries a reason. */
+    @GET("api/v1/rosters/{r}/absences") suspend fun absences(@Path("r") roster: String): DraftAbsences
+
+    /** Puts OF on every undecided nurse-day of the draft (no shift, rest day or annual leave); answers the rest days. */
+    @POST("api/v1/rosters/{r}/rest-days/fill-off") suspend fun fillOff(@Path("r") roster: String, @Header("If-Match") etag: String): Response<DraftRestDays>
     @DELETE("api/v1/rosters/{r}") suspend fun discard(@Path("r") roster: String, @Header("If-Match") etag: String): Response<Unit>
     @POST("api/v1/rosters/{r}/confirm") suspend fun confirm(@Path("r") roster: String, @Header("If-Match") etag: String, @Header("Idempotency-Key") key: String, @Body body: ConfirmInput): Response<RosterSummaryDto>
 }
@@ -64,7 +74,8 @@ interface DraftRosterApi {
 val TERMINAL_JOB = setOf("COMPLETED", "PARTIAL", "TIMED_OUT", "CANCELLED", "FAILED")
 @Serializable data class ValidateAssignment(val slotId: String, val nurseId: String)
 @Serializable data class AssignmentValidationDto(val allowed: Boolean, val hardViolations: List<RuleDiagnosticDto>, val softWarnings: List<RuleDiagnosticDto>, val rosterRevision: Int)
-@Serializable data class AssignInput(val nurseId: String, val locked: Boolean)
+/** [moveFromSlotId]: the nurse's other slot that day, released in the same transaction (a refused move keeps it). */
+@Serializable data class AssignInput(val nurseId: String, val locked: Boolean, val moveFromSlotId: String? = null, val clearRestDay: Boolean = false)
 @Serializable data class ReadinessItemDto(val key: String, val status: String, val blocking: Boolean, val message: String, val missing: List<String> = emptyList())
 @Serializable data class SeniorCoverageDto(
     val teamId: String, val teamName: String, val shiftKind: String? = null, val requiredSeniorSlots: Int, val availableSeniors: Int,
@@ -114,6 +125,13 @@ suspend fun <T> draftCall(block: suspend () -> T): T = try {
 }
 
 /** Reads a tagged roster response; a missing or malformed ETag counts as an unreadable answer. */
+@Serializable data class DraftRestDay(val nurseId: String, val date: String, val kind: String, val suggested: Boolean = false)
+@Serializable data class DraftRestDays(val items: List<DraftRestDay>)
+@Serializable data class DraftRestInput(val nurseId: String, val date: String, val kind: String)
+@Serializable data class DraftRestDaysInput(val items: List<DraftRestInput>, val unassignSlotIds: List<String> = emptyList())
+@Serializable data class DraftAbsence(val absenceId: String, val nurseId: String, val kind: String, val startsAt: String, val endsAt: String)
+@Serializable data class DraftAbsences(val items: List<DraftAbsence>)
+
 fun <T> Response<T>.taggedBody(): Pair<T, String> {
     if (!isSuccessful) throw retrofit2.HttpException(this)
     val value = body() ?: throw DraftException(0, "INVALID_RESPONSE")

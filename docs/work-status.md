@@ -1,5 +1,15 @@
 # 공유 작업 현황
 
+## PR #125 B12 최신 dev 재검증 시작 (2026-12-05, Codex)
+
+- 사용자 요청으로 기존 codex/cross-client-e2e에서 최신 dev 21e5d84b(#119~#124 병합)을 통합했다. 제품 코드는 자동 병합됐고 작업 현황 충돌은 양쪽 기록을 보존했다. 기존 로컬 DB 2개는 보존한다. B12 완전 충원/미충원 실제 웹·Android 교차 검사와 시연을 다시 실행하고 결과를 갱신한다.
+- B12 전체 실행 종료0: 실제 Spring·가상 OIDC·메모리 H2에서 완전 충원2/2·미충원2/3, 웹 실연동1건, Chromium 양월 본인/병동/공개본v4, Android 기기2건(8.508초) 통과. 필수 규칙 위반0·명시 확인 없는 확정 거부·멱등 공개·권한 격리도 통과했다. 결과 JSON과 양쪽 PNG를 갱신했다.
+- MainActivity 시연을 최신 수요 표·규칙 저장·그리드로 확장했다. 첫 확장 실행은 규칙 저장 버튼이 키보드에 가려져 확인창 대기 실패(1통과1실패)였고, 키보드 닫기·실제 표시 버튼 클릭으로 보완했다. 달력 로딩 완료 대기와 요약/그리드 캡처 스크롤도 보강했다. 최종2건 통과(47.803초), PNG23개·6,060,638바이트 MP4·집계/계측 출력을 갱신하고 실패 캡처를 보존했다. 제품 코드는 추가 변경하지 않았다.
+- backend test·bootJar 성공(415건 중410통과·5건너뜀·실패/오류0; test는 캐시 재사용). Android 단위419건 중415통과·4건너뜀·실패/오류0, 앱/계측 APK/Lint 성공. 시연 테스트 수정 후 해당 APK/Lint·실제 시연 재검사 성공. 웹 api:check·typecheck·lint·build 및 전체 Vitest(--maxWorkers=2 --testTimeout=15000)755통과·8건너뜀·실패0. 청크 크기 경고 유지. Node 취소 하네스2건·구문·공백 검사 통과.
+- 독립 정적 재리뷰에서 추가 결함 없음. 리뷰어는 기기/전체 검사를 독립 실행하지 않았다. 실제 Kakao·물리 기기·운영 DB·실제 OS Ctrl+C 전체 흐름·Figma 픽셀 비교는 미실행이다. 추가 관리자 설정 시연은 앱 내부 가상 backend이며 실제 서버 B12와 구분한다. 증거 PNG를 열어 미충원1·최종 달력·그리드 표시를 확인했다.
+- API/DB/운영 환경변수 추가 변경 없음. 복구는 PR125의 시연 쿼리 별칭·실행기·테스트·개발 의존성·검증 기록 revert다. 실행한 서버/Vite/Chromium·adb reverse·읽기 전용 에뮬레이터를 정리했다. 같은 공유 worktree의 PR125 브랜치에서 기록·증거를 푸시하고 CI를 확인한다. PR 병합·운영 배포는 하지 않는다.
+
+
 ## B12·시연 초대 수정 PR #125 게시 (2026-12-05, Codex)
 
 - 사용자 요청에 따라 초대 시연 실패 수정·기기 재검증·독립 리뷰 및 지적 수정 재확인을 마친 코드 `6031fbc0f2b169512f0699447a2ca66ecdd97d41`을 `origin/codex/cross-client-e2e`에 푸시하고 [PR #125](https://github.com/gerrmang/NurseFlow/pull/125)를 일반 PR(`draft=false`), `codex/cross-client-e2e` → `dev`로 게시했다. GitHub 연결 도구의 생성은 403 권한 부족으로 실패해 인증된 `gh pr create --body-file`로 게시했다. 임시 본문 파일은 제거했다.
@@ -38,6 +48,64 @@
 - 중간 실행: Android 선택자가 예전 `내 근무표` 문구를 기다려 2개가 시간 초과해 `내 근무`로 정정했다. Chromium은 전역 Playwright가 없어 웹 개발 의존성(1.65.2)·lockfile로 고정했고, 버전 기록에서 복귀한 뒤 병동 보기로 이동하도록 검사 경로를 고쳤다. 이후 화면 검사 2개는 통과했지만 Gradle의 앱 제거 후 캡처 pull이 실패해, 검사 중 로컬 수집기에 PNG를 전송하도록 바꿨다. 최종 실행은 화면 검사·캡처 수집을 모두 통과했다.
 - API·DB·환경변수·제품 코드 변경 없음. 변경은 B12 실행기·웹/기기 테스트·Playwright 개발 의존성·검증 문서다. 실제 Kakao·물리 기기·운영 DB·전체 앱 탭 이동·관리자 쓰기 화면 전체 클릭·운영 배포·GitHub CI·독립 재리뷰는 미실행이다. 쓰기는 실제 API로, 두 공개 조회는 실제 클라이언트 화면으로 검증했다. 롤백은 이번 테스트/도구/문서·개발 의존성 변경 복원이다.
 - 공유 인계: 같은 `C:\Users\jjang\IdeaProjects\NurseFlow`, `codex/cross-client-e2e`에 미커밋 상태로 남긴다. 커밋·푸시·PR 생성/병합·배포는 하지 않았다. 이번 실행의 Java·OIDC·Vite·adb reverse와 읽기 전용 에뮬레이터는 종료했다. 기능 단위 후속 리뷰·게시가 필요하면 이 브랜치에서 이어간다.
+
+## PR #123·#124 순차 스쿼시 병합 재개 (2026-12-05, Codex)
+
+- 사용자 재개 지시로 #125를 제외한 남은 #123·#124를 순서대로 검증하고 dev에 스쿼시 병합한다. 앞선 #122 중지 지시는 이번 재개 요청으로 종료됐다. #122는 35fc5cd4로 병합됐고 해당 dev CI도 성공했다.
+- #123에 최신 dev를 통합하면서 DraftRosterApi·DraftReviewViewModel·회귀 테스트·작업 현황의 충돌을 해결했다. 그리드 편집과 OF 일괄 채우기, 실제 팀 조회, clearRestDay/unassignSlotIds 요청, 양쪽 회귀를 모두 보존했다. 독립 정적 재리뷰에서 추가 제품 결함 없음. 충돌 해결 파일은 스테이징 완료했다.
+- 통합 검증을 완료하고 CI 통과 후 병합한다. 기기·실서버 시연은 이번 통합에서 실행하지 않는다. 기존 DB 2개는 보존하고 API 필수 규칙은 서버가 계속 검증한다. #125의 브랜치·커밋은 변경하지 않는다.
+- #123은 통합 커밋 396fc3d2의 원격 CI와 Vercel 검사 모두 성공 후 b64b824d로 스쿼시 병합했다. #124에 이 dev를 통합했고 제품 코드는 자동 병합됐다. 작업 현황 충돌은 양쪽 기록을 보존했다.
+- #124 재리뷰에서 시연 모드 지원 허용의 배치 규칙 연결 누락(P3)을 추가 확인해 수정했다. ACTIVE·간호사·대상 팀·포함 날짜 범위·근무 유형을 공통 validate에 연결했고 후보/직접 배정/자동배치/기존 배정 진단이 같은 규칙을 사용한다. 확정 희망 오프 등 다른 하드 룰은 그대로 유지한다. API 생성·철회 전후와 날짜 경계·자동배치·확정 OFF 보호 회귀를 추가했다. 수정 독립 정적 재리뷰에서 추가 결함 없음.
+- #124 최종 Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공(417건 중 413통과·4건너뜀·실패/오류0). `git diff --check` 통과. 서버/웹은 #123 병합 후 dev CI 성공 결과와 통합 후 원격 CI로 확인하며 로컬에서 중복 실행하지 않았다. 기기·실서버 시연은 미실행. 실제 서버 API/DB/환경변수 변경 없음. 시연 지원 규칙과 Android 설정에 영향, 복구는 #124 스쿼시 커밋 revert다. 원격 검사 성공 후 병합하며 #125는 유지한다.
+- #123 통합 검증: backend `gradlew.bat test --no-daemon` 415건 중 410통과·5건너뜀·실패/오류0. Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공(406건 중 402통과·4건너뜀·실패/오류0). 웹 api:check·typecheck·lint 성공. `git diff --check` 통과. 요청 선택 필드 clearRestDay/unassignSlotIds는 서버 선배포가 필요하며 DB/환경변수 변경은 없다. 되돌리기는 해당 스쿼시 커밋 revert다.
+
+## PR #123 리뷰 결함 2건 및 같은 패턴 수정 (2026-12-05, Codex)
+
+- OF/SOF→근무는 additive `clearRestDay=false` 요청으로 명시한 해당 간호사·날짜의 휴무만 검증에서 제외한 뒤 배정 성공과 같은 서버 트랜잭션에서 삭제한다. 실패 시 휴무·배정·revision을 유지한다. 확정 희망 오프·승인 부재 등 서버 필수 규칙은 그대로 적용한다.
+- 근무→OFF도 같은 선행 변경 패턴이 있어 `unassignSlotIds=[]`를 휴무 전체 교체 요청에 추가했다. 같은 초안의 배정된 슬롯이고 새 휴무가 같은 간호사·날짜를 대체하는 경우만 허용하며 후속 충돌은 전체 rollback한다. 기존 권한·병동 잠금·ETag·배정 멱등 리플레이를 유지한다.
+- Android 팀 필터와 슬롯 선호는 실제 staff 팀을 사용한다. 무소속(null)과 미조회/누락을 구분하며 정보 없는 간호사 배정은 새로고침을 안내한다. DemoWorld·Fake·OpenAPI·생성 웹 타입도 갱신했다.
+- 검증: `backend/gradlew.bat test --no-daemon` 413건 중 408통과·5건너뜀·실패/오류0. `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공, 단위 테스트 392건 중 388통과·4건너뜀·실패/오류0. 웹 `npm run api:check`, `npm run typecheck`, `npm run lint` 성공. 이후 주석만 명시적 휴무 대체 계약에 맞췄다. `git diff --check` 통과.
+- 회귀: OF/SOF 배정 거절·성공·멱등 재시도, 확정 희망 오프 차단, OFF 전환과 잘못된 슬롯 ID 전체 거절·연차 충돌 시 rollback, 실제 소속팀·타팀 지원 이력·명시적 무소속·팀 정보 누락, Android 실패 시 선행 삭제/해제 없음. 독립 정적 재리뷰(`review_roster_mutations`)에서 추가 결함 없음. 기기·실서버 동작 미실행.
+- API 요청 선택 필드 2개 추가, DB/환경변수 변경 없음. 서버를 먼저 배포한 뒤 Android를 배포해야 새 원자적 전환을 사용할 수 있다. 복구는 Android 변경을 먼저 되돌리고 서버 수정 커밋을 revert한다. 같은 worktree의 `feat/android-roster-grid`에서 이어가며 병합·운영 배포는 하지 않는다.
+- 전체 요청 인계: #119 `6a98352e`, #120 `f4c174e3`, #122 `41b11d7c`, #124 `070c4de6`은 각 기존 PR 브랜치에 푸시하고 설명에 수정·검증을 반영했다. #120 전체 백엔드 검사는 411건 중 406통과·5건너뜀·실패/오류0이었다. #121은 확정 결함이 없어 변경하지 않았고 #125도 유지했다. 앞선 독립 리뷰 원본 기록은 `codex/review-open-prs`의 `31d04037`에 보존한다. 로컬 DB 2개는 수정/커밋 대상에서 제외한다.
+
+## PR #122 리뷰 결함 수정 (2026-12-05, Codex)
+
+- 웹·Android 공개표의 팀 그룹 식별을 teamId/null로 변경하고 표시 이름을 분리했다. 이름이 `팀 없음`인 실제 팀과 무소속이 별개 그룹으로 유지되며 웹 인원수·React key도 팀 ID 기준이다.
+- 검증: Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 웹 `npm run typecheck`, `npm run lint`, `npx vitest run src/pages/PublishedRosterPage.test.tsx`(31통과), `npm run build` 성공. 양쪽 이름 충돌 회귀를 추가했다. 웹 500KB 초과 청크 경고 유지. 독립 재리뷰에서 추가 결함 없음. 기기·실서버 미실행. `git diff --check` 통과.
+- API/DB/환경변수 변경 없음. 웹·Android 공개표 그룹 표시 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/ward-table-by-team`에서 완료했으며 병합·배포 없음.
+
+## PR 순차 병합 진행 (2026-12-05, Codex)
+
+- 당시 중지 지시: #122까지만 검증 후 병합하고 중지했다. 이후 #125 제외 재개 요청은 문서 최상단 기록을 따른다.
+- 사용자 요청으로 #125를 제외하고 #119~#124를 순서대로 dev에 스쿼시 병합한다. #119는 a48770df, #120은 06d235f7로 병합 완료했다. #119 병합 후 dev 검사와 #120 통합 CI는 성공했다.
+- #120에 최신 dev를 통합했다. 제품 코드는 자동 병합됐으며 docs/work-status.md의 두 PR 기록 충돌은 양쪽 모두 보존했다. 통합 후 원격 CI를 새로 확인한 뒤 병합한다. 기존 로컬 DB는 보존한다.
+- #121에 최신 dev를 통합했다. web/src/demo/demoWorld.test.ts의 같은 위치 테스트 추가 충돌을 양쪽 테스트 모두 보존해 해결했다. 통합 검증과 독립 재리뷰 결과를 확인한 뒤 병합한다. 기기·실서버 시연은 이번 통합에서 실행하지 않는다.
+- #121은 통합 회귀 10통과·독립 재리뷰 추가 결함 없음·원격 검사 모두 성공 후 8b89f47f로 스쿼시 병합했다. 그 커밋의 dev CI도 성공했다.
+- #122는 최신 dev 통합의 14개 충돌 파일에서 members와 leaveDays 응답·권한 필터·팀 ID 그룹·VY 표시·양쪽 데모/회귀를 함께 보존했다. OpenAPI 생성 타입을 재생성했고 팀별 표에 VY가 유지되는 회귀 단언을 추가했다. 독립 정적 재리뷰에서 추가 결함 없음.
+- #122 로컬 통합 검증: backend test 412건 중 407통과·5건너뜀·실패/오류0. Android 단위 테스트 397건 중 393통과·4건너뜀·실패/오류0 및 debug 앱/계측 테스트 APK 빌드 성공. 웹 typecheck·api:check·lint 성공. 빌드 동시 실행 중 데모 2건이 기본 5초 제한을 넘었으며, 빌드 종료 후 제한을 바꾸지 않은 단독 재실행에서 10건 모두 통과했다. 기기·실서버 시연은 미실행이다.
+- #122 웹 공개표 테스트도 31건 통과했다. 통합 커밋을 푸시해 CI를 새로 확인한 후 스쿼시 병합하고 중지한다. 통합은 기존 두 API 응답 필드의 공존이며 DB/환경변수 변경 없음. 복구는 #122 스쿼시 커밋 revert다. 같은 worktree와 feat/ward-table-by-team에서 인계하고 기존 로컬 DB 2개는 보존한다.
+
+
+## PR #120 리뷰 결함 수정 (2026-12-05, Codex)
+
+- 공개 달력의 승인 휴가 조회를 해당 roster와 다른 월의 활성 공개본으로 확장했다. 대상 월 날짜 제한·간호사/날짜 중복 제거·VY 우선·본인/관리자 권한 필터를 유지한다.
+- 검증: `backend/gradlew.bat test --no-daemon` 전체 성공. 9월→11월 장기 휴가, 종료일 경계, 반차 중복 시 VY 우선, 본인/관리자 표시와 동료 비노출 회귀를 추가했다. 독립 재리뷰에서 추가 결함 없음. 실서버·기기 미실행. `git diff --check` 통과.
+- API 응답 구조/DB/환경변수 변경 없음. 기존 응답의 휴가 내용 보정에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/own-leave-vy`에서 완료했으며 병합·배포 없음.
+
+## PR #119 리뷰 결함 3건 수정 (2026-12-05, Codex)
+
+- 저장된 계획·구형 슬롯·기본값의 기존 값과 날짜 예외를 보존하면서 현재 팀×활성 근무의 빠진 행을 0명으로 보충한다. 기본값 가져오기도 편집 가능한 행을 유지한다.
+- 변경 계산에 기존 슬롯과 새 행의 합집합을 사용해 삭제되는 수요와 배정 해제 선택을 표시한다. 다음 달 기본값 저장은 template만 갱신하고 이번 달 편집 패널/version·날짜 예외·해제 선택을 보존한다. 실패 시 stale/uncertain으로 재전송을 막고 명시적 재조회를 요구한다.
+- 검증: `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 누락 조합 3경로·삭제 행 해제·기본값 저장 시 version/draft/plan 유지 회귀를 포함한다. 이후 성공 안내 문구만 편집 상태 유지로 정정했다. 독립 재리뷰에서 추가 결함 없음. 기기·실서버 동작 미실행. `git diff --check` 통과.
+- API/DB/환경변수 변경 없음. Android 수요 편집에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/android-daily-demand`에서 완료했으며 병합·배포 없음.
+
+## PR #124 리뷰 결함 수정 (2026-12-05, Codex)
+
+- 지원 허용 철회 응답을 서버의 `{ allowance, flaggedDraftCount }` 계약과 맞췄다. 데모·Fake 응답을 함께 수정하고 실제 DTO 역직렬화 회귀를 추가했다.
+- 검증: `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공. 독립 읽기 전용 재리뷰에서 추가 결함 없음. 실제 기기·실서버 동작은 미실행. `git diff --check` 통과.
+- 서버 API/DB/환경변수 변경 없음. Android·데모 응답 소비에 영향. 복구는 수정 커밋 revert. 같은 worktree의 `feat/android-rule-settings`에서 완료했으며 병합·배포 없음.
+
 
 ## PR #104 코멘트 확인·수정 및 독립 재리뷰 (2026-12-03, Codex)
 

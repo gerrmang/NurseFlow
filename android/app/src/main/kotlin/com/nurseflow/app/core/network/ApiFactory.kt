@@ -125,6 +125,16 @@ object ApiFactory {
             .build().create(HolidaySettingsApi::class.java)
     }
 
+    fun ruleSettingsApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): RuleSettingsApi {
+        val identity = session.credentials?.identity
+        val bound = RequestSessionIdentity(identity?.userId, identity?.generation)
+        val client = nonRetryingClient(session, extra).build()
+        return Retrofit.Builder().baseUrl(baseUrl)
+            .callFactory { request -> client.newCall(request.newBuilder().tag(RequestSessionIdentity::class.java, bound).build()) }
+            .addConverterFactory(ApiJson.json.asConverterFactory("application/json".toMediaType()))
+            .build().create(RuleSettingsApi::class.java)
+    }
+
     fun draftRosterApi(baseUrl: String, session: SessionManager, extra: Interceptor? = null): DraftRosterApi {
         val identity = session.credentials?.identity
         val bound = RequestSessionIdentity(identity?.userId, identity?.generation)

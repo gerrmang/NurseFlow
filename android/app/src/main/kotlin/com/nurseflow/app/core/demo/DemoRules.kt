@@ -22,6 +22,10 @@ import java.time.YearMonth
 @Serializable data class DemoDiagnostic(val code: String, val severity: String, val message: String, val affectedDate: String? = null)
 @Serializable data class DemoRestDay(val nurseId: String, val date: String, val kind: String, val suggested: Boolean = false)
 @Serializable data class DemoAbsence(val absenceId: String, val nurseId: String, val kind: String, val startsAt: String, val endsAt: String)
+@Serializable data class DemoSupportAllowance(
+    val nurseId: String, val teamId: String, val startDate: String, val endDate: String,
+    val status: String, val shiftTypeIds: List<String> = emptyList(),
+)
 
 data class DemoNurse(
     val nurseId: String, val displayName: String, val teamId: String?, val teamIndex: Int, val senior: Boolean, val pattern: String,
@@ -44,6 +48,7 @@ class RuleContext(
     /** Dates of the draft month where a day the nurse does not work ends a run (demo simplification). */
     val openDays: Set<String>? = null,
     val absences: List<DemoAbsence> = emptyList(),
+    val supportAllowances: List<DemoSupportAllowance> = emptyList(),
 )
 
 fun addDays(date: String, n: Long): String = LocalDate.parse(date).plusDays(n).toString()
@@ -71,7 +76,10 @@ fun validate(ctx: RuleContext, slot: DemoSlot, nurseId: String, work: Map<String
     val date = slot.date
     if (nurse == null) return listOf(hard("NURSE_NOT_FOUND", "편성 대상 간호사가 아닙니다.", date))
     val out = mutableListOf<DemoDiagnostic>()
-    if (slot.teamId != null && slot.teamId != nurse.teamId) {
+    if (slot.teamId != null && slot.teamId != nurse.teamId && ctx.supportAllowances.none {
+        it.status == "ACTIVE" && it.nurseId == nurseId && it.teamId == slot.teamId && date >= it.startDate && date <= it.endDate &&
+            (it.shiftTypeIds.isEmpty() || slot.shiftTypeId in it.shiftTypeIds)
+    }) {
         out += hard("CROSS_TEAM_NOT_ALLOWED", "관리자가 허용한 팀 간 지원 범위 밖의 배치입니다.", date)
     }
     if (slot.seniorRequired && !nurse.senior) out += hard("SENIOR_REQUIRED", "선임 자격이 필요한 근무 칸입니다.", date)

@@ -22,7 +22,12 @@ enum class RosterMode { MINE, WARD }
 /** One own shift; [start] and [end] are the published instants, so "next" never relies on the date alone. */
 data class MineDay(val date: LocalDate, val shiftCode: String, val timeLabel: String, val start: Instant? = null, val end: Instant? = null)
 data class NextShift(val day: MineDay, val inProgress: Boolean)
-data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "", val seniorUnfilled: Int = 0)
+/**
+ * One shift of a day in the ward view. [names] follow the ward table's order (team, then the admin's order in it);
+ * [byTeam] splits them by team when the ward has more than one, so a nurse finds their team at a glance.
+ */
+data class WardShiftGroup(val timeLabel: String, val names: List<String>, val unfilled: Int, val code: String = "", val seniorUnfilled: Int = 0,
+    val byTeam: List<Pair<String, List<String>>> = emptyList())
 data class WardDay(val date: LocalDate, val groups: List<WardShiftGroup>)
 /** A nurse's stated rest day in the ward view: OF or SOF. */
 data class WardRest(val name: String, val kind: String)
@@ -31,9 +36,11 @@ sealed interface RosterContent {
     data object Loading : RosterContent
     /** Published roster exists; [days] may be empty when nothing is assigned to the user. */
     /** [rests] are the stated rest days (OF, SOF) by date; a date with neither a shift nor a rest day is unassigned. */
-    data class Mine(val days: List<MineDay>, val rests: Map<LocalDate, String> = emptyMap()) : RosterContent
+    /** [leaves] are the nurse's approved leave days as roster codes (VY, 반차). */
+    data class Mine(val days: List<MineDay>, val rests: Map<LocalDate, String> = emptyMap(), val leaves: Map<LocalDate, String> = emptyMap()) : RosterContent
     /** [rests] lists who has a stated OFF each date; OFF is not a slot, so it never counts toward unfilled slots. */
-    data class Ward(val days: List<WardDay>, val rests: Map<LocalDate, List<WardRest>> = emptyMap()) : RosterContent
+    /** [leaves] lists who is on approved leave each date (kind VY or 반차), as far as the server lets the viewer see. */
+    data class Ward(val days: List<WardDay>, val rests: Map<LocalDate, List<WardRest>> = emptyMap(), val leaves: Map<LocalDate, List<WardRest>> = emptyMap()) : RosterContent
     /** PUBLISHED_ROSTER_NOT_FOUND: nothing confirmed for the month yet. */
     data object NotPublished : RosterContent
     data object NurseIdentityRequired : RosterContent
@@ -203,28 +210,39 @@ internal fun PublishedPersonalCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
     return RosterContent.Mine(assignments.sortedBy { it.startsAt }.map {
         MineDay(LocalDate.parse(it.date), it.shiftType, timeRange(it.startsAt, it.endsAt, zone), Instant.parse(it.startsAt), Instant.parse(it.endsAt))
-    }, restDays.associate { LocalDate.parse(it.date) to it.kind })
+    }, restDays.associate { LocalDate.parse(it.date) to it.kind }, leaveDays.associate { LocalDate.parse(it.date) to leaveCode(it.kind) })
 }
+
+/** Approved absences as the roster shows them: annual leave is VY, a half-day is 반차. */
+fun leaveCode(kind: String): String = if (kind == "APPROVED_HALF_DAY") "반차" else "VY"
 
 /** Groups by date, then by shift type; the code comes from the published slot, never guessed from times. */
 internal fun PublishedWardCalendarDto.toContent(): RosterContent {
     val zone = ZoneId.of(timeZone)
+    val position = members.withIndex().associate { (i, m) -> m.nurseId to i }
+    val teamOf = members.associate { it.nurseId to it.teamId }
+    val teamNames = members.associate { it.teamId to (if (it.teamId == null) "팀 없음" else it.teamName ?: "팀") }
+    val grouped = teamOf.values.toSet().size > 1
+    fun order(list: List<AssignmentDto>) = list.sortedWith(compareBy<AssignmentDto> { position[it.nurseId] ?: Int.MAX_VALUE }.thenBy { it.displayName })
     val days = slots.groupBy { LocalDate.parse(it.date) }.toSortedMap().map { (date, daySlots) ->
         val groups = daySlots.groupBy { it.shiftTypeId }.values
             .sortedBy { Instant.parse(it.first().startAt) }
             .map { group ->
+                val people = order(group.mapNotNull { it.assignment })
                 WardShiftGroup(
                     timeRange(group.first().startAt, group.first().endAt, zone),
-                    group.mapNotNull { it.assignment?.displayName }.sorted(),
+                    people.map { it.displayName },
                     group.count { it.assignment == null },
                     group.first().shiftCode,
                     group.count { it.assignment == null && it.seniorRequired },
+                    if (grouped) people.groupBy { teamOf[it.nurseId] }.map { (team, list) -> (teamNames[team] ?: "팀 없음") to list.map { it.displayName } } else emptyList(),
                 )
             }
         WardDay(date, groups)
     }
     val rests = restDays.groupBy { LocalDate.parse(it.date) }.mapValues { (_, list) -> list.map { WardRest(it.displayName, it.kind) }.sortedBy { it.name } }
-    return RosterContent.Ward(days, rests)
+    val leaves = leaveDays.groupBy { LocalDate.parse(it.date) }.mapValues { (_, list) -> list.map { WardRest(it.displayName, leaveCode(it.kind)) }.sortedBy { it.name } }
+    return RosterContent.Ward(days, rests, leaves)
 }
 
 /**
@@ -264,10 +282,10 @@ fun shiftCounts(days: List<MineDay>): List<Pair<String, Int>> =
 const val UNASSIGNED_MARK = "–"
 
 /**
- * What the nurse's calendar shows for [date]: the day's shift codes, else the stated rest day (OF, SOF), else
+ * What the nurse's calendar shows for [date]: the day's shift codes and approved leave (VY, 반차), else the stated rest day (OF, SOF), else
  * [UNASSIGNED_MARK] once the month has anything decided. A day without a shift is never shown as OFF by itself.
  */
-fun mineDayCodes(days: List<MineDay>, rests: Map<LocalDate, String>, date: LocalDate): List<String> {
-    val shifts = days.filter { it.date == date }.map { it.shiftCode }.distinct()
-    return shifts.ifEmpty { listOfNotNull(rests[date] ?: UNASSIGNED_MARK.takeIf { days.isNotEmpty() || rests.isNotEmpty() }) }
+fun mineDayCodes(days: List<MineDay>, rests: Map<LocalDate, String>, date: LocalDate, leaves: Map<LocalDate, String> = emptyMap()): List<String> {
+    val shifts = days.filter { it.date == date }.map { it.shiftCode }.distinct() + listOfNotNull(leaves[date])
+    return shifts.ifEmpty { listOfNotNull(rests[date] ?: UNASSIGNED_MARK.takeIf { days.isNotEmpty() || rests.isNotEmpty() || leaves.isNotEmpty() }) }
 }

@@ -196,6 +196,15 @@ export class FakeDraftServer {
       const hard = this.blocked[nurseId] ?? []
       return json(200, { allowed: hard.length === 0, hardViolations: hard, softWarnings: [], rosterRevision: r.revision })
     }
+    if (path.endsWith('/rest-days/fill-off')) {
+      const s = stale(); if (s) return s
+      const [y, m] = r.month.split('-').map(Number)
+      const days = Array.from({ length: new Date(Date.UTC(y!, m!, 0)).getUTCDate() }, (_, i) => `${r.month}-${String(i + 1).padStart(2, '0')}`)
+      const added = NURSES.filter(n => n.eligible).flatMap(n => days.filter(d => !r.slots.some(x => x.date === d && x.assignment?.nurseId === n.nurseId) && !this.restDays.some(o => o.nurseId === n.nurseId && o.date === d))
+        .map(d => ({ nurseId: n.nurseId, date: d, kind: 'OF' as const, suggested: true })))
+      if (added.length) { this.restDays = [...this.restDays, ...added]; this.bump() }
+      return this.tagged(200, { items: this.restDays })
+    }
     if (path.endsWith('/rest-days')) {
       if (method === 'GET') return this.tagged(200, { items: this.restDays })
       const s = stale(); if (s) return s

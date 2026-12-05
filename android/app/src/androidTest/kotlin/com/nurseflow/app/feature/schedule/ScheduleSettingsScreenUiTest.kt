@@ -36,12 +36,15 @@ class ScheduleSettingsScreenUiTest {
             "roster" -> tagged(roster())
             "absences" -> Response.success(Items(listOf(ScheduleAbsence("a1", "n1", "APPROVED_HALF_DAY", originalStart, originalEnd))))
             "pattern" -> if (patternFail) Response.error<SchedulePattern>(503, "".toResponseBody()) else Response.success(SchedulePattern("GENERAL"))
+            "demandTemplate" -> Response.success(DemandTemplate(0, emptyList()))
+            "demandPlan" -> Response.success(DemandPlan(emptyList(), emptyList()))
+            "holidays" -> Response.success(HolidayCalendar("2026-11", emptyList(), emptyList(), HolidaySource(false, null), HolidayTarget("2026-11", 30, 9, 0, 0, 0, 9, 21, 480, 10080), 1))
             "preview" -> Response.success(SchedulePreview(shift, 1, true, true, listOf(ScheduleAffectedDraft("2026-11", 1, 0)), 0))
             else -> {
                 writes++; revision++; captured = args!!.dropLast(1).last()
                 when (method.name) {
                     "createShift", "updateShift" -> tagged(shift)
-                    "requirements" -> tagged(roster())
+                    "saveDemandPlan" -> tagged(roster())
                     "updateAbsence" -> { val i = captured as ScheduleAbsenceInput; tagged(ScheduleAbsence("a1", i.nurseId, i.kind, i.startsAt, i.endsAt)) }
                     else -> error("Unexpected ${method.name}")
                 }
@@ -68,14 +71,20 @@ class ScheduleSettingsScreenUiTest {
         rule.onNodeWithText("영향 확인 후 저장").performScrollTo().assertIsEnabled().performClick()
         rule.runOnIdle { assertEquals(1, writes); assertEquals(420, (captured as ScheduleShiftInput).targetCreditMinutes) }
     }
-    @Test fun clearingDemandRequiresCheckboxAndConfirmation() {
+    @Test fun dailyDemandShowsChangesAndAppliesAfterConfirmation() {
         show(); tab("팀별 필요 인원")
-        rule.onNodeWithText("수요 전체 교체", substring = false).performScrollTo().assertIsNotEnabled()
-        rule.onNode(isToggleable()).performScrollTo().performClick()
-        rule.onNodeWithText("수요 전체 교체", substring = false).performClick()
+        // The draft's one slot opens as a date exception on top of a usual count of 0.
+        rule.onNodeWithTag("demand-no-change").performScrollTo().assertExists()
+        rule.onNodeWithTag("demand-daily-0").performScrollTo().performTextReplacement("2")
+        rule.onNodeWithTag("demand-change-summary").performScrollTo().assertExists()
+        rule.onNodeWithText("확인하고 이번 달 적용").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(0, writes) }
-        rule.onNodeWithText("전체 교체 확인").performClick()
-        rule.runOnIdle { assertEquals(1, writes); assertTrue((captured as ScheduleRequirements).items.isEmpty()) }
+        rule.onNodeWithText("적용", substring = false).performClick()
+        rule.runOnIdle {
+            assertEquals(1, writes)
+            val saved = captured as SaveDemandPlan
+            assertEquals(2, saved.plan.rows.single().requiredCount); assertEquals(1, saved.plan.overrides.single().requiredCount)
+        }
     }
     @Test fun editingOnlyAbsenceKindPreservesOriginalNanoseconds() {
         show(); tab("승인 부재")
