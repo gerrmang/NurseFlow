@@ -247,6 +247,30 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `the published ward table lists nurses by team, then the admin's order in the team`() {
+        // Published before the ward has teams; the table follows the teams as they are now.
+        val draft = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), nurseId)
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val teamA = UUID.randomUUID(); val teamB = UUID.randomUUID()
+        jdbc.update("INSERT INTO ward_teams(team_id,ward_id,name,sort_order) VALUES(?,?,?,?)", teamA, wardId, "가상 A팀", 2)
+        jdbc.update("INSERT INTO ward_teams(team_id,ward_id,name,sort_order) VALUES(?,?,?,?)", teamB, wardId, "가상 B팀", 1)
+        val senior = UUID.randomUUID(); val other = UUID.randomUUID(); val loose = UUID.randomUUID(); val gone = UUID.randomUUID()
+        for ((id, name) in listOf(senior to "가 선임", other to "나 B팀", loose to "다 무소속", gone to "라 퇴사"))
+            jdbc.update("INSERT INTO nurses(nurse_id,ward_id,display_name,qualifications,active) VALUES(?,?,?,'[]',TRUE)", id, wardId, name)
+        jdbc.update("UPDATE nurses SET team_id=?, team_order=? WHERE nurse_id=?", teamA, 2, nurseId)
+        jdbc.update("UPDATE nurses SET team_id=?, team_order=? WHERE nurse_id=?", teamA, 1, senior)
+        jdbc.update("UPDATE nurses SET team_id=? WHERE nurse_id=?", teamB, other)
+        jdbc.update("UPDATE nurses SET active=FALSE WHERE nurse_id=?", gone)
+        val members = service.publishedWard(wardId, "2026-11", admin).members
+        // B팀 sorts first; inside A팀 the admin's order wins over the name; no team comes last; an inactive nurse with nothing published is left out.
+        assertEquals(listOf(other, senior, nurseId, loose), members.map { it.nurseId })
+        assertEquals(listOf("가상 B팀", "가상 A팀", "가상 A팀", null), members.map { it.teamName })
+        assertEquals(members, service.publishedWard(wardId, "2026-11", "test-nurse").members)
+        // The admin's editing grid lists staff in the same order.
+        assertEquals(listOf(other, senior, nurseId, loose, gone), eligibility.get(wardId, admin).items.map { it.nurseId })
+    }
+
+    @Test
     fun `confirm rechecks next-month day against newly published night`() {
         val october = newRoster("2026-10", LocalDate.parse("2026-10-31"), nightTypeId)
         val november = newRoster("2026-11", LocalDate.parse("2026-11-01"), dayTypeId)
@@ -364,6 +388,41 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val ward = service.publishedWard(wardId, "2026-11", admin)
         assertEquals(27, ward.restDays.count { it.nurseId == nurseId && it.kind == "OF" })
         assertTrue(ward.restDays.all { it.displayName.isNotBlank() })
+
+        // The leave day reads as VY, not as unassigned: to the nurse and the admin, but never to a colleague.
+        val leave = LocalDate.of(2026, 11, 10)
+        assertEquals(listOf(leave to "APPROVED_LEAVE"), mine.leaveDays.map { it.date to it.kind })
+        assertEquals(listOf(nurseId to leave), ward.leaveDays.map { it.nurseId to it.date })
+        assertEquals(listOf(leave), service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
+    }
+
+    @Test
+    fun `published calendars include long leave from another active published month and keep it private`() {
+        val september = newRoster("2026-09", LocalDate.parse("2026-09-15"), dayTypeId)
+        service.addAbsence(september.rosterId, tag(september), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-09-29T15:00:00Z"), Instant.parse("2026-11-02T15:00:00Z")), admin)
+        val saved = service.getRoster(september.rosterId, admin)
+        service.confirm(saved.rosterId, tag(saved), UUID.randomUUID(), acknowledgeAll(saved.rosterId), admin)
+        val november = newRoster("2026-11", LocalDate.parse("2026-11-15"), dayTypeId)
+        service.addAbsence(november.rosterId, tag(november), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_HALF_DAY", Instant.parse("2026-11-02T00:00:00Z"), Instant.parse("2026-11-02T04:00:00Z")), admin)
+        val current = service.getRoster(november.rosterId, admin)
+        service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+        val expected = listOf(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-02"))
+        val mine = service.publishedMine(wardId, "2026-11", "test-nurse").leaveDays
+        assertEquals(expected, mine.map { it.date })
+        assertTrue(mine.all { it.kind == "APPROVED_LEAVE" }) // full leave wins, duplicate dates collapse
+        val ward = service.publishedWard(wardId, "2026-11", admin).leaveDays
+        assertEquals(expected, ward.filter { it.nurseId == nurseId }.map { it.date })
+        assertEquals(expected, service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
     }
 
     @Test

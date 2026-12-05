@@ -1399,6 +1399,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/rosters/{rosterId}/rest-days/fill-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rosterId: components["parameters"]["RosterId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 초안의 빈 날을 OF로 채우기
+         * @description 활성 간호사마다 근무·휴식일(OF·SOF)·승인 연차가 모두 없는 날짜에 OF를 넣는다. 자동 배치가 하는 것과 같고,
+         *     OFF를 명시하기 전에 만든 근무표나 손으로 고친 초안을 위한 것이다. 기존 근무와 휴식일은 바꾸지 않는다.
+         *     넣은 OF는 제안(suggested)으로 표시돼 다음 자동 배치가 바꿀 수 있다. 채울 날이 없으면 revision을 유지한다.
+         *     공개된 달은 수정 초안을 만든 뒤 채우고 다시 확정한다.
+         */
+        post: operations["fillRosterOffDays"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/rosters/{rosterId}/absences": {
         parameters: {
             query?: never;
@@ -3149,6 +3174,33 @@ export interface components {
              *     근무도 휴식일도 없는 간호사·날짜는 미배정이며 OF로 추정하지 않는다.
              */
             restDays: components["schemas"]["PublishedRestDay"][];
+            /**
+             * @description 병동 전체 표의 간호사 줄 순서. 팀 순서(팀 없는 간호사는 마지막) → 팀 안 관리자 순서(선임순) → 이름 순.
+             *     이번 달 근무나 휴식일이 있는 간호사와 지금 배치 대상인 간호사를 모두 포함한다. 팀은 현재 설정을 따른다.
+             */
+            members?: components["schemas"]["PublishedMember"][];
+            /**
+             * @description 승인 휴가(VY)·반차가 걸친 날짜(병동 시간대). 병동 관리자에게는 모든 간호사의 것을, 간호사에게는 본인 것만 준다.
+             *     사유는 포함하지 않는다. 같은 날 VY와 반차가 겹치면 VY로 준다.
+             */
+            leaveDays?: components["schemas"]["PublishedLeaveDay"][];
+        };
+        PublishedMember: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: uuid */
+            teamId?: string | null;
+            teamName?: string | null;
+        };
+        PublishedLeaveDay: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "APPROVED_LEAVE" | "APPROVED_HALF_DAY";
         };
         PublishedRestDay: {
             /** Format: uuid */
@@ -3168,6 +3220,14 @@ export interface components {
             assignments: components["schemas"]["PersonalAssignment"][];
             /** @description 본인의 명시 휴식일(OF·SOF). 근무도 휴식일도 없는 날은 미배정이다. */
             restDays: components["schemas"]["PersonalRestDay"][];
+            /** @description 본인의 승인 휴가(VY)·반차가 걸친 날짜(병동 시간대). 사유는 포함하지 않는다. */
+            leaveDays?: components["schemas"]["PersonalLeaveDay"][];
+        };
+        PersonalLeaveDay: {
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "APPROVED_LEAVE" | "APPROVED_HALF_DAY";
         };
         PersonalRestDay: {
             /** Format: date */
@@ -6717,6 +6777,56 @@ export interface operations {
                 };
             };
             /** @description STALE_ROSTER_REVISION. 최신 초안을 조회한 뒤 다시 저장한다. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    fillRosterOffDays: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Strong ETag of the roster revision loaded by the client.
+                 * @example "roster-70c0e496-r12"
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                rosterId: components["parameters"]["RosterId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 채운 뒤의 휴식일 전체 목록과 근무표 revision ETag */
+            200: {
+                headers: {
+                    ETag: components["headers"]["RosterETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterRestDays"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description NOT_DRAFT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description STALE_ROSTER_REVISION. 최신 초안을 조회한 뒤 다시 실행한다. */
             412: {
                 headers: {
                     [name: string]: unknown;

@@ -289,6 +289,21 @@ class RosterService(
         return RosterRestDays(repo.restDays(rosterId), roster.revision + 1)
     }
 
+    /**
+     * For a draft made before rosters stated OFF (or edited by hand since): puts an OF on every active nurse's day that has
+     * no shift, rest day or annual leave, as automatic placement does. Existing rest days and shifts are kept. The OFs are
+     * marked suggested, so a later placement may replace them like any it put in itself.
+     */
+    @Transactional
+    fun fillOffRestDays(rosterId: UUID, ifMatch: String, subject: String): RosterRestDays {
+        val roster = lockedDraft(rosterId, ifMatch, subject)
+        val added = fillOff(roster, repo.slots(rosterId), repo.activeNurses(roster.wardId).map { it.id })
+        if (added.isEmpty()) return RosterRestDays(repo.restDays(rosterId), roster.revision)
+        repo.insertRestDays(rosterId, added)
+        repo.markDraftForRevalidation(rosterId)
+        return RosterRestDays(repo.restDays(rosterId), roster.revision + 1)
+    }
+
     @Transactional
     fun addAbsence(
         rosterId: UUID, ifMatch: String, idempotencyKey: UUID, input: ApprovedAbsenceInput, subject: String,
@@ -675,7 +690,7 @@ class RosterService(
         repo.insertRestDays(roster.id, sofSuggestions)
         val (offSuggestions, offDiagnostics) = suggestOff(roster, placedSlots, soft)
         repo.insertRestDays(roster.id, offSuggestions)
-        repo.insertRestDays(roster.id, fillOff(roster, placedSlots, soft))
+        repo.insertRestDays(roster.id, fillOff(roster, placedSlots, soft.nurses.map { it.id }))
         val finalSlots = placedSlots
         val finalContext = loadValidationContext(roster, finalSlots)
         val nurseCache = mutableMapOf<UUID, DbNurse?>()
@@ -720,7 +735,15 @@ class RosterService(
         val v = view(roster)
         val names = repo.nurseNames(wardId)
         val rests = repo.restDays(roster.id).map { PublishedRestDay(it.nurseId, names[it.nurseId] ?: "간호사", it.date, it.kind.name) }
-        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests)
+        // Other nurses' absences stay private to admins; a nurse sees only their own leave in the ward table.
+        val admin = "WARD_ADMIN" in repo.memberships(wardId, subject)
+        val viewer = if (admin) null else repo.findNurseIdBySubject(wardId, subject)
+        val leave = leaveDays(roster).filter { admin || (viewer != null && it.first == viewer) }
+            .map { (nurse, day) -> PublishedLeaveDay(nurse, names[nurse] ?: "간호사", day.first, day.second) }
+        val shown = v.slots.mapNotNull { it.assignment?.nurseId }.toSet() + rests.map { it.nurseId } + leave.map { it.nurseId }
+        val members = repo.calendarMembers(wardId).filter { it.rosterable || it.nurseId in shown }
+            .map { PublishedMember(it.nurseId, it.displayName, it.teamId, it.teamName) }
+        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests, members = members, leaveDays = leave)
     }
 
     @Transactional(readOnly = true)
@@ -734,7 +757,22 @@ class RosterService(
         val own = repo.slots(roster.id).filter { it.nurseId == nurseId }
             .map { PersonalAssignment(it.date, it.shiftCode, it.startsAt, it.endsAt) }
         val rests = repo.restDays(roster.id).filter { it.nurseId == nurseId }.map { PersonalRestDay(it.date, it.kind.name) }
-        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own, rests)
+        val leave = leaveDays(roster).filter { it.first == nurseId }.map { PersonalLeaveDay(it.second.first, it.second.second) }
+        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own, rests, leave)
+    }
+
+    /**
+     * The month's dates each approved absence covers in the ward's time zone, one per nurse and date. A date with both a
+     * VY and a half-day shows VY.
+     */
+    private fun leaveDays(roster: DbRoster): List<Pair<UUID, Pair<LocalDate, String>>> {
+        val month = YearMonth.parse(roster.month)
+        val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
+        val absences = repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month)
+        return absences.flatMap { a -> days.filter { dateOverlaps(it, roster.zone, a.startsAt, a.endsAt) }.map { Triple(a.nurseId, it, a.kind) } }
+            .groupBy { it.first to it.second }
+            .map { (key, list) -> key.first to (key.second to (if (list.any { it.third == ApprovedAbsenceKind.APPROVED_LEAVE.name }) ApprovedAbsenceKind.APPROVED_LEAVE.name else list.first().third)) }
+            .sortedWith(compareBy({ it.second.first }, { it.first.toString() }))
     }
 
     /** A17: every publication of the month, newest first. Any ward member; no draft and no content. */
@@ -1259,7 +1297,7 @@ class RosterService(
      * OF, so the roster states each nurse's day (D, E, N, OF, SOF) instead of leaving it blank. They are marked
      * suggested: the next run replaces them, and a manual assignment on that day removes it.
      */
-    private fun fillOff(roster: DbRoster, slots: List<DbSlot>, soft: SoftGoals): List<RosterRestDay> {
+    private fun fillOff(roster: DbRoster, slots: List<DbSlot>, nurseIds: List<UUID>): List<RosterRestDay> {
         val month = YearMonth.parse(roster.month)
         val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
         val working = slots.filter { it.nurseId != null }.map { it.nurseId!! to it.date }.toSet()
@@ -1267,11 +1305,11 @@ class RosterService(
         // Annual leave here or in a published neighbouring month running into this one cannot hold an OF.
         val leave = (repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month))
             .filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
-        return soft.nurses.sortedBy { it.id.toString() }.flatMap { nurse ->
+        return nurseIds.distinct().sortedBy { it.toString() }.flatMap { nurse ->
             days.filter { day ->
-                (nurse.id to day) !in working && (nurse.id to day) !in resting &&
-                    leave[nurse.id]?.none { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) } != false
-            }.map { RosterRestDay(nurse.id, it, RestDayKind.OF, suggested = true) }
+                (nurse to day) !in working && (nurse to day) !in resting &&
+                    leave[nurse]?.none { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) } != false
+            }.map { RosterRestDay(nurse, it, RestDayKind.OF, suggested = true) }
         }
     }
 

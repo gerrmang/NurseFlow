@@ -37,6 +37,9 @@ interface DraftRosterApi {
     @PUT("api/v1/rosters/{r}/rest-days") suspend fun saveRestDays(@Path("r") roster: String, @Header("If-Match") etag: String, @Body body: DraftRestDaysInput): Response<DraftRestDays>
     /** Approved leave and half-days of the draft, shown as VY/반차 in the grid. Never carries a reason. */
     @GET("api/v1/rosters/{r}/absences") suspend fun absences(@Path("r") roster: String): DraftAbsences
+
+    /** Puts OF on every undecided nurse-day of the draft (no shift, rest day or annual leave); answers the rest days. */
+    @POST("api/v1/rosters/{r}/rest-days/fill-off") suspend fun fillOff(@Path("r") roster: String, @Header("If-Match") etag: String): Response<DraftRestDays>
     @DELETE("api/v1/rosters/{r}") suspend fun discard(@Path("r") roster: String, @Header("If-Match") etag: String): Response<Unit>
     @POST("api/v1/rosters/{r}/confirm") suspend fun confirm(@Path("r") roster: String, @Header("If-Match") etag: String, @Header("Idempotency-Key") key: String, @Body body: ConfirmInput): Response<RosterSummaryDto>
 }

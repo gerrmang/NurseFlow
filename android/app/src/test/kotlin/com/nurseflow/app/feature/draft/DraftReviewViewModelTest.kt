@@ -147,6 +147,13 @@ private class FakeDraftApi(val month: String) : DraftRosterApi {
         return Response.success(DraftRestDays(rests.toList()), Headers.headersOf("ETag", etag()))
     }
     override suspend fun absences(roster: String) = DraftAbsences(absences)
+
+    var blankDays = 3
+    override suspend fun fillOff(roster: String, etag: String): Response<DraftRestDays> {
+        writes += Triple("fillOff", etag, null); stale(etag)
+        if (blankDays > 0) { blankDays = 0; revision++ }
+        return Response.success(DraftRestDays(emptyList()), Headers.headersOf("ETag", etag()))
+    }
     override suspend fun unassign(roster: String, slot: String, etag: String): Response<Unit> {
         writes += Triple("unassign", etag, null); stale(etag)
         val i = slots.indexOfFirst { it.slotId == slot }
@@ -403,6 +410,16 @@ class DraftReviewViewModelTest {
         assertNull(model.s.restDays); assertNotNull(model.s.roster)
         model.setOff("n-1", "${api.month}-01")
         assertTrue(api.writes.isEmpty())
+    }
+
+    @Test fun fillsUndecidedDaysWithOfAndSaysWhenNothingWasLeft() {
+        val (api, model) = setup()
+        model.fillOff()
+        assertEquals(listOf("fillOff" to "\"roster-r-1-r1\""), api.writes.map { it.first to it.second })
+        assertEquals("근무도 오프도 없던 날을 모두 OF로 채웠어요.", model.s.notice)
+        assertEquals("\"roster-r-1-r2\"", model.s.etag)
+        model.fillOff()
+        assertEquals("근무도 오프도 없는 날이 없어요.", model.s.notice)
     }
 
     @Test fun conflictReloadsSendsNothingAgainAndWaitsForAcknowledgement() {

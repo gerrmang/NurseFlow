@@ -176,6 +176,10 @@ fun DraftReviewScreen(wardName: String, model: DraftReviewViewModel, onBack: () 
                 else -> "남은 빈 칸을 확인하고 ${monthNumber}월 근무표를 공개해요."
             },
                 style = CaptionStyle, color = if (s.checkFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (placed) {
+                OutlinedButton(onClick = model::fillOff, enabled = !s.locked, modifier = Modifier.fillMaxWidth()) { Text("근무 없는 날 OF로 채우기") }
+                Text("오프를 따로 적지 않고 만든 근무표라면, 근무·오프·휴가가 없는 날을 한 번에 OF로 채워요. 이미 정한 근무와 오프는 그대로예요.", style = CaptionStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         } }
 
         // Two ways to edit: by date (calendar, slot by slot) or the whole month as a nurse × date grid like the web.
