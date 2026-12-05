@@ -78,7 +78,7 @@ class StaffAdminNavigationDeviceTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
                     rule.waitUntil(10_000) { rule.onAllNodesWithTag("tab-MEMBERS").fetchSemanticsNodes().isNotEmpty() }
                     rule.onNodeWithTag("tab-MEMBERS").performClick()
-                    rule.waitUntil(10_000) { rule.onAllNodesWithText("1. 가상 n1").fetchSemanticsNodes().isNotEmpty() }
+                    rule.waitUntil(10_000) { rule.onAllNodesWithTag("rank-n1").fetchSemanticsNodes().isNotEmpty() }
                     rule.onNodeWithContentDescription("가상 n1 아래로").performScrollTo().performClick()
                     rule.onNodeWithText("팀 추가").performScrollTo().performClick()
                     rule.onNodeWithText("팀 이름 (1~50자)").performTextInput("가상 새 팀")
@@ -86,7 +86,7 @@ class StaffAdminNavigationDeviceTest {
                     rule.waitUntil(10_000) { rule.onAllNodesWithText("가상 새 팀").fetchSemanticsNodes().isNotEmpty() }
                     rule.onNodeWithText("가상 새 팀").assertExists()
                     rule.onNodeWithText("취소", substring = false).performClick()
-                    rule.onNodeWithText("1. 가상 n2").performScrollTo().assertExists()
+                    rule.onNodeWithTag("rank-n2").performScrollTo().assertTextEquals("1")
                     assertEquals(0, writes)
                 }
             } finally { app.useContainer(previous) }

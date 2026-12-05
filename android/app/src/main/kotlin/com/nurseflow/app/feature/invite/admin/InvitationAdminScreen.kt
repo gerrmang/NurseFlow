@@ -9,7 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nurseflow.app.core.network.InvitationRoles
 import com.nurseflow.app.core.ui.NfError
+import com.nurseflow.app.feature.invite.InvitationStatus
 import com.nurseflow.app.feature.invite.formatInstant
 import com.nurseflow.app.feature.invite.roleLabel
 
@@ -46,45 +54,34 @@ fun InvitationAdminScreen(
 
     NfPage("초대 관리", onBack, caption = wardName, scroll = false,
         trailing = { TextButton(onClick = viewModel::reload, enabled = !state.loading) { Text("새로고침", color = NfC.brand) } }) {
-        NfPrimaryButton("새 초대 발급", { issuing = true }, Modifier.fillMaxWidth(), enabled = state.canIssue && !state.busy && !state.loading)
-        Text("초대 링크는 1회용이며 발급 후 24시간 동안 유효해요. 링크는 발급 직후에만 볼 수 있어요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
-        if (!state.canIssue) Text("이 빌드는 초대 링크 주소가 설정되지 않아 발급·재발급할 수 없어요. 기존 초대 조회·철회는 가능해요.")
+        NfCard(padding = 16.dp) {
+            NfPrimaryButton("새 초대 발급", { issuing = true }, Modifier.fillMaxWidth(), enabled = state.canIssue && !state.busy && !state.loading)
+            Text("1회용 링크 · 발급 후 24시간 유효 · 링크는 발급 직후에만 볼 수 있어요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
+            if (!state.canIssue) NfNote("이 빌드는 초대 링크 주소가 설정되지 않아 발급·재발급할 수 없어요. 기존 초대 조회·철회는 가능해요.", tone = Tone.Warning)
+        }
         state.notice?.let { notice ->
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(notice, Modifier.weight(1f))
-                    TextButton(onClick = viewModel::dismissNotice) { Text("확인") }
-                }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(NfC.infoSoft).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = NfC.info)
+                TextButton(onClick = viewModel::dismissNotice) { Text("확인", color = NfC.info) }
             }
         }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = NfC.brand, trackColor = NfC.brandSoft)
         when {
-            state.loading && state.rows.isEmpty() -> CircularProgressIndicator()
+            state.loading && state.rows.isEmpty() -> NfLoading()
             state.loadError != null -> {
                 NfError(state.loadError?.message)
-                Button(onClick = viewModel::reload) { Text("다시 시도") }
+                NfSecondaryButton("다시 시도", viewModel::reload, Modifier.fillMaxWidth())
             }
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                if (state.unlinked.isNotEmpty()) {
-                    item { Text("미가입 간호사", style = MaterialTheme.typography.titleMedium) }
-                    items(state.unlinked, key = { "nurse-${it.nurseId}" }) { nurse ->
-                        Text("${nurse.displayName} · ${nurse.latest?.label ?: "초대 없음"}")
-                    }
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (state.unlinked.isNotEmpty()) item(key = "unlinked") { UnlinkedSection(state.unlinked) }
+                item(key = "rows-title") {
+                    NfSectionTitle("초대 목록", Modifier.padding(top = 6.dp), trailing = { NfBadge("${state.rows.size}건", Tone.Muted) })
                 }
-                item { Text("초대 목록", style = MaterialTheme.typography.titleMedium) }
-                if (state.rows.isEmpty()) item { Text("발급한 초대가 없어요.") }
+                if (state.rows.isEmpty()) item(key = "rows-empty") { NfNote("발급한 초대가 없어요.", tone = Tone.Muted) }
                 items(state.rows, key = { it.invitation.invitationId }) { row ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("${row.status.label} · ${roleLabel(row.invitation.role)} ${row.shortId}", style = MaterialTheme.typography.titleSmall)
-                            Text(row.target)
-                            Text("발급 ${formatInstant(row.invitation.createdAt)} · 만료 ${formatInstant(row.invitation.expiresAt)}")
-                            if (row.status.manageable) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { confirm = Confirm.Reissue(row) }, enabled = state.canIssue && !state.busy) { Text("재발급") }
-                                OutlinedButton(onClick = { confirm = Confirm.Revoke(row) }, enabled = !state.busy) { Text("철회") }
-                            }
-                        }
-                    }
+                    InvitationCard(row, canIssue = state.canIssue, busy = state.busy,
+                        onReissue = { confirm = Confirm.Reissue(row) }, onRevoke = { confirm = Confirm.Revoke(row) })
                 }
             }
         }
@@ -133,6 +130,76 @@ fun InvitationAdminScreen(
             },
             confirmButton = { TextButton(onClick = viewModel::dismissLink) { Text("닫기") } },
         )
+    }
+}
+
+private fun statusTone(status: InvitationStatus) = when (status) {
+    InvitationStatus.PENDING -> Tone.Info
+    InvitationStatus.REDEEMED -> Tone.Success
+    InvitationStatus.EXPIRED -> Tone.Warning
+    InvitationStatus.REVOKED, InvitationStatus.UNKNOWN -> Tone.Muted
+}
+
+/** Active nurse records with no account yet; folded after a few rows so the invitation list stays in view. */
+@Composable
+private fun UnlinkedSection(unlinked: List<UnlinkedNurse>) {
+    val fold = 3
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val shown = if (expanded) unlinked else unlinked.take(fold)
+    NfCard(padding = 16.dp) {
+        NfSectionTitle("아직 가입하지 않은 간호사", trailing = { NfBadge("${unlinked.size}명", Tone.Warning) })
+        Text("등록됐지만 계정이 연결되지 않은 간호사예요. 새 초대를 발급할 때 연결할 수 있어요.", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
+        Column {
+            shown.forEachIndexed { index, nurse ->
+                if (index > 0) NfDivider()
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    NfAvatar(nurse.displayName, 32.dp)
+                    Text(nurse.displayName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = NfC.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val latest = nurse.latest
+                    NfBadge(latest?.label ?: "초대 없음", if (latest == null) Tone.Muted else statusTone(latest))
+                }
+            }
+        }
+        if (unlinked.size > fold) {
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (expanded) "접기" else "${unlinked.size - fold}명 더 보기", color = NfC.brand, style = MaterialTheme.typography.titleSmall)
+            }
+        }
+    }
+}
+
+/** One invitation: who it is for and its state on top, issue/expiry as secondary text, actions only when allowed. */
+@Composable
+private fun InvitationCard(row: InvitationRow, canIssue: Boolean, busy: Boolean, onReissue: () -> Unit, onRevoke: () -> Unit) {
+    val role = roleLabel(row.invitation.role)
+    NfCard(padding = 16.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(NfC.brandSoft), contentAlignment = Alignment.Center) {
+                NfIcon(NfIcons.invite, NfC.brand, 20.dp)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(row.target, style = MaterialTheme.typography.titleSmall, color = NfC.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("$role 초대 ${row.shortId}", style = MaterialTheme.typography.bodySmall, color = NfC.secondary)
+            }
+            NfBadge(row.status.label, statusTone(row.status))
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NfC.subtle).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("발급", style = MaterialTheme.typography.labelSmall, color = NfC.muted)
+                Text(formatInstant(row.invitation.createdAt), style = MaterialTheme.typography.bodyMedium, color = NfC.text)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("만료", style = MaterialTheme.typography.labelSmall, color = NfC.muted)
+                Text(formatInstant(row.invitation.expiresAt), style = MaterialTheme.typography.bodyMedium, color = NfC.text)
+            }
+        }
+        if (row.status.manageable) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onReissue, Modifier.weight(1f).heightIn(min = 40.dp), enabled = canIssue && !busy, shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, NfC.borderStrong), colors = ButtonDefaults.outlinedButtonColors(contentColor = NfC.text)) { Text("재발급", style = MaterialTheme.typography.titleSmall) }
+            OutlinedButton(onRevoke, Modifier.weight(1f).heightIn(min = 40.dp), enabled = !busy, shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, NfC.borderStrong), colors = ButtonDefaults.outlinedButtonColors(contentColor = NfC.danger)) { Text("철회", style = MaterialTheme.typography.titleSmall) }
+        }
     }
 }
 

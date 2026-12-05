@@ -51,7 +51,7 @@ class StaffAdminScreenUiTest {
         rule.onNodeWithContentDescription("가상 n1 아래로").performScrollTo().performClick()
         rule.onNodeWithText("가상 A팀 경력순 저장").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(listOf("n2", "n1", "n3"), saved) }
-        rule.onNodeWithText("1. 가상 n2").assertExists()
+        rule.onNodeWithTag("rank-n2").assertTextEquals("1")
     }
     @Test fun rosterTargetsIncludeUnlinkedStaffAndExplainExclusion() {
         show()
@@ -67,7 +67,7 @@ class StaffAdminScreenUiTest {
         rule.runOnIdle { assertEquals(listOf("n2", "n1", "n3"), saved) }
     }
     @Test fun lastAdminChangeRequiresConfirmationAndShowsServerRefusal() {
-        show(); rule.onNodeWithText("구성원", substring = false).performClick()
+        show(); rule.onNodeWithText("계정·권한").performClick()
         rule.onNodeWithText("관리자 해제").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(0, membershipWrites) }
         rule.onNodeWithText("변경", substring = false).performClick()
