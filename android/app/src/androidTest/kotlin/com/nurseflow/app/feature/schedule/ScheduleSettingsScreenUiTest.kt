@@ -58,12 +58,10 @@ class ScheduleSettingsScreenUiTest {
         rule.onNodeWithText("근무 설정").assertExists(); rule.onNodeWithText("가상 병동").assertExists()
     }
     private fun tab(name: String) {
-        rule.onNodeWithText("설정 항목: 근무 유형").performScrollTo().performClick()
-        rule.onNodeWithText(name, substring = false).performClick()
+        rule.onNode(hasText(name, substring = false) and isSelectable()).performClick()
     }
     @Test fun editingShiftRequiresPreviewBeforeSaving() {
         show()
-        rule.onNodeWithText("근무 유형: 새 근무 유형").performScrollTo().performClick()
         rule.onNodeWithText("D · 가상 Day").performClick()
         rule.onNodeWithText("월 목표 환산 시간 (분)").performScrollTo().performTextReplacement("420")
         rule.onNodeWithText("영향 확인 후 저장").performScrollTo().assertIsNotEnabled()
@@ -88,10 +86,9 @@ class ScheduleSettingsScreenUiTest {
     }
     @Test fun editingOnlyAbsenceKindPreservesOriginalNanoseconds() {
         show(); tab("승인 부재")
-        rule.onNodeWithText("승인 부재: 새 부재").performScrollTo().performClick()
-        rule.onNodeWithText("가상 간호사 · 2026-11-05T09:00 · 반차").performClick()
-        rule.onNodeWithText("구분: 승인 반차").performScrollTo().performClick()
-        rule.onNodeWithText("승인 VY", substring = false).performClick()
+        rule.onNodeWithText("가상 간호사 · 2026-11-05T09:00 · 반차").performScrollTo().performClick()
+        rule.onNode(hasText("승인 반차", substring = false) and isSelected()).assertExists()
+        rule.onNodeWithText("승인 VY", substring = false).performScrollTo().performClick()
         rule.onNodeWithText("승인 부재 저장").performScrollTo().performClick()
         rule.runOnIdle {
             val i = captured as ScheduleAbsenceInput
@@ -100,12 +97,13 @@ class ScheduleSettingsScreenUiTest {
     }
     @Test fun unknownPatternCannotBeSavedAsGeneral() {
         patternFail = true; show(); tab("근무 형태")
-        rule.onNodeWithText("간호사: 선택해 주세요").performScrollTo().performClick()
+        rule.onNodeWithText("선택해 주세요").performScrollTo().performClick()
         rule.onNodeWithText("가상 간호사", substring = false).performClick()
         rule.onNodeWithText("근무 형태 저장").assertDoesNotExist()
         rule.onNodeWithText("근무 형태 다시 조회").performScrollTo().assertIsEnabled()
         rule.runOnIdle { assertEquals(0, writes); patternFail = false }
         rule.onNodeWithText("근무 형태 다시 조회").performClick()
-        rule.onNodeWithText("현재 서버 값: 일반").assertExists()
+        rule.onNodeWithText("현재 서버 값").assertExists()
+        rule.onNode(hasText("일반", substring = false) and isSelected()).assertExists()
     }
 }
