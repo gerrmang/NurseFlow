@@ -103,5 +103,20 @@ class ConsecutiveWorkHttpTest : ApiTestBase() {
         val rejected = http.put(path, body(listOf(rest)), token, mapOf("If-Match" to approved.header("ETag")!!))
         assertEquals(409, rejected.status, rejected.body)
         assertEquals("REST_DAY_CONFLICT", rejected.code)
+
+        // 빈 날 OF 채우기: every day the nurse has nothing stated gets an OF; the approved leave day stays without one.
+        val fill = "$path/fill-off"
+        val current = mapOf("If-Match" to approved.header("ETag")!!)
+        assertEquals(403, http.post(fill, emptyMap<String, Any>(), memberToken, current).status)
+        assertEquals(412, http.post(fill, emptyMap<String, Any>(), token, tag).status)
+        val filled = http.post(fill, emptyMap<String, Any>(), token, current)
+        assertEquals(200, filled.status, filled.body)
+        val items = filled.json!!.get("items").toList()
+        assertEquals(29, items.size)
+        assertTrue(items.all { it.get("kind").asString() == "OF" && it.get("suggested").asBoolean() })
+        assertTrue(items.none { it.get("date").asString() == "2026-11-05" })
+        // Nothing left to fill: the roster revision does not move.
+        val again = http.post(fill, emptyMap<String, Any>(), token, mapOf("If-Match" to filled.header("ETag")!!))
+        assertEquals(filled.header("ETag"), again.header("ETag"))
     }
 }

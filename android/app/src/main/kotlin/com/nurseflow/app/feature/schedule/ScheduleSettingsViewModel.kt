@@ -15,6 +15,8 @@ data class ScheduleTagged<T>(val value: T, val etag: String)
 data class ScheduleData(
     val shifts: ScheduleTagged<ScheduleShifts>, val teams: List<AdminTeam>, val staff: List<AdminStaff>,
     val draft: ScheduleTagged<ScheduleRoster>?, val absences: List<ScheduleAbsence>,
+    /** The ward's defaults for next months, the draft's saved plan and the month's weekend/holiday dates. */
+    val template: DemandTemplate? = null, val plan: DemandPlan? = null, val offDays: Set<String> = emptySet(),
 )
 data class ScheduleState(
     val month: String = YearMonth.now().toString(), val data: ScheduleData? = null,
@@ -61,8 +63,8 @@ class ScheduleSettingsViewModel(
             if (p?.status == 401 || p?.code == "USER_NOT_FOUND") onSessionInvalid()
         }
         return when (p?.code) {
-            "STALE_POLICY_REVISION", "STALE_ROSTER_REVISION" -> "다른 화면에서 변경됐어요. 최신 값을 확인하고 다시 입력해 주세요."
-            "ASSIGNMENTS_EXIST" -> "이미 배치된 초안의 수요는 바꿀 수 없어요. 배치 편집에서 먼저 해제해야 해요."
+            "STALE_POLICY_REVISION", "STALE_ROSTER_REVISION", "STAFF_EDIT_STALE" -> "다른 화면에서 변경됐어요. 최신 값을 확인하고 다시 입력해 주세요."
+            "ASSIGNMENTS_EXIST" -> "줄일 인원에 배치가 있어요. 해제할 배치를 선택해 주세요. 고정 배치는 먼저 고정을 풀어 주세요."
             "DRAFT_EXISTS", "NOT_DRAFT" -> "초안 상태가 변경됐어요. 최신 초안을 확인해 주세요."
             "ABSENCE_ASSIGNMENT_OVERLAP" -> "기존 배치와 승인 부재가 겹쳐요. 먼저 배치를 해제해 주세요."
             "SHIFT_TYPE_CODE_DUPLICATE" -> "비활성 유형을 포함해 같은 근무 코드가 있어요."
@@ -108,7 +110,12 @@ class ScheduleSettingsViewModel(
                         throw ApiException(412, "STALE_ROSTER_REVISION", "초안이 변경됐어요.")
                     absences.forEach { if (it.kind !in listOf("APPROVED_LEAVE", "APPROVED_HALF_DAY") || Instant.parse(it.startsAt) >= Instant.parse(it.endsAt)) invalid() }
                 }
-                ScheduleData(shifts, teams, staff, draft, absences)
+                val template = body(api.demandTemplate(wardId))
+                if (template.revision < 0) invalid()
+                val plan = draft?.let { body(api.demandPlan(it.value.rosterId)) }
+                val calendar = body(api.holidays(wardId, state.value.month))
+                if (calendar.month != state.value.month) invalid()
+                ScheduleData(shifts, teams, staff, draft, absences, template, plan, DemandPlanModel.offDays(state.value.month, calendar))
             }
             checkAdmin(e)
             if (!current(e)) return false
@@ -152,14 +159,14 @@ class ScheduleSettingsViewModel(
     fun acknowledge() { if (!state.value.stale && !state.value.busy && !state.value.loading) mutable.value = state.value.copy(uncertain = false, notice = "서버의 최신 결과를 확인했어요.") }
     fun message(text: String) { mutable.value = state.value.copy(notice = text) }
     fun clearPreview() { previewInput = null; mutable.value = state.value.copy(preview = null) }
-    private fun run(label: String, operation: suspend () -> Unit) {
+    private fun run(label: String, reloadData: Boolean = true, operation: suspend () -> Unit) {
         if (!state.value.editable || !active || !sessionValid()) return
         job?.cancel(); val e = ++epoch
         mutable.value = state.value.copy(busy = true, preview = null, notice = null)
         previewInput = null
         job = scope.launch {
-            var msg = "$label 완료. 서버에서 다시 조회한 값이에요."
-            try { checkAdmin(e); apiCall { operation() } }
+            var msg = if (reloadData) "$label 완료. 서버에서 다시 조회한 값이에요." else "$label 완료. 이번 달 편집 내용은 유지했어요."
+            try { checkAdmin(e); apiCall { operation() }; checkAdmin(e) }
             catch (ex: CancellationException) { throw ex }
             catch (ex: Exception) {
                 if (!current(e)) return@launch
@@ -167,10 +174,10 @@ class ScheduleSettingsViewModel(
                 val uncertain = p == null || p.status == 0 || p.status >= 500
                 msg = failure(ex)
                 if (uncertain) msg = "저장 결과를 확인하지 못했어요. 이미 처리됐을 수 있어요. 최신 결과를 확인하기 전에는 다시 보내지 마세요."
-                mutable.value = state.value.copy(uncertain = uncertain)
+                mutable.value = state.value.copy(uncertain = uncertain, stale = state.value.stale || !reloadData)
             }
             if (!current(e)) return@launch
-            if (!state.value.forbidden) load(e)
+            if (!state.value.forbidden && reloadData) load(e)
             if (current(e)) mutable.value = state.value.copy(busy = false, notice = if (state.value.forbidden) "관리 권한 또는 세션이 변경됐어요." else msg + if (state.value.stale) " 최신 값 재조회도 실패했어요." else "")
         }
     }
@@ -206,10 +213,23 @@ class ScheduleSettingsViewModel(
     }
     fun deactivateShift(id: String) { val data = state.value.data ?: return; run("비활성화") { tagged(api.deactivateShift(wardId, id, data.shifts.etag)) } }
     fun createDraft() { val month = state.value.month; if (state.value.data?.draft != null) return; run("초안 생성") { tagged(api.createRoster(wardId, UUID.randomUUID().toString(), ScheduleMonth(month))) } }
-    fun replaceRequirements(items: List<ScheduleRequirement>) {
+    /** Saves the usual counts as the ward's defaults for months to come; this month's draft is not changed. */
+    fun saveDefaults(rows: List<DemandRow>) {
+        val template = state.value.data?.template ?: return
+        run("다음 달 기본값 저장", reloadData = false) {
+            val saved = body(api.saveDemandTemplate(wardId, DemandTemplate(template.revision, rows)))
+            if (saved.rows.size != rows.size) invalid()
+            // Saving next month's defaults must not recreate this month's unsaved editor.
+            mutable.value = state.value.copy(data = state.value.data?.copy(template = saved))
+        }
+    }
+    /** Applies the plan to this month's draft; [release] are the filled slots the admin let go where a count drops. */
+    fun applyPlan(plan: DemandPlan, release: List<String>) {
         val draft = state.value.data?.draft ?: return
-        if (draft.value.staffing.assigned > 0 || draft.value.slots.orEmpty().any { it.status == "FILLED" }) { message("기존 배치를 먼저 해제해야 해요."); return }
-        run("수요 전체 교체") { tagged(api.requirements(draft.value.rosterId, draft.etag, ScheduleRequirements(items))) }
+        val data = state.value.data ?: return
+        val reason = DemandPlanModel.invalid(plan, state.value.month, data.offDays)
+        if (reason != null) { message(reason); return }
+        run("이번 달 필요 인원 적용") { tagged(api.saveDemandPlan(draft.value.rosterId, draft.etag, SaveDemandPlan(plan, release))) }
     }
     fun saveAbsence(id: String?, input: ScheduleAbsenceInput) {
         val draft = state.value.data?.draft ?: return

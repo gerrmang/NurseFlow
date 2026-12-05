@@ -113,7 +113,7 @@ fun shiftColors(code: String): Pair<Color, Color> = when (code.uppercase()) {
     "N" -> C.nightBg to C.nightFg
     "OF", "O", "OFF" -> C.offBg to C.offFg
     "SOF" -> C.sofBg to C.sofFg
-    "VY", "AM", "PM" -> C.leaveBg to C.leaveFg
+    "VY", "AM", "PM", "반차" -> C.leaveBg to C.leaveFg
     else -> C.subtle to C.secondary
 }
 

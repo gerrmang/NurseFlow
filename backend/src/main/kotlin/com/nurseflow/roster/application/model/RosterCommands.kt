@@ -25,7 +25,7 @@ data class ApprovedAbsenceInput(
 
 data class ValidateAssignmentRequest(val slotId: UUID, val nurseId: UUID)
 
-data class AssignNurseRequest(val nurseId: UUID, val locked: Boolean = false, val moveFromSlotId: UUID? = null)
+data class AssignNurseRequest(val nurseId: UUID, val locked: Boolean = false, val moveFromSlotId: UUID? = null, val clearRestDay: Boolean = false)
 
 /**
  * A16: the admin echoes each diagnostic the server showed. Null or empty means "not acknowledged"; the server

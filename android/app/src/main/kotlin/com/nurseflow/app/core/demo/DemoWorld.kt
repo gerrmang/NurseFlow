@@ -62,7 +62,7 @@ class DemoWorld private constructor(
     private var restDays: MutableList<DemoRestDay> = demoJson.decodeFromJsonElement<List<DemoRestDay>>(read("$R/rest-days")?.get("items") ?: JsonArray(emptyList())).toMutableList()
     private val prevRests: List<DemoRestDay> = read("$W/rosters?month=$prevMonth")?.get("items").arr().firstOrNull().o()?.str("rosterId")
         ?.let { read("/rosters/$it/rest-days")?.get("items") }?.let { demoJson.decodeFromJsonElement<List<DemoRestDay>>(it) } ?: emptyList()
-    private class Version(val at: String, val revision: Int, val slots: List<DemoSlot>, val restDays: List<DemoRestDay> = emptyList())
+    private class Version(val at: String, val revision: Int, val slots: List<DemoSlot>, val restDays: List<DemoRestDay> = emptyList(), val absences: List<DemoAbsence> = emptyList())
     private var published: Version? = null
     private val versions = mutableListOf<Version>()
     private var draftOpen = true
@@ -117,11 +117,12 @@ class DemoWorld private constructor(
     private fun restKey(r: DemoRestDay) = "${r.nurseId}|${r.date}"
     // The recording's OF days came from the demo seed's rotation, so they count as the demo's own too.
     private var autoRests: Set<String> = restDays.map(::restKey).toSet()
-    private fun ctx() = RuleContext(
+    private fun ctx(clearRest: Pair<String, String>? = null) = RuleContext(
         nurses = nurses(), maxConsecutive = maxConsecutive,
-        restDays = prevRests + restDays.filter { restKey(it) !in autoRests },
+        restDays = prevRests + restDays.filter { restKey(it) !in autoRests && (it.nurseId to it.date) != clearRest },
         confirmedOff = offs().filter { it.status == "CONFIRMED" }.map { "${it.nurseId}|${it.date}" }.toSet(),
         carry = carry, covered = "$prevMonth-01" to dates.last(), openDays = dates.toSet(), absences = absences,
+        supportAllowances = demoJson.decodeFromJsonElement<List<DemoSupportAllowance>>(JsonArray(allowances)),
     )
     private fun etag() = "\"roster-$rosterId-r$revision\""
     private fun policyTag() = "\"policy-$policyRevision\""
@@ -233,13 +234,40 @@ class DemoWorld private constructor(
     private fun restDayBody() = buildJsonObject { put("items", enc(restDays.sortedBy { it.date })) }
 
     // ---- published views ----
-    private fun publishedBody() = published?.let { p ->
+    /** Ward table rows like the server: by team order (no team last), then the admin's order in the team, then name. */
+    private fun members(shown: Set<String>): JsonArray = JsonArray(staff
+        .filter { (it["active"] as? JsonPrimitive)?.booleanOrNull != false || it.str("nurseId") in shown }
+        .sortedWith(compareBy<JsonObject>({ if (it["team"].o() == null) 1 else 0 }, { it["team"].o()?.int("sortOrder") ?: 0 },
+            { if (it.int("teamOrder") == null) 1 else 0 }, { it.int("teamOrder") ?: 0 }, { it.str("displayName") ?: "" }))
+        .map { n -> buildJsonObject {
+            put("nurseId", n.str("nurseId")); put("displayName", n.str("displayName"))
+            put("teamId", n["team"].o()?.str("teamId")); put("teamName", n["team"].o()?.str("name"))
+        } })
+    /** The published copy's approved leave by ward-local date; a VY wins over a half-day on the same date. */
+    private fun publishedLeave(p: Version): List<Triple<String, String, String>> {
+        val zone = java.time.ZoneId.of(timeZone)
+        val days = linkedMapOf<Pair<String, String>, String>()
+        for (a in p.absences) for (date in dates) {
+            val start = LocalDate.parse(date).atStartOfDay(zone).toInstant()
+            if (java.time.Instant.parse(a.startsAt) < start.plusSeconds(86_400) && java.time.Instant.parse(a.endsAt) > start) {
+                val key = a.nurseId to date
+                if (days[key] != "APPROVED_LEAVE") days[key] = a.kind
+            }
+        }
+        return days.map { (k, kind) -> Triple(k.first, k.second, kind) }.sortedBy { it.second }
+    }
+    /** Other nurses' absences stay private: a nurse's ward view carries only their own leave. */
+    private fun publishedBody(asAdmin: Boolean) = published?.let { p ->
         buildJsonObject {
             put("wardId", summary.str("wardId")); put("month", nextMonth); put("revision", p.revision); put("timeZone", timeZone)
             put("staffing", staffingOf(p.slots)); put("slots", enc(p.slots))
             // Stated rest days (OF, SOF); a nurse-day with neither a shift nor one of these is unassigned.
             put("restDays", JsonArray(p.restDays.sortedBy { it.date }.map { r ->
                 buildJsonObject { put("nurseId", r.nurseId); put("displayName", nameOf(r.nurseId)); put("date", r.date); put("kind", r.kind) }
+            }))
+            put("members", members(p.slots.mapNotNull { it.assignment?.nurseId }.toSet() + p.restDays.map { it.nurseId }))
+            put("leaveDays", JsonArray(publishedLeave(p).filter { asAdmin || it.first == myNurseId }.map { (nurse, date, kind) ->
+                buildJsonObject { put("nurseId", nurse); put("displayName", nameOf(nurse)); put("date", date); put("kind", kind) }
             }))
         }
     }
@@ -251,6 +279,9 @@ class DemoWorld private constructor(
             }))
             put("restDays", JsonArray(p.restDays.filter { it.nurseId == myNurseId }.sortedBy { it.date }.map { r ->
                 buildJsonObject { put("date", r.date); put("kind", r.kind) }
+            }))
+            put("leaveDays", JsonArray(publishedLeave(p).filter { it.first == myNurseId }.map { (_, date, kind) ->
+                buildJsonObject { put("date", date); put("kind", kind) }
             }))
         }
     }
@@ -283,9 +314,17 @@ class DemoWorld private constructor(
         val slot = slots.firstOrNull { it.slotId == slotId } ?: return fail(404, "SLOT_NOT_FOUND")
         val nurseId = input.str("nurseId") ?: ""
         if (nurseId !in nurses()) return fail(404, "NURSE_NOT_FOUND")
-        val violations = validate(ctx(), slot, nurseId, workMap(slots, slot.slotId))
-        if (violations.isNotEmpty()) return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(violations)))
-        restDays.removeAll { it.nurseId == nurseId && it.date == slot.date && restKey(it) in autoRests }
+        // A move (the grid's cell edit) releases the nurse's other slot in the same step; a refused move keeps it.
+        val from = input.str("moveFromSlotId")?.let { id -> slots.firstOrNull { it.slotId == id && it.assignment?.nurseId == nurseId } ?: return fail(404, "SLOT_NOT_FOUND") }
+        val held = from?.assignment
+        if (from != null) { from.assignment = null; from.status = "UNFILLED" }
+        val clearRest = input["clearRestDay"]?.jsonPrimitive?.booleanOrNull == true
+        val violations = validate(ctx(if (clearRest) nurseId to slot.date else null), slot, nurseId, workMap(slots, slot.slotId))
+        if (violations.isNotEmpty()) {
+            if (from != null) { from.assignment = held; from.status = "FILLED" }
+            return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(violations)))
+        }
+        restDays.removeAll { it.nurseId == nurseId && it.date == slot.date && (clearRest || restKey(it) in autoRests) }
         slot.assignment = DemoAssignment(nurseId, nameOf(nurseId), (input["locked"] as? JsonPrimitive)?.booleanOrNull == true)
         slot.status = "FILLED"
         revision++
@@ -338,7 +377,7 @@ class DemoWorld private constructor(
         if (!draftOpen) return fail(409, "NOT_DRAFT")
         val blocking = currentViolations(ctx(), slots)
         if (blocking.isNotEmpty()) return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(blocking.flatMap { it.second })))
-        val version = Version(now(), revision, slots.map { it.copy(assignment = it.assignment?.copy()) }, restDays.toList())
+        val version = Version(now(), revision, slots.map { it.copy(assignment = it.assignment?.copy()) }, restDays.toList(), absences.toList())
         published = version
         versions += version
         draftOpen = false
@@ -380,6 +419,52 @@ class DemoWorld private constructor(
             built += kept
         }
         slots = built
+        revision++
+        return ok(rosterBody(), etag())
+    }
+    private var template: JsonObject = read("$W/demand-template") ?: buildJsonObject { put("revision", 0); put("rows", JsonArray(emptyList())) }
+    private var plan: JsonObject? = null
+    /** The month's plan: the one saved in this demo, else the recorded one, else the draft's slots as usual counts plus exceptions. */
+    private fun planBody(): JsonObject {
+        plan?.let { return it }
+        val recorded = read("$R/demand-plan")
+        if (recorded != null && recorded["rows"].arr().isNotEmpty()) return recorded
+        return planFromSlots()
+    }
+    private fun planFromSlots(): JsonObject {
+        val groups = linkedMapOf<Pair<String?, String>, MutableMap<String, Int>>()
+        for (s in slots) groups.getOrPut(s.teamId to s.shiftTypeId) { linkedMapOf() }.merge(s.date, 1, Int::plus)
+        val rows = mutableListOf<JsonObject>(); val overrides = mutableListOf<JsonObject>()
+        for ((key, byDate) in groups) {
+            val usual = byDate.values.groupingBy { it }.eachCount().maxBy { it.value }.key
+            rows += buildJsonObject { put("teamId", key.first); put("shiftTypeId", key.second); put("requiredCount", usual); put("offdayCount", null as String?) }
+            for ((date, n) in byDate) if (n != usual) overrides += buildJsonObject { put("date", date); put("teamId", key.first); put("shiftTypeId", key.second); put("requiredCount", n) }
+        }
+        return buildJsonObject { put("rows", JsonArray(rows)); put("overrides", JsonArray(overrides)) }
+    }
+    /** 팀별 기본 인원 적용: rebuilds the month's slots from usual counts, weekend counts and exceptions; dropped filled slots must be released. */
+    private fun savePlan(input: JsonObject): DemoReply {
+        if (!draftOpen) return fail(409, "NOT_DRAFT")
+        val next = input["plan"].o() ?: return fail(400, "INVALID_REQUEST")
+        val release = input["releaseSlotIds"].arr().mapNotNull { (it as? JsonPrimitive)?.content }.toSet()
+        val rows = next["rows"].arr().mapNotNull { it.o() }
+        val overrides = next["overrides"].arr().mapNotNull { it.o() }
+        val weekend = dates.filter { LocalDate.parse(it).dayOfWeek.value >= 6 }.toSet()
+        val built = mutableListOf<DemoSlot>()
+        for (date in dates) for (row in rows) {
+            val teamId = row.str("teamId"); val typeId = row.str("shiftTypeId") ?: continue
+            val override = overrides.firstOrNull { it.str("date") == date && it.str("teamId") == teamId && it.str("shiftTypeId") == typeId }
+            val want = override?.int("requiredCount") ?: if (date in weekend) row.int("offdayCount") ?: row.int("requiredCount") ?: 0 else row.int("requiredCount") ?: 0
+            val existing = slots.filter { it.date == date && it.teamId == teamId && it.shiftTypeId == typeId }
+                .sortedWith(compareByDescending<DemoSlot> { it.assignment != null }.thenByDescending { it.seniorRequired })
+            val kept = existing.take(want).toMutableList()
+            if (existing.drop(want).any { it.assignment != null && (it.slotId !in release || it.assignment?.locked == true) }) return fail(409, "ASSIGNMENTS_EXIST")
+            val type = shiftTypes.firstOrNull { it.str("shiftTypeId") == typeId } ?: continue
+            while (kept.size < want) kept += newSlot(date, type, teamId, kept.none { it.seniorRequired } && kept.isEmpty())
+            built += kept
+        }
+        slots = built
+        plan = next
         revision++
         return ok(rosterBody(), etag())
     }
@@ -442,6 +527,8 @@ class DemoWorld private constructor(
                 path == "$R/confirmation-check" && isAdmin -> return ok(confirmationCheck())
                 path == "$R/changes" && isAdmin -> return ok(changes())
                 path == "$R/rest-days" && isAdmin -> return ok(restDayBody(), etag())
+                path == "$R/demand-plan" && isAdmin -> return ok(planBody())
+                path == "$W/demand-template" && isAdmin -> return ok(template)
                 path == "$R/hour-diagnostics" && isAdmin -> return ok(hourBody())
                 path == "$R/generation-precheck" && isAdmin -> return ok(precheck())
                 path == "$R/absences" && isAdmin -> return ok(buildJsonObject { put("items", enc(absences)) }, etag())
@@ -467,7 +554,7 @@ class DemoWorld private constructor(
                     return null
                 }
                 when (path) {
-                    "$W/published-rosters" -> return ok(publishedBody())
+                    "$W/published-rosters" -> return ok(publishedBody(isAdmin))
                     "$W/published-rosters/history" -> return ok(buildJsonObject {
                         put("wardId", summary.str("wardId")); put("month", nextMonth)
                         put("items", JsonArray(versions.reversed().map { v ->
@@ -513,6 +600,11 @@ class DemoWorld private constructor(
         }
         if (path == "$R/confirm" && method == "POST") return confirm()
         if (path == "$R/requirements" && method == "PUT") return saveRequirements(input)
+        if (path == "$R/demand-plan" && method == "PUT") return savePlan(input)
+        if (path == "$W/demand-template" && method == "PUT") {
+            template = buildJsonObject { put("revision", (template.int("revision") ?: 0) + 1); put("rows", input["rows"] ?: JsonArray(emptyList())) }
+            return ok(template)
+        }
         Regex("^${Regex.escape(R)}/absences(?:/([^/]+))?$").find(path)?.let { m ->
             if (!draftOpen) return fail(409, "NOT_DRAFT")
             val id = m.groupValues[1].ifEmpty { null }
@@ -531,11 +623,22 @@ class DemoWorld private constructor(
                 return DemoReply(if (method == "POST") 201 else 200, enc(value), etag())
             }
         }
+        if (path == "$R/rest-days/fill-off" && method == "POST") {
+            if (!draftOpen) return fail(409, "NOT_DRAFT")
+            val added = fillOff(slots, restDays)
+            if (added.isNotEmpty()) { restDays += added; autoRests = autoRests + added.map(::restKey); revision++ }
+            return ok(restDayBody(), etag())
+        }
         if (path == "$R/rest-days" && method == "PUT") {
             // Like the server, an item saved unchanged keeps its suggested mark; anything else is the admin's own.
             val next = demoJson.decodeFromJsonElement<List<DemoRestDay>>(input["items"] ?: JsonArray(emptyList()))
                 .filter { it.date.startsWith(nextMonth) }.map { it.copy(suggested = restKey(it) in autoRests) }
-            if (next.any { r -> slots.any { it.date == r.date && it.assignment?.nurseId == r.nurseId } }) return fail(409, "REST_DAY_CONFLICT")
+            val ids = input["unassignSlotIds"].arr().map { it.jsonPrimitive.content }
+            if (ids.size > 10_000 || ids.distinct().size != ids.size) return fail(400, "INVALID_REST_DAYS")
+            val released = ids.map { id -> slots.firstOrNull { it.slotId == id } ?: return fail(404, "SLOT_NOT_FOUND") }
+            if (released.any { s -> s.assignment == null || next.none { it.nurseId == s.assignment?.nurseId && it.date == s.date } }) return fail(400, "INVALID_REST_DAYS")
+            if (next.any { r -> leaveOn(r.nurseId, r.date) || slots.any { it.slotId !in ids && it.date == r.date && it.assignment?.nurseId == r.nurseId } }) return fail(409, "REST_DAY_CONFLICT")
+            released.forEach { it.assignment = null; it.status = "UNFILLED" }
             restDays = next.toMutableList()
             autoRests = restDays.filter { it.suggested }.map(::restKey).toSet()
             revision++

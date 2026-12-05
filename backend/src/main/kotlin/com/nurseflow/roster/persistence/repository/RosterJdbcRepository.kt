@@ -315,13 +315,17 @@ class RosterJdbcRepository(
     data class EligibilityRow(val id: UUID, val displayName: String, val staffActive: Boolean, val subject: String?,
         val memberActive: Boolean, val adminActive: Boolean)
 
+    /** In the ward table's order: by team, then the admin's order in the team, then name (see [calendarMembers]). */
     fun eligibilityRows(wardId: UUID): List<EligibilityRow> = jdbc.query(
         """SELECT nurses.nurse_id,nurses.display_name,nurses.active,nurses.subject,
                   EXISTS(SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
                       AND m.role='WARD_MEMBER' AND m.active=TRUE) AS member_active,
                   EXISTS(SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
                       AND m.role='WARD_ADMIN' AND m.active=TRUE) AS admin_active
-           FROM nurses WHERE nurses.ward_id=? ORDER BY nurses.display_name,nurses.nurse_id""",
+           FROM nurses LEFT JOIN ward_teams t ON t.team_id=nurses.team_id AND t.active=TRUE
+           WHERE nurses.ward_id=?
+           ORDER BY CASE WHEN t.team_id IS NULL THEN 1 ELSE 0 END, t.sort_order, t.name,
+               CASE WHEN nurses.team_order IS NULL THEN 1 ELSE 0 END, nurses.team_order, nurses.display_name, nurses.nurse_id""",
         { rs, _ -> EligibilityRow(uuid(rs,"nurse_id"),rs.getString("display_name"),rs.getBoolean("active"),
             rs.getString("subject"),rs.getBoolean("member_active"),rs.getBoolean("admin_active")) }, wardId,
     )
@@ -371,6 +375,20 @@ class RosterJdbcRepository(
     fun nurseNames(wardId: UUID): Map<UUID, String> = jdbc.query(
         "SELECT nurse_id, display_name FROM nurses WHERE ward_id=?", { rs, _ -> uuid(rs, "nurse_id") to rs.getString("display_name") }, wardId,
     ).toMap()
+
+    /**
+     * The ward's nurses as the published ward table lists them: by team (team order, no team last), then the admin's
+     * seniority order in the team, then name. [CalendarMember.rosterable] marks those rostering would place now.
+     */
+    fun calendarMembers(wardId: UUID): List<CalendarMember> = jdbc.query(
+        """SELECT nurses.nurse_id, nurses.display_name, t.team_id, t.name AS team_name, CASE WHEN $rosterable THEN TRUE ELSE FALSE END AS rosterable
+            FROM nurses LEFT JOIN ward_teams t ON t.team_id=nurses.team_id AND t.active=TRUE
+            WHERE nurses.ward_id=?
+            ORDER BY CASE WHEN t.team_id IS NULL THEN 1 ELSE 0 END, t.sort_order, t.name,
+                CASE WHEN nurses.team_order IS NULL THEN 1 ELSE 0 END, nurses.team_order, nurses.display_name, nurses.nurse_id""",
+        { rs, _ -> CalendarMember(uuid(rs, "nurse_id"), rs.getString("display_name"), rs.getObject("team_id", UUID::class.java), rs.getString("team_name"), rs.getBoolean("rosterable")) },
+        wardId,
+    )
 
     fun findNurseIdBySubject(wardId: UUID, subject: String): UUID? = jdbc.query(
         // Same rule as rostering: an admin's (or inactive member's) leftover record has no personal calendar.
@@ -560,3 +578,6 @@ data class NurseCareer(val nurseId: UUID, val teamId: UUID?, val teamOrder: Int?
 
 /** Oldest publication first: by the instant it was published, then by revision. */
 val PUBLICATION_ORDER: Comparator<DbRoster> = compareBy<DbRoster>({ it.publishedAt }, { it.revision })
+
+
+data class CalendarMember(val nurseId: UUID, val displayName: String, val teamId: UUID?, val teamName: String?, val rosterable: Boolean)

@@ -169,6 +169,8 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
     /** The draft's explicit rest days (OF, SOF): OFF is stated like a shift, a cell with neither is unassigned. */
     restDays: async (id: string) => tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days`), restList),
     /** Replaces every rest day of the draft; the server refuses one on a day the nurse works. */
+    fillOff: async (id: string, etag: string) =>
+      tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days/fill-off`, init('POST', {}, etag)), restList),
     saveRestDays: async (id: string, items: RestDay[], etag: string) =>
       tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days`, init('PUT', { items: items.map(({ nurseId, date, kind }) => ({ nurseId, date, kind })) }, etag)), restList),
     unassign: async (id: string, slotId: string, etag: string) => {
