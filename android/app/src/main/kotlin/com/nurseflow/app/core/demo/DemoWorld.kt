@@ -115,9 +115,9 @@ class DemoWorld private constructor(
     private fun restKey(r: DemoRestDay) = "${r.nurseId}|${r.date}"
     // The recording's OF days came from the demo seed's rotation, so they count as the demo's own too.
     private var autoRests: Set<String> = restDays.map(::restKey).toSet()
-    private fun ctx() = RuleContext(
+    private fun ctx(clearRest: Pair<String, String>? = null) = RuleContext(
         nurses = nurses(), maxConsecutive = maxConsecutive,
-        restDays = prevRests + restDays.filter { restKey(it) !in autoRests },
+        restDays = prevRests + restDays.filter { restKey(it) !in autoRests && (it.nurseId to it.date) != clearRest },
         confirmedOff = offs().filter { it.status == "CONFIRMED" }.map { "${it.nurseId}|${it.date}" }.toSet(),
         carry = carry, covered = "$prevMonth-01" to dates.last(), openDays = dates.toSet(), absences = absences,
     )
@@ -311,9 +311,17 @@ class DemoWorld private constructor(
         val slot = slots.firstOrNull { it.slotId == slotId } ?: return fail(404, "SLOT_NOT_FOUND")
         val nurseId = input.str("nurseId") ?: ""
         if (nurseId !in nurses()) return fail(404, "NURSE_NOT_FOUND")
-        val violations = validate(ctx(), slot, nurseId, workMap(slots, slot.slotId))
-        if (violations.isNotEmpty()) return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(violations)))
-        restDays.removeAll { it.nurseId == nurseId && it.date == slot.date && restKey(it) in autoRests }
+        // A move (the grid's cell edit) releases the nurse's other slot in the same step; a refused move keeps it.
+        val from = input.str("moveFromSlotId")?.let { id -> slots.firstOrNull { it.slotId == id && it.assignment?.nurseId == nurseId } ?: return fail(404, "SLOT_NOT_FOUND") }
+        val held = from?.assignment
+        if (from != null) { from.assignment = null; from.status = "UNFILLED" }
+        val clearRest = input["clearRestDay"]?.jsonPrimitive?.booleanOrNull == true
+        val violations = validate(ctx(if (clearRest) nurseId to slot.date else null), slot, nurseId, workMap(slots, slot.slotId))
+        if (violations.isNotEmpty()) {
+            if (from != null) { from.assignment = held; from.status = "FILLED" }
+            return fail(422, "RULE_VIOLATION", mapOf("ruleViolations" to enc(violations)))
+        }
+        restDays.removeAll { it.nurseId == nurseId && it.date == slot.date && (clearRest || restKey(it) in autoRests) }
         slot.assignment = DemoAssignment(nurseId, nameOf(nurseId), (input["locked"] as? JsonPrimitive)?.booleanOrNull == true)
         slot.status = "FILLED"
         revision++
@@ -618,7 +626,12 @@ class DemoWorld private constructor(
             // Like the server, an item saved unchanged keeps its suggested mark; anything else is the admin's own.
             val next = demoJson.decodeFromJsonElement<List<DemoRestDay>>(input["items"] ?: JsonArray(emptyList()))
                 .filter { it.date.startsWith(nextMonth) }.map { it.copy(suggested = restKey(it) in autoRests) }
-            if (next.any { r -> slots.any { it.date == r.date && it.assignment?.nurseId == r.nurseId } }) return fail(409, "REST_DAY_CONFLICT")
+            val ids = input["unassignSlotIds"].arr().map { it.jsonPrimitive.content }
+            if (ids.size > 10_000 || ids.distinct().size != ids.size) return fail(400, "INVALID_REST_DAYS")
+            val released = ids.map { id -> slots.firstOrNull { it.slotId == id } ?: return fail(404, "SLOT_NOT_FOUND") }
+            if (released.any { s -> s.assignment == null || next.none { it.nurseId == s.assignment?.nurseId && it.date == s.date } }) return fail(400, "INVALID_REST_DAYS")
+            if (next.any { r -> leaveOn(r.nurseId, r.date) || slots.any { it.slotId !in ids && it.date == r.date && it.assignment?.nurseId == r.nurseId } }) return fail(409, "REST_DAY_CONFLICT")
+            released.forEach { it.assignment = null; it.status = "UNFILLED" }
             restDays = next.toMutableList()
             autoRests = restDays.filter { it.suggested }.map(::restKey).toSet()
             revision++

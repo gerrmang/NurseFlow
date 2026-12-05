@@ -16,7 +16,7 @@ internal fun ReplaceRequirementsRequest.toCommand() = RequirementsCommand(items.
 })
 internal fun ApprovedAbsenceInput.toCommand() = AbsenceCommand(nurseId, kind, startsAt, endsAt)
 internal fun ValidateAssignmentRequest.toCommand() = ValidateCommand(slotId, nurseId)
-internal fun AssignNurseRequest.toCommand() = AssignCommand(nurseId, locked, moveFromSlotId)
+internal fun AssignNurseRequest.toCommand() = AssignCommand(nurseId, locked, moveFromSlotId, clearRestDay)
 internal fun ConfirmRosterRequest.toCommand() = ConfirmCommand(
     acknowledgements?.let { ack ->
         com.nurseflow.roster.application.model.ConfirmAcknowledgements(

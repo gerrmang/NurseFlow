@@ -251,9 +251,10 @@ class RosterService(
     }
 
     @Transactional
-    fun replaceRestDays(rosterId: UUID, ifMatch: String, items: List<RosterRestDay>, subject: String): RosterRestDays {
+    fun replaceRestDays(rosterId: UUID, ifMatch: String, items: List<RosterRestDay>, subject: String, unassignSlotIds: List<UUID> = emptyList()): RosterRestDays {
         val roster = lockedDraft(rosterId, ifMatch, subject)
-        if (items.size > 10_000 || items.distinctBy { it.nurseId to it.date }.size != items.size) {
+        if (items.size > 10_000 || items.distinctBy { it.nurseId to it.date }.size != items.size ||
+            unassignSlotIds.size > 10_000 || unassignSlotIds.distinct().size != unassignSlotIds.size) {
             throw BusinessException(ErrorCode.INVALID_REST_DAYS)
         }
         val month = YearMonth.parse(roster.month)
@@ -262,11 +263,20 @@ class RosterService(
             val nurseIds = repo.wardNurseIds(roster.wardId)
             if (items.any { it.nurseId !in nurseIds }) throw BusinessException(ErrorCode.NURSE_NOT_FOUND)
         }
+        val slots = repo.slots(rosterId).associateBy { it.id }
+        // Only placements explicitly replaced by a rest day may be released, under the same lock/transaction.
+        val released = unassignSlotIds.map { id ->
+            val slot = slots[id] ?: throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
+            if (slot.nurseId == null || items.none { it.nurseId == slot.nurseId && it.date == slot.date })
+                throw BusinessException(ErrorCode.INVALID_REST_DAYS)
+            slot
+        }
         val existing = repo.restDays(rosterId)
         // A19b: saving a suggested SOF unchanged keeps it marked as suggested.
         val suggested = existing.filter { it.suggested }.map { Triple(it.nurseId, it.date, it.kind) }.toSet()
         val marked = items.map { it.copy(suggested = Triple(it.nurseId, it.date, it.kind) in suggested) }
-        if (marked.toSet() == existing.toSet()) return RosterRestDays(existing, roster.revision)
+        if (marked.toSet() == existing.toSet() && released.isEmpty()) return RosterRestDays(existing, roster.revision)
+        released.forEach { repo.unassignSlot(it.id, rosterId) }
         val workDays = repo.slots(rosterId).mapNotNull { it.nurseId?.let { nurseId -> nurseId to it.date } }.toSet()
         val annualLeave = (repo.absences(rosterId) + repo.adjacentPublishedAbsences(roster.wardId, roster.month))
             .filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
@@ -376,7 +386,7 @@ class RosterService(
             }
             repo.unassignSlot(fromId, roster.id)
         }
-        val (violations, autoOff) = manualViolations(roster, slot, input.nurseId)
+        val (violations, autoOff) = manualViolations(roster, slot, input.nurseId, input.clearRestDay)
         if (violations.isNotEmpty()) {
             throw BusinessException(ErrorCode.RULE_VIOLATION, ruleViolations = violations)
         }
@@ -955,10 +965,11 @@ class RosterService(
 
     /**
      * A manual placement: an OF automatic placement put on that day gives way to it, so the nurse is checked without
-     * it and the caller removes it on assignment. An OF or SOF the admin entered still blocks the day.
+     * it and the caller removes it on assignment. An admin-entered OF/SOF blocks the day unless the request explicitly
+     * replaces it with work; confirmed off requests and all other hard rules still apply.
      */
-    private fun manualViolations(roster: DbRoster, slot: DbSlot, nurseId: UUID): Pair<List<RuleDiagnostic>, RosterRestDay?> {
-        val autoOff = repo.restDays(roster.id).firstOrNull { it.nurseId == nurseId && it.date == slot.date && it.kind == RestDayKind.OF && it.suggested }
+    private fun manualViolations(roster: DbRoster, slot: DbSlot, nurseId: UUID, clearRestDay: Boolean = false): Pair<List<RuleDiagnostic>, RosterRestDay?> {
+        val autoOff = repo.restDays(roster.id).firstOrNull { it.nurseId == nurseId && it.date == slot.date && (clearRestDay || (it.kind == RestDayKind.OF && it.suggested)) }
             ?: return candidateViolations(roster, slot, nurseId) to null
         val context = loadValidationSource(roster, repo.slots(roster.id)).context(roster, setOf(autoOff))
         return candidateViolations(roster, slot, nurseId, context) to autoOff

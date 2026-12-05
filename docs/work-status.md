@@ -1,5 +1,22 @@
 # 공유 작업 현황
 
+## PR #123·#124 순차 스쿼시 병합 재개 (2026-12-05, Codex)
+
+- 사용자 재개 지시로 #125를 제외한 남은 #123·#124를 순서대로 검증하고 dev에 스쿼시 병합한다. 앞선 #122 중지 지시는 이번 재개 요청으로 종료됐다. #122는 35fc5cd4로 병합됐고 해당 dev CI도 성공했다.
+- #123에 최신 dev를 통합하면서 DraftRosterApi·DraftReviewViewModel·회귀 테스트·작업 현황의 충돌을 해결했다. 그리드 편집과 OF 일괄 채우기, 실제 팀 조회, clearRestDay/unassignSlotIds 요청, 양쪽 회귀를 모두 보존했다. 독립 정적 재리뷰에서 추가 제품 결함 없음. 충돌 해결 파일은 스테이징 완료했다.
+- 통합 검증을 완료하고 CI 통과 후 병합한다. 기기·실서버 시연은 이번 통합에서 실행하지 않는다. 기존 DB 2개는 보존하고 API 필수 규칙은 서버가 계속 검증한다. #125의 브랜치·커밋은 변경하지 않는다.
+- #123 통합 검증: backend `gradlew.bat test --no-daemon` 415건 중 410통과·5건너뜀·실패/오류0. Android `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공(406건 중 402통과·4건너뜀·실패/오류0). 웹 api:check·typecheck·lint 성공. `git diff --check` 통과. 요청 선택 필드 clearRestDay/unassignSlotIds는 서버 선배포가 필요하며 DB/환경변수 변경은 없다. 되돌리기는 해당 스쿼시 커밋 revert다.
+
+## PR #123 리뷰 결함 2건 및 같은 패턴 수정 (2026-12-05, Codex)
+
+- OF/SOF→근무는 additive `clearRestDay=false` 요청으로 명시한 해당 간호사·날짜의 휴무만 검증에서 제외한 뒤 배정 성공과 같은 서버 트랜잭션에서 삭제한다. 실패 시 휴무·배정·revision을 유지한다. 확정 희망 오프·승인 부재 등 서버 필수 규칙은 그대로 적용한다.
+- 근무→OFF도 같은 선행 변경 패턴이 있어 `unassignSlotIds=[]`를 휴무 전체 교체 요청에 추가했다. 같은 초안의 배정된 슬롯이고 새 휴무가 같은 간호사·날짜를 대체하는 경우만 허용하며 후속 충돌은 전체 rollback한다. 기존 권한·병동 잠금·ETag·배정 멱등 리플레이를 유지한다.
+- Android 팀 필터와 슬롯 선호는 실제 staff 팀을 사용한다. 무소속(null)과 미조회/누락을 구분하며 정보 없는 간호사 배정은 새로고침을 안내한다. DemoWorld·Fake·OpenAPI·생성 웹 타입도 갱신했다.
+- 검증: `backend/gradlew.bat test --no-daemon` 413건 중 408통과·5건너뜀·실패/오류0. `android/gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon` 성공, 단위 테스트 392건 중 388통과·4건너뜀·실패/오류0. 웹 `npm run api:check`, `npm run typecheck`, `npm run lint` 성공. 이후 주석만 명시적 휴무 대체 계약에 맞췄다. `git diff --check` 통과.
+- 회귀: OF/SOF 배정 거절·성공·멱등 재시도, 확정 희망 오프 차단, OFF 전환과 잘못된 슬롯 ID 전체 거절·연차 충돌 시 rollback, 실제 소속팀·타팀 지원 이력·명시적 무소속·팀 정보 누락, Android 실패 시 선행 삭제/해제 없음. 독립 정적 재리뷰(`review_roster_mutations`)에서 추가 결함 없음. 기기·실서버 동작 미실행.
+- API 요청 선택 필드 2개 추가, DB/환경변수 변경 없음. 서버를 먼저 배포한 뒤 Android를 배포해야 새 원자적 전환을 사용할 수 있다. 복구는 Android 변경을 먼저 되돌리고 서버 수정 커밋을 revert한다. 같은 worktree의 `feat/android-roster-grid`에서 이어가며 병합·운영 배포는 하지 않는다.
+- 전체 요청 인계: #119 `6a98352e`, #120 `f4c174e3`, #122 `41b11d7c`, #124 `070c4de6`은 각 기존 PR 브랜치에 푸시하고 설명에 수정·검증을 반영했다. #120 전체 백엔드 검사는 411건 중 406통과·5건너뜀·실패/오류0이었다. #121은 확정 결함이 없어 변경하지 않았고 #125도 유지했다. 앞선 독립 리뷰 원본 기록은 `codex/review-open-prs`의 `31d04037`에 보존한다. 로컬 DB 2개는 수정/커밋 대상에서 제외한다.
+
 ## PR #122 리뷰 결함 수정 (2026-12-05, Codex)
 
 - 웹·Android 공개표의 팀 그룹 식별을 teamId/null로 변경하고 표시 이름을 분리했다. 이름이 `팀 없음`인 실제 팀과 무소속이 별개 그룹으로 유지되며 웹 인원수·React key도 팀 ID 기준이다.
@@ -8,7 +25,7 @@
 
 ## PR 순차 병합 진행 (2026-12-05, Codex)
 
-- 최신 사용자 지시: 현재 진행 중인 #122까지만 검증 후 병합하고 중지한다. #123·#124·#125는 병합하거나 최신 dev와 통합하지 않는다.
+- 당시 중지 지시: #122까지만 검증 후 병합하고 중지했다. 이후 #125 제외 재개 요청은 문서 최상단 기록을 따른다.
 - 사용자 요청으로 #125를 제외하고 #119~#124를 순서대로 dev에 스쿼시 병합한다. #119는 a48770df, #120은 06d235f7로 병합 완료했다. #119 병합 후 dev 검사와 #120 통합 CI는 성공했다.
 - #120에 최신 dev를 통합했다. 제품 코드는 자동 병합됐으며 docs/work-status.md의 두 PR 기록 충돌은 양쪽 모두 보존했다. 통합 후 원격 CI를 새로 확인한 뒤 병합한다. 기존 로컬 DB는 보존한다.
 - #121에 최신 dev를 통합했다. web/src/demo/demoWorld.test.ts의 같은 위치 테스트 추가 충돌을 양쪽 테스트 모두 보존해 해결했다. 통합 검증과 독립 재리뷰 결과를 확인한 뒤 병합한다. 기기·실서버 시연은 이번 통합에서 실행하지 않는다.
