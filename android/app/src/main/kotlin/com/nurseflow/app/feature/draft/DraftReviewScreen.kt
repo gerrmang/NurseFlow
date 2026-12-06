@@ -401,6 +401,19 @@ private fun PendingOffCard(s: DraftReviewState, model: DraftReviewViewModel) {
     val pending = pendingOffRequests(s.offRequests)
     if (pending.isEmpty()) return
     val names = s.nurses.associate { it.nurseId to it.displayName }
+    // Asked before either decision: a confirmed day blocks placement and a rejection is shown to the nurse.
+    var asking by remember { mutableStateOf<Pair<com.nurseflow.app.core.network.OffRequest, Boolean>?>(null) }
+    asking?.let { (r, confirm) ->
+        val name = names[r.nurseId] ?: "편성 대상이 아닌 간호사"
+        AlertDialog(onDismissRequest = { asking = null },
+            title = { Text(if (confirm) "희망 오프를 확정하시겠습니까?" else "희망 오프를 반려하시겠습니까?") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("$name · ${draftDayLabel(r.date)}", style = BodyStyle, fontWeight = FontWeight.Bold)
+                Text(if (confirm) "확정하면 그날은 근무가 배치되지 않아요." else "반려하면 간호사에게 반려로 표시되고, 그날은 희망으로도 반영되지 않아요.", style = BodyStyle)
+            } },
+            confirmButton = { TextButton(onClick = { asking = null; model.decideOff(r.requestId, confirm) }, enabled = !s.locked && s.offBusy == null) { Text(if (confirm) "확정" else "반려") } },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("취소") } })
+    }
     Card(Modifier.fillMaxWidth().semantics { contentDescription = "검토할 희망 오프" }) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         NfCardHeader("검토할 희망 오프 ${pending.size}건", "확정한 날은 배치하지 않고, 확정하지 않은 희망은 가능한 만큼만 지켜요. 자동배치 전에 정해 두면 결과가 더 정확해요.",
             trailing = { NfBadge("확인 필요", Tone.Warning) })
@@ -422,8 +435,8 @@ private fun PendingOffCard(s: DraftReviewState, model: DraftReviewViewModel) {
                         }
                         Text(draftDayLabel(r.date), style = CaptionStyle)
                     }
-                    OffDecision("반려", false, enabled, "$who 희망 오프 반려") { model.decideOff(r.requestId, false) }
-                    OffDecision("확정", true, enabled, "$who 희망 오프 확정") { model.decideOff(r.requestId, true) }
+                    OffDecision("반려", false, enabled, "$who 희망 오프 반려") { asking = r to false }
+                    OffDecision("확정", true, enabled, "$who 희망 오프 확정") { asking = r to true }
                 }
                 r.note?.let { Text("사유 · $it", style = CaptionStyle, color = C.text, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(C.subtle).padding(horizontal = 10.dp, vertical = 6.dp)) }
             }
@@ -636,7 +649,7 @@ private fun SlotPanel(slot: DraftSlot, team: String?, s: DraftReviewState, model
         }
         if (blocked.isNotEmpty()) {
             TextButton(onClick = { showBlocked = !showBlocked }) { Text("배치할 수 없는 ${blocked.size}명 ${if (showBlocked) "숨기기" else "이유 보기"}") }
-            if (showBlocked) blocked.forEach { c -> Text("${c.displayName}: ${c.hard.joinToString(" · ") { it.message }}", style = CaptionStyle, color = MaterialTheme.colorScheme.error) }
+            if (showBlocked) BlockedCandidates(blocked)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (next != null) Button(onClick = { model.selectSlot(next) }, enabled = !s.locked) { Text("다음 문제 칸") }
@@ -673,7 +686,7 @@ private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, mont
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (s.revising) "${draftMonthLabel(s.month)} 근무표를 다시 공개할까요?" else "${draftMonthLabel(s.month)} 근무표를 공개할까요?", style = TitleStyle, modifier = Modifier.semantics { heading() })
                 Text(if (s.revising) "공개하면 간호사 달력이 이 버전으로 바뀌고 공개본(v${s.publishedRoster?.revision ?: "-"})과 달라진 날짜가 표시돼요. 남은 항목을 확인했다고 체크해 주세요."
-                    else "공개하면 간호사 달력에 바로 보여요. 남은 항목을 확인했다고 체크해 주세요.", style = BodyStyle)
+                    else "공개하면 간호사 달력에 바로 보여요. 아래 남은 칸을 확인하고 체크해 주세요.", style = BodyStyle)
                 val c = s.check
                 if (c == null) Text(if (s.checkFailed) "확인 항목을 불러오지 못해 공개할 수 없어요. 새로고침해 주세요." else "확인 항목을 불러오고 있어요…", style = BodyStyle)
                 else {
@@ -682,10 +695,19 @@ private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, mont
                     AckGroup("선임 빈 칸", "senior", c.seniorUnfilled.items, s, model, enabled, teamOf)
                     AckGroup("빈 칸", "general", c.generalUnfilled.items, s, model, enabled, teamOf)
                     if (c.hourShortfalls.count > 0) {
-                        Text("목표 시간보다 적은 간호사 ${c.hourShortfalls.count}명 · 합계 ${draftHours(c.hourShortfalls.totalShortfallMinutes)}", style = SectionStyle)
-                        CheckRow("목표 시간 부족 모두 확인", hourAckIds(c).all { it in s.ackedHours }, enabled) { model.setGroup("hours", it) }
-                        c.hourShortfalls.items.forEach { h ->
-                            CheckRow("${h.displayName} 목표 ${draftHours(h.targetMinutes)} · 환산 ${draftHours(h.creditMinutes)} · ${draftHours(h.shortfallMinutes)} 부족", hourKey(h.nurseId, h.shortfallMinutes) in s.ackedHours, enabled) { model.toggleHourAck(h.nurseId, h.shortfallMinutes) }
+                        val keys = hourAckIds(c)
+                        AckBox("목표 시간 부족 ${c.hourShortfalls.count}명", "${keys.count { it in s.ackedHours }}/${keys.size} 확인", keys.all { it in s.ackedHours }, enabled,
+                            "목표 시간 부족 모두 확인", { model.setGroup("hours", it) }, caption = "합계 ${draftHours(c.hourShortfalls.totalShortfallMinutes)} 부족") {
+                            c.hourShortfalls.items.forEachIndexed { index, h ->
+                                if (index > 0) NfDivider()
+                                AckRow("${h.displayName} 목표 ${draftHours(h.targetMinutes)} · 환산 ${draftHours(h.creditMinutes)} · ${draftHours(h.shortfallMinutes)} 부족", hourKey(h.nurseId, h.shortfallMinutes) in s.ackedHours, enabled, { model.toggleHourAck(h.nurseId, h.shortfallMinutes) }) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(h.displayName, style = BodyStyle, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                        NfBadge("${draftHours(h.shortfallMinutes)} 부족", Tone.Warning)
+                                    }
+                                    Text("목표 ${draftHours(h.targetMinutes)} · 환산 ${draftHours(h.creditMinutes)}", style = CaptionStyle)
+                                }
+                            }
                         }
                     }
                     if (c.generalUnfilled.count + c.seniorUnfilled.count + c.hourShortfalls.count == 0 && c.blockingViolations.isEmpty()) Text("확인할 빈 칸이나 목표 시간 부족이 없어요.", style = BodyStyle)
@@ -714,19 +736,100 @@ private fun ConfirmDialog(s: DraftReviewState, model: DraftReviewViewModel, mont
     }
 }
 
+/** One acknowledgement group: a header with its "check all" box, the shared reason once, then one compact row per slot. */
 @Composable
 private fun AckGroup(title: String, group: String, items: List<UnfilledItemDto>, s: DraftReviewState, model: DraftReviewViewModel, enabled: Boolean, teamOf: (String?) -> String?) {
     if (items.isEmpty()) return
-    Text("$title ${items.size}개", style = SectionStyle)
-    CheckRow("$title 모두 확인", items.all { it.slotId in s.ackedSlots }, enabled) { model.setGroup(group, it) }
-    items.forEach { i -> CheckRow("${draftDayLabel(i.date)} ${teamOf(i.teamId)?.let { "$it " } ?: ""}${i.shiftCode} · ${i.message}", i.slotId in s.ackedSlots, enabled) { model.toggleSlotAck(i.slotId) } }
+    val acked = items.count { it.slotId in s.ackedSlots }
+    val messages = items.map { it.message }.distinct()
+    AckBox("$title ${items.size}개", "$acked/${items.size} 확인", acked == items.size, enabled, "$title 모두 확인", { model.setGroup(group, it) },
+        caption = messages.singleOrNull()?.let(::plainReason)) {
+        items.forEachIndexed { index, i ->
+            if (index > 0) NfDivider()
+            val team = teamOf(i.teamId)
+            AckRow("${draftDayLabel(i.date)} ${team?.let { "$it " } ?: ""}${i.shiftCode} · ${i.message}", i.slotId in s.ackedSlots, enabled, { model.toggleSlotAck(i.slotId) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(draftDayLabel(i.date), style = BodyStyle, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    team?.let { NfBadge(it, Tone.Muted) }
+                    ShiftChip(i.shiftCode, size = 26.dp)
+                }
+                if (messages.size > 1) Text(plainReason(i.message), style = CaptionStyle)
+            }
+        }
+    }
+}
+
+/** A bordered group in the publish check: title, progress badge and "check all" on top, rows below. */
+@Composable
+private fun AckBox(title: String, progress: String, all: Boolean, enabled: Boolean, allLabel: String, onAll: (Boolean) -> Unit, caption: String? = null, rows: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, C.border, shape)) {
+        Column(Modifier.fillMaxWidth().background(C.subtle).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = SectionStyle, modifier = Modifier.weight(1f).semantics { heading() })
+                NfBadge(progress, if (all) Tone.Success else Tone.Warning)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(all, onAll, enabled = enabled, modifier = Modifier.semantics { contentDescription = allLabel })
+                    Text("모두", style = CaptionStyle, color = C.text, modifier = Modifier.padding(end = 8.dp))
+                }
+            }
+            caption?.let { Text(it, style = CaptionStyle) }
+        }
+        rows()
+    }
 }
 
 @Composable
-private fun CheckRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+private fun AckRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp)) {
         Checkbox(checked, onChange, enabled = enabled, modifier = Modifier.semantics { contentDescription = label })
-        Text(label, Modifier.weight(1f), style = BodyStyle)
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) { content() }
     }
 }
+
+/** Server reasons end in "…입니다." / "…습니다."; the dialog shows them as short plain phrases. */
+private fun plainReason(message: String) = message.trim().removeSuffix(".").removeSuffix("입니다").removeSuffix("습니다").trim()
+
+/** Short labels for the hard rules a candidate can break; unknown codes fall back to the server message. */
+private val blockReasons = mapOf(
+    "SAME_DAY_SHIFT" to "같은 날 근무 있음", "SHIFT_TIME_OVERLAP" to "근무 시간 겹침",
+    "SENIOR_REQUIRED" to "선임 아님", "QUALIFICATION_MISSING" to "선임 아님",
+    "CROSS_TEAM_NOT_ALLOWED" to "팀 지원 허용 밖", "REST_AFTER_NIGHT" to "전날 Night",
+    "REST_AFTER_EVENING" to "전날 Evening", "CONSECUTIVE_WORK_LIMIT" to "연속 근무 한도",
+    "REST_DAY_ASSIGNMENT_CONFLICT" to "휴식일", "REST_DAY_CONFLICT" to "휴식일",
+    "CONFIRMED_OFF_REQUEST" to "확정 희망 오프", "SHIFT_KIND_NOT_ALLOWED" to "근무 형태 밖",
+    "APPROVED_LEAVE_OVERLAP" to "승인 휴가", "APPROVED_HALF_DAY_OVERLAP" to "반차",
+    "NURSE_INACTIVE" to "비활성", "STAFF_INACTIVE" to "비활성", "MEMBERSHIP_INACTIVE_OR_MISSING" to "비활성",
+)
+private fun blockLabel(d: RuleDiagnosticDto) = blockReasons[d.code] ?: plainReason(d.message)
+
+/** Nurses who cannot take the slot: the most common reasons first, then one row per nurse with short reason chips. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BlockedCandidates(blocked: List<Candidate>) {
+    val shape = RoundedCornerShape(12.dp)
+    val counts = blocked.flatMap { c -> c.hard.map(::blockLabel).distinct() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, C.border, shape)) {
+        Column(Modifier.fillMaxWidth().background(C.subtle).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("많은 이유", style = CaptionStyle, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                counts.forEach { (label, n) -> NfBadge("$label ${n}명", Tone.Brand) }
+            }
+        }
+        blocked.forEachIndexed { index, c ->
+            if (index > 0) NfDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = "${c.displayName} 배치 불가: ${c.hard.joinToString(", ") { it.message }}" },
+                verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(c.displayName, style = BodyStyle, fontWeight = FontWeight.Medium, modifier = Modifier.width(64.dp).padding(top = 2.dp))
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    c.hard.map(::blockLabel).distinct().forEach { NfBadge(it, Tone.Danger) }
+                }
+            }
+        }
+    }
+}
+
 
