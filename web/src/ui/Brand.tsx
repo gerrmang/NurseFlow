@@ -2,7 +2,7 @@
 export function BrandMark({ size = 40, light = false }: { size?: number; light?: boolean }) {
   const cells = [[14.8, 3.2], [3.2, 14.8], [14.8, 14.8], [26.4, 14.8], [14.8, 26.4]]
   return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="nf-mark">
-    {cells.map(([x, y], i) => <rect key={i} x={x} y={y} width="10.4" height="10.4" rx="2.6" fill={light ? (i === 2 ? '#a1a1aa' : '#fff') : (i === 2 ? '#a1a1aa' : '#18181b')} />)}
+    {cells.map(([x, y], i) => <rect key={i} x={x} y={y} width="10.4" height="10.4" rx="2.6" fill={light ? (i === 2 ? '#6fd3bd' : '#fff') : (i === 2 ? '#6fd3bd' : '#0a7f6b')} />)}
   </svg>
 }
 

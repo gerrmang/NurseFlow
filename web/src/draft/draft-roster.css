@@ -187,7 +187,7 @@
 .grid-short button.link { min-height: 0; padding: 0; color: var(--error); font-size: 12px; font-weight: 700; }
 .draft-page button.grid-cell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; min-height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; }
 .draft-page button.grid-cell:hover:not(:disabled) { background: var(--subtle); }
-.draft-page .grid-selected button.grid-cell { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 2px #18181b33; }
+.draft-page .grid-selected button.grid-cell { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 2px #0a7f6b33; }
 .grid-changed-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; }
 .grid-cell .grid-changed-dot { position: absolute; top: 2px; right: 2px; }
 .grid-diff { background: #fffbeb !important; }

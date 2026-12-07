@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.sp
 import com.nurseflow.app.R
 
 /**
- * Same tokens as the web client after its redesign (#93, #103): indigo brand, navy chrome, light only
+ * Same tokens as the web client after its redesign (#93, #103): emerald brand, charcoal chrome, light only
  * (design decision 2), shift colours of web/src/redesign.css.
  */
 object NurseFlowColors {
@@ -31,11 +31,11 @@ object NurseFlowColors {
     val text = Color(0xFF18181B)
     val secondary = Color(0xFF5F5F6A)
     val muted = Color(0xFF7A7A84)
-    val brand = Color(0xFF18181B)
-    val brandBright = Color(0xFF3F3F46)
-    val brandDeep = Color(0xFF18181B)
-    val brandSoft = Color(0xFFF1F1F3)
-    val violet = Color(0xFF3F3F46)
+    val brand = Color(0xFF0A7F6B)
+    val brandBright = Color(0xFF14A38A)
+    val brandDeep = Color(0xFF08665A)
+    val brandSoft = Color(0xFFE3F3EF)
+    val violet = Color(0xFF6FD3BD)
     val navy = Color(0xFF141416)
     val navy2 = Color(0xFF1C1C1F)
     val danger = Color(0xFFD1343A)
