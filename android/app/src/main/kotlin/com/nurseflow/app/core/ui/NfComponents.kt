@@ -160,31 +160,31 @@ fun NfSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Mo
     ) { Text(text, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
 }
 
-/** Gradient summary block at the top of a home (web .home-hero). */
+/** Plain summary card at the top of a home (web .home-hero): title plus the next actions. */
 @Composable
 fun NfHero(caption: String, title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(16.dp)
     Column(
-        modifier.fillMaxWidth().shadow(6.dp, shape, ambientColor = C.brand, spotColor = C.brand).clip(shape).background(C.heroBrush).padding(22.dp),
+        modifier.fillMaxWidth().clip(shape).background(C.surface).border(1.dp, C.border, shape).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(caption, color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.bodyMedium)
-        Text(title, color = Color.White, style = MaterialTheme.typography.headlineMedium)
+        Text(caption, color = C.secondary, style = MaterialTheme.typography.bodyMedium)
+        Text(title, color = C.text, style = MaterialTheme.typography.headlineMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }
 
-/** A white button on the hero for the first action, translucent outlined for the others. */
+/** A filled brand button on the hero for the first action, outlined for the others. */
 @Composable
 fun HeroButton(text: String, onClick: () -> Unit, primary: Boolean, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier.heightIn(min = 44.dp).clip(shape)
-            .background(if (primary) Color.White else Color.White.copy(alpha = 0.12f))
-            .border(1.dp, Color.White.copy(alpha = if (primary) 1f else 0.35f), shape)
+            .background(if (primary) C.brand else C.surface)
+            .border(1.dp, if (primary) C.brand else C.borderStrong, shape)
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = if (primary) C.brandDeep else Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1) }
+    ) { Text(text, color = if (primary) Color.White else C.text, style = MaterialTheme.typography.titleSmall, maxLines = 1) }
 }
 
 /** A tappable row with an optional count and a chevron (web .todo-list). */
@@ -217,7 +217,7 @@ fun NfDivider() = HorizontalDivider(color = C.border, thickness = 1.dp)
 @Composable
 fun NfAvatar(text: String, size: Dp = 36.dp, modifier: Modifier = Modifier) {
     Box(
-        modifier.size(size).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(C.brandBright, C.violet))),
+        modifier.size(size).clip(CircleShape).background(C.brand),
         contentAlignment = Alignment.Center,
     ) { Text(text.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.42f).sp) }
 }

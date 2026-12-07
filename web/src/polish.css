@@ -41,7 +41,7 @@ p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius:
 .empty-state strong { color: var(--text); font-size: 15px; }
 
 /* "지금 적용 중" summary */
-.applied-summary { margin: 16px 0; padding: 16px 20px; border-radius: 14px; background: linear-gradient(135deg, #f3f2ff, #f7f5ff); border: 1px solid #dedcff; }
+.applied-summary { margin: 16px 0; padding: 16px 20px; border-radius: 14px; background: #f6f6fd; border: 1px solid #e2e2f4; }
 .applied-title { font-size: 12px; font-weight: 700; color: var(--brand-deep); letter-spacing: .02em; }
 .applied-summary ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
 .applied-summary li { padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid #dedcff; font-weight: 700; font-size: 13px; }
@@ -91,7 +91,7 @@ p.success::before { content: '✓'; flex: 0 0 20px; height: 20px; border-radius:
 
 /* Ward chooser */
 .wards-page { max-width: none !important; padding: 0 !important; }
-.chooser { min-height: 100svh; padding: 24px; background: radial-gradient(1200px 500px at 50% -10%, #eceaff 0%, transparent 60%), var(--bg); }
+.chooser { min-height: 100svh; padding: 24px; background: var(--bg); }
 .chooser-corner { position: fixed; top: 24px; left: 24px; z-index: 5; display: inline-flex; padding: 18px 26px; border-radius: 20px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); }
 .chooser-main { width: min(760px, 100%); margin: 48px auto 0; }
 /* 고정 배너와 본문이 겹치지 않도록: 넓은 화면은 본문이 가운데라 여유가 있고, 좁으면 배너 높이만큼 내린다 */

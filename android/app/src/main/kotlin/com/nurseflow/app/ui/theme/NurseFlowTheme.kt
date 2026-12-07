@@ -8,6 +8,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -57,8 +58,8 @@ object NurseFlowColors {
     val sofFg = Color(0xFF5B3FA8)
     val leaveBg = Color(0xFFF7E6EE)
     val leaveFg = Color(0xFF93285F)
-    /** The web home hero: indigo to violet. */
-    val heroBrush: Brush get() = Brush.linearGradient(listOf(brand, Color(0xFF6D3FE8), violet))
+    /** One flat brand fill for coloured headers; no gradients (they read as template decoration). */
+    val heroBrush: Brush get() = SolidColor(brand)
 }
 
 /** Noto Sans KR (variable font) for every text, as on the web (design decision 1). */
