@@ -86,7 +86,7 @@ fun NfCard(modifier: Modifier = Modifier, padding: Dp = 18.dp, onClick: (() -> U
     Column(
         modifier
             .fillMaxWidth()
-            .shadow(2.dp, shape, ambientColor = Color(0x14161833), spotColor = Color(0x14161833))
+            .shadow(2.dp, shape, ambientColor = Color(0x14000000), spotColor = Color(0x14000000))
             .clip(shape)
             .background(C.surface)
             .border(1.dp, C.border, shape)
