@@ -87,19 +87,23 @@ export function LoginPage() {
     <main className="auth-page">
       <h1 className="sr-only">로그인</h1>
       <aside className="auth-hero" aria-label="NurseFlow 소개">
-        <Brand />
+        <Brand light />
         <div className="auth-hero-copy">
-          <h2>병동 근무표</h2>
-          <p>희망 오프를 모으고, 초안을 짜고, 확정한 근무표를 간호사에게 공개해요.</p>
+          <p className="auth-eyebrow">병동 근무표 관리</p>
+          <h2>규칙 확인은 시스템이,<br />근무표는 한 화면에서.</h2>
+          <p>희망 오프 취합부터 자동 배치, 확정·공개까지. 관리자와 간호사가 같은 근무표를 봐요.</p>
         </div>
         <div className="auth-preview" aria-hidden="true">
-          <div className="auth-preview-head"><span>12월 근무표</span><span>예시</span></div>
+          <div className="auth-preview-head"><span>12월 근무표</span><span className="auth-preview-pill">공개됨</span></div>
           <table>
             <thead><tr><th />{['월', '화', '수', '목', '금', '토', '일'].map(d => <th key={d}>{d}</th>)}</tr></thead>
             <tbody>{PREVIEW.map(([name, ...codes]) => <tr key={name}><th>{name}</th>{codes.map((code, i) => <td key={i}><ShiftChip code={code} /></td>)}</tr>)}</tbody>
           </table>
         </div>
-        <p className="auth-hero-foot">계정은 병동 관리자가 보낸 초대 링크로 만들어요.</p>
+        <ul className="auth-points">
+          <li><strong>Night 다음날 Day 금지</strong> 같은 필수 규칙을 서버가 확인</li>
+          <li><strong>초안은 비공개</strong>, 확정한 근무표만 간호사에게 공개</li>
+        </ul>
       </aside>
 
       <section className="auth-panel" aria-label="로그인">
