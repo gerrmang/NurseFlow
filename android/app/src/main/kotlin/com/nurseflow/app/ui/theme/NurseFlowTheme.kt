@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.sp
 import com.nurseflow.app.R
 
 /**
- * Same tokens as the web client after its redesign (#93, #103): emerald brand, charcoal chrome, light only
+ * Same tokens as the web client after its redesign (#93, #103): emerald brand, light mint chrome, light only
  * (design decision 2), shift colours of web/src/redesign.css.
  */
 object NurseFlowColors {
@@ -36,8 +36,11 @@ object NurseFlowColors {
     val brandDeep = Color(0xFF08665A)
     val brandSoft = Color(0xFFE3F3EF)
     val violet = Color(0xFF6FD3BD)
-    val navy = Color(0xFF141416)
-    val navy2 = Color(0xFF1C1C1F)
+    val navy = Color(0xFF12312B)
+    val navy2 = Color(0xFF1F3B35)
+    /** Light mint surface for the login header (web sidebar and login hero). */
+    val mint = Color(0xFFEEF7F4)
+    val mintBorder = Color(0xFFD6EBE4)
     val danger = Color(0xFFD1343A)
     val dangerSoft = Color(0xFFFDECEC)
     val warning = Color(0xFF8F5800)

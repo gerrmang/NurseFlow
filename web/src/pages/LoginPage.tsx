@@ -87,7 +87,7 @@ export function LoginPage() {
     <main className="auth-page">
       <h1 className="sr-only">로그인</h1>
       <aside className="auth-hero" aria-label="NurseFlow 소개">
-        <Brand light />
+        <Brand />
         <div className="auth-hero-copy">
           <h2>병동 근무표</h2>
           <p>희망 오프를 모으고, 초안을 짜고, 확정한 근무표를 간호사에게 공개해요.</p>
