@@ -26,12 +26,9 @@ const PREVIEW = [
   ['최유나', 'OF', 'D', 'E', 'N', 'N', 'OF', 'D'],
 ]
 
-type Social = 'kakao' | 'google' | 'apple' | 'naver'
-
 /**
  * Sign-in (who: every nurse and ward admin; why: reach their ward's roster).
  * The ID/password form signs in to the local demo runtime's fictional accounts; Kakao is the real login.
- * Google·Apple·Naver are placeholders until the server supports them.
  */
 export function LoginPage() {
   const manager = useSessionManager()
@@ -78,10 +75,10 @@ export function LoginPage() {
     startDemo('form', account.role)
   }
 
-  const social = (kind: Social) => {
-    if (kind === 'kakao') { void start('kakao'); return }
+  /** Naver·Apple·Google are shown for the planned sign-in options; the server supports only Kakao for now. */
+  const notYet = (provider: string) => {
     setErrorCode(null)
-    setInfo(`${({ google: 'Google', apple: 'Apple', naver: '네이버' } as const)[kind]} 로그인은 곧 열려요. 지금은 아이디 또는 카카오로 로그인해 주세요.`)
+    setInfo(`${provider} 로그인은 준비 중이에요. 지금은 아이디나 카카오로 로그인해 주세요.`)
   }
 
   const disabled = busy !== null || cookiesDisabled
@@ -113,8 +110,7 @@ export function LoginPage() {
         <div className="auth-card">
           <div className="auth-mobile-brand"><Brand /></div>
           <header className="auth-card-head">
-            <h2>다시 오신 걸 환영해요</h2>
-            <p>병동 계정으로 로그인해 주세요.</p>
+            <h2>로그인</h2>
           </header>
           <RestoreNotice />
           {notice && !errorCode && !info && <p role="status" className="notice">{noticeMessage(notice)}</p>}
@@ -138,17 +134,17 @@ export function LoginPage() {
             <button type="submit" className="auth-submit" disabled={disabled}>{busy === 'form' ? '로그인하는 중…' : '로그인'}</button>
           </form>
 
-          <div className="auth-divider"><span>또는 간편 로그인</span></div>
+          <div className="auth-divider"><span>또는</span></div>
           <div className="auth-social">
-            <button type="button" className="social social-kakao" onClick={() => social('kakao')} disabled={disabled}><KakaoIcon />{busy === 'kakao' ? '카카오로 이동하는 중…' : '카카오로 시작하기'}</button>
-            <button type="button" className="social social-google" onClick={() => social('google')} disabled={disabled}><GoogleIcon />Google로 계속하기</button>
-            <button type="button" className="social social-apple" onClick={() => social('apple')} disabled={disabled}><AppleIcon />Apple로 계속하기</button>
-            <button type="button" className="social social-naver" onClick={() => social('naver')} disabled={disabled}><NaverIcon />네이버로 계속하기</button>
+            <button type="button" className="social social-kakao" onClick={() => void start('kakao')} disabled={disabled}><KakaoIcon />{busy === 'kakao' ? '카카오로 이동하는 중…' : '카카오로 시작하기'}</button>
+            <button type="button" className="social social-naver" onClick={() => notYet('네이버')} disabled={disabled}><NaverIcon />네이버로 시작하기</button>
+            <button type="button" className="social social-apple" onClick={() => notYet('Apple')} disabled={disabled}><AppleIcon />Apple로 시작하기</button>
+            <button type="button" className="social social-google" onClick={() => notYet('Google')} disabled={disabled}><GoogleIcon />Google로 시작하기</button>
           </div>
 
           <details className="auth-demo" open>
-            <summary>시연 계정으로 바로 둘러보기</summary>
-            <p>서버 없이 가상 병동(12월 공개 근무표, 1월 초안·희망 오프)을 둘러봐요. 자동배치·칸 수정·설정 변경·희망 오프 신청을 직접 해 볼 수 있고, 바꾼 내용은 서버에 저장되지 않아 새로고침하면 처음 상태로 돌아가요.</p>
+            <summary>시연 계정으로 둘러보기</summary>
+            <p>가상 병동에서 12월 공개 근무표와 1월 초안을 직접 만져 볼 수 있어요. 바꾼 내용은 저장되지 않고, 새로고침하면 처음으로 돌아가요.</p>
             <div className="auth-demo-list">
               {DEMO_ACCOUNTS.map(account => (
                 <button key={account.id} type="button" className="secondary" disabled={disabled} onClick={() => startDemo(`demo:${account.id}`, account.role)}>
@@ -168,6 +164,7 @@ export function LoginPage() {
 function KakaoIcon() {
   return <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.33C5.86 3.33 2.5 5.94 2.5 9.17c0 2.08 1.38 3.9 3.47 4.94l-.72 2.63c-.07.24.2.42.4.29l3.14-2.08c.39.04.79.05 1.21.05 4.14 0 7.5-2.61 7.5-5.83S14.14 3.33 10 3.33z" fill="#191600" /></svg>
 }
+
 function GoogleIcon() {
   return <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" /><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" /><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" /><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" /></svg>
 }

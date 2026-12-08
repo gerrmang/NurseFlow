@@ -9,7 +9,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,10 +36,10 @@ fun LoginScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().background(C.canvas).verticalScroll(rememberScrollState())) {
-        Column(Modifier.fillMaxWidth().background(C.heroBrush).padding(horizontal = 24.dp, vertical = 40.dp)) {
-            Text("NurseFlow", style = MaterialTheme.typography.displaySmall, color = Color.White)
+        Column(Modifier.fillMaxWidth().background(C.mint).padding(horizontal = 24.dp, vertical = 40.dp)) {
+            Text("NurseFlow", style = MaterialTheme.typography.displaySmall, color = C.brandDeep)
             Spacer(Modifier.height(8.dp))
-            Text("근무표 작성부터 공개, 희망 오프까지 병동 근무를 한곳에서", style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.85f))
+            Text("병동 근무표와 희망 오프", style = MaterialTheme.typography.bodyLarge, color = C.navy2)
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (invitationWaiting) NfCard {

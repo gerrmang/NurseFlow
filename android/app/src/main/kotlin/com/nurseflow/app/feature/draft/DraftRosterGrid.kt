@@ -130,7 +130,7 @@ fun DraftRosterGrid(s: DraftReviewState, model: DraftReviewViewModel) {
                     val wd = RosterGridModel.weekday(d)
                     val on = selected == key
                     Box(Modifier.size(CELL)
-                        .background(when { on -> C.brandSoft; wd == 0 || wd == 6 -> C.subtle; i % 2 == 1 -> Color(0xFFFAFBFD); else -> C.surface })
+                        .background(when { on -> C.brandSoft; wd == 0 || wd == 6 -> C.subtle; i % 2 == 1 -> Color(0xFFFAFAFA); else -> C.surface })
                         .then(if (on) Modifier.border(2.dp, C.brand) else Modifier)
                         .semantics { this.selected = on; contentDescription = "${n.displayName} $d ${code ?: "미배정"}" }
                         .clickable(enabled = !s.locked, role = Role.Button) { selected = if (on) null else key },
@@ -157,7 +157,7 @@ private fun PickButton(text: String, code: String?, enabled: Boolean, onClick: (
 
 @Composable
 private fun GridLabel(text: String, header: Boolean = false, stripe: Boolean = false, height: androidx.compose.ui.unit.Dp = CELL) {
-    Box(Modifier.height(height).fillMaxWidth().background(if (header) C.subtle else if (stripe) Color(0xFFFAFBFD) else C.surface).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.height(height).fillMaxWidth().background(if (header) C.subtle else if (stripe) Color(0xFFFAFAFA) else C.surface).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
         Text(text, fontSize = if (header) 11.sp else 12.sp, color = if (header) C.secondary else C.text, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = if (header) FontWeight.Normal else FontWeight.Medium)
     }

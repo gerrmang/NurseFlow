@@ -112,7 +112,7 @@ export function WardShell({ wardId, children }: { wardId: string; children: Reac
     <WardContext.Provider value={ward}>
       <div className="ward-shell">
         <aside className="shell-sidebar">
-          <div className="shell-brand"><Brand light /></div>
+          <div className="shell-brand"><Brand /></div>
           <Link className="shell-ward" to="/wards" aria-label={`병동 바꾸기${ward ? ` (현재 ${ward.wardName})` : ''}`}>
             <span className="shell-ward-icon" aria-hidden="true">{(ward?.wardName ?? '병').slice(0, 1)}</span>
             <span className="shell-ward-copy">

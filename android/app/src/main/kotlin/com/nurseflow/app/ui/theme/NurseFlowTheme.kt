@@ -8,6 +8,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -18,25 +19,28 @@ import androidx.compose.ui.unit.sp
 import com.nurseflow.app.R
 
 /**
- * Same tokens as the web client after its redesign (#93, #103): indigo brand, navy chrome, light only
+ * Same tokens as the web client after its redesign (#93, #103): emerald brand, light mint chrome, light only
  * (design decision 2), shift colours of web/src/redesign.css.
  */
 object NurseFlowColors {
-    val canvas = Color(0xFFF5F6FB)
+    val canvas = Color(0xFFF6F6F7)
     val surface = Color(0xFFFFFFFF)
-    val subtle = Color(0xFFF0F2F8)
-    val border = Color(0xFFE6E8F0)
-    val borderStrong = Color(0xFFCFD3E1)
-    val text = Color(0xFF161A2E)
-    val secondary = Color(0xFF5D6480)
-    val muted = Color(0xFF7A809A)
-    val brand = Color(0xFF4F46E5)
-    val brandBright = Color(0xFF5B5BF0)
-    val brandDeep = Color(0xFF3730A3)
-    val brandSoft = Color(0xFFEEF0FF)
-    val violet = Color(0xFF7C3AED)
-    val navy = Color(0xFF12142B)
-    val navy2 = Color(0xFF1B1E3D)
+    val subtle = Color(0xFFF1F1F3)
+    val border = Color(0xFFE6E6E9)
+    val borderStrong = Color(0xFFD4D4D8)
+    val text = Color(0xFF18181B)
+    val secondary = Color(0xFF5F5F6A)
+    val muted = Color(0xFF7A7A84)
+    val brand = Color(0xFF0A7F6B)
+    val brandBright = Color(0xFF14A38A)
+    val brandDeep = Color(0xFF08665A)
+    val brandSoft = Color(0xFFE3F3EF)
+    val violet = Color(0xFF6FD3BD)
+    val navy = Color(0xFF12312B)
+    val navy2 = Color(0xFF1F3B35)
+    /** Light mint surface for the login header (web sidebar and login hero). */
+    val mint = Color(0xFFEEF7F4)
+    val mintBorder = Color(0xFFD6EBE4)
     val danger = Color(0xFFD1343A)
     val dangerSoft = Color(0xFFFDECEC)
     val warning = Color(0xFF8F5800)
@@ -57,8 +61,8 @@ object NurseFlowColors {
     val sofFg = Color(0xFF5B3FA8)
     val leaveBg = Color(0xFFF7E6EE)
     val leaveFg = Color(0xFF93285F)
-    /** The web home hero: indigo to violet. */
-    val heroBrush: Brush get() = Brush.linearGradient(listOf(brand, Color(0xFF6D3FE8), violet))
+    /** One flat brand fill for coloured headers; no gradients (they read as template decoration). */
+    val heroBrush: Brush get() = SolidColor(brand)
 }
 
 /** Noto Sans KR (variable font) for every text, as on the web (design decision 1). */

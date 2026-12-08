@@ -1,12 +1,8 @@
-import { useId } from 'react'
-
 /** The NurseFlow cross mark, drawn inline so it follows the theme (a light variant sits on the dark sidebar). */
 export function BrandMark({ size = 40, light = false }: { size?: number; light?: boolean }) {
-  const id = useId()
   const cells = [[14.8, 3.2], [3.2, 14.8], [14.8, 14.8], [26.4, 14.8], [14.8, 26.4]]
   return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="nf-mark">
-    <defs><linearGradient id={id} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={light ? '#c7d2fe' : '#6366f1'} /><stop offset="1" stopColor={light ? '#a5b4fc' : '#8b5cf6'} /></linearGradient></defs>
-    {cells.map(([x, y], i) => <rect key={i} x={x} y={y} width="10.4" height="10.4" rx="2.6" fill={i === 2 ? (light ? '#fff' : '#4338ca') : `url(#${id})`} />)}
+    {cells.map(([x, y], i) => <rect key={i} x={x} y={y} width="10.4" height="10.4" rx="2.6" fill={light ? (i === 2 ? '#6fd3bd' : '#fff') : (i === 2 ? '#6fd3bd' : '#0a7f6b')} />)}
   </svg>
 }
 

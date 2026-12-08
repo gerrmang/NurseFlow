@@ -132,7 +132,7 @@ function HomeHero({ wardId, ward, admin, today }: { wardId: string; ward: WardMe
   const nextMonth = moveMonth(today.slice(0, 7), 1)
   return <section className="home-hero" aria-label="병동 요약">
     <p>{ward.hospitalName ? `${ward.hospitalName} · ` : ''}{koreanDay(today)}</p>
-    <h1>{admin ? `${ward.wardName} 근무 현황` : `${ward.wardName}, 오늘도 안전한 근무 되세요`}</h1>
+    <h1>{ward.wardName}</h1>
     <div className="home-hero-actions">
       {admin ? <>
         <Link className="button" to={`${wardPath(wardId, 'draft-roster')}?${new URLSearchParams({ month: nextMonth })}`}>{monthNumber(nextMonth)}월 근무표 만들기</Link>
