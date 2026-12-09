@@ -7,3 +7,8 @@
 .DS_Store
 .claude/worktrees/
 .claude/settings.local.json
+
+# Android release signing keys: never commit (see .github/workflows/android-release.yml)
+*.jks
+*.keystore
+*.keystore.base64

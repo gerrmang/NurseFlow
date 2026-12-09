@@ -17,7 +17,26 @@ val localProperties = Properties().apply {
 val kakaoNativeAppKey: String = localProperties.getProperty("kakao.nativeAppKey") ?: System.getenv("KAKAO_NATIVE_APP_KEY") ?: ""
 fun String.withTrailingSlash() = if (endsWith("/")) this else "$this/" // Retrofit requires it
 val debugApiBaseUrl: String = (localProperties.getProperty("nurseflow.apiBaseUrl") ?: "http://10.0.2.2:8080/").withTrailingSlash()
-val releaseApiBaseUrl: String = (localProperties.getProperty("nurseflow.releaseApiBaseUrl") ?: "https://api.nurseflow.invalid/").withTrailingSlash()
+// CI (GitHub Actions) passes the same values as environment variables; local.properties wins locally.
+fun buildValue(property: String, env: String): String? =
+    localProperties.getProperty(property)?.takeIf { it.isNotBlank() } ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+val releaseApiBaseUrl: String =
+    (buildValue("nurseflow.releaseApiBaseUrl", "NURSEFLOW_RELEASE_API_BASE_URL") ?: "https://api.nurseflow.invalid/").withTrailingSlash()
+// Release versions come from the Git tag in CI (v0.2.0 -> 0.2.0); versionCode must grow for in-place updates.
+val appVersionName: String = buildValue("nurseflow.versionName", "NURSEFLOW_VERSION_NAME") ?: "0.1.0"
+val appVersionCode: Int = buildValue("nurseflow.versionCode", "NURSEFLOW_VERSION_CODE")?.toInt() ?: 1
+
+// Release signing. The keystore file and passwords are never committed: CI decodes the keystore from
+// GitHub Secrets into a temporary file. Without all four values the release APK stays unsigned.
+//   nurseflow.signing.storeFile / NURSEFLOW_SIGNING_STORE_FILE         path to the .jks file
+//   nurseflow.signing.storePassword / NURSEFLOW_SIGNING_STORE_PASSWORD
+//   nurseflow.signing.keyAlias / NURSEFLOW_SIGNING_KEY_ALIAS
+//   nurseflow.signing.keyPassword / NURSEFLOW_SIGNING_KEY_PASSWORD
+val signingStoreFile = buildValue("nurseflow.signing.storeFile", "NURSEFLOW_SIGNING_STORE_FILE")
+val signingStorePassword = buildValue("nurseflow.signing.storePassword", "NURSEFLOW_SIGNING_STORE_PASSWORD")
+val signingKeyAlias = buildValue("nurseflow.signing.keyAlias", "NURSEFLOW_SIGNING_KEY_ALIAS")
+val signingKeyPassword = buildValue("nurseflow.signing.keyPassword", "NURSEFLOW_SIGNING_KEY_PASSWORD")
+val hasReleaseSigning = listOf(signingStoreFile, signingStorePassword, signingKeyAlias, signingKeyPassword).all { it != null }
 
 android {
     namespace = "com.nurseflow.app"
@@ -27,11 +46,22 @@ android {
         applicationId = "com.nurseflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         buildConfigField("String", "KAKAO_NATIVE_APP_KEY", "\"$kakaoNativeAppKey\"")
         manifestPlaceholders["kakaoScheme"] = "kakao$kakaoNativeAppKey"
         testInstrumentationRunner = "com.nurseflow.app.test.IsolatedSessionTestRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(signingStoreFile!!)
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -44,6 +74,7 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             // No production link format yet (HTTPS App Links are a follow-up): issuance is disabled.
             buildConfigField("String", "INVITE_LINK_BASE", "\"\"")
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 
