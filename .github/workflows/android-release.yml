@@ -19,6 +19,7 @@ on:
     branches: [dev, main]
     paths:
       - .github/workflows/android-release.yml
+      - .github/scripts/check-release-tag.sh
       - android/app/build.gradle.kts
       - android/build.gradle.kts
 
@@ -42,13 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check release tag
+      - name: Check release tag and build commit
         if: env.PUBLISH == 'true'
         run: |
-          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::릴리스 태그는 v0.2.0 처럼 v+숫자.숫자.숫자 형식이어야 합니다: $RELEASE_TAG"
-            exit 1
-          fi
+          .github/scripts/check-release-tag.sh "$RELEASE_TAG" "$GITHUB_SHA"
           echo "NURSEFLOW_VERSION_NAME=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
           # 앱 업데이트 설치가 되려면 versionCode가 계속 커져야 한다. 실행 번호는 저장소에서 계속 증가한다.
           echo "NURSEFLOW_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
@@ -148,6 +146,7 @@ jobs:
           APK: ${{ steps.apk.outputs.file }}
           PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
         run: |
+          .github/scripts/check-release-tag.sh "$RELEASE_TAG" "$GITHUB_SHA"
           flags=()
           [ "$PRERELEASE" = 'true' ] && flags+=(--prerelease)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
