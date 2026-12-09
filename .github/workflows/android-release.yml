@@ -1,0 +1,164 @@
+name: Android release APK
+
+# v로 시작하는 태그(예: v0.2.0)를 올리거나 Actions 화면에서 수동 실행하면
+# 서명된 release APK를 빌드해 GitHub Release에 첨부한다.
+# 이 워크플로 파일이나 Android 빌드 설정을 바꾸는 PR에서는 서명·배포 없이 release 빌드만 확인한다.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '만들 릴리스 태그 (예: v0.2.0). 선택한 브랜치의 최신 커밋에 붙는다.'
+        required: true
+      prerelease:
+        description: '시험판(Pre-release)으로 표시'
+        type: boolean
+        default: true
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - .github/workflows/android-release.yml
+      - android/app/build.gradle.kts
+      - android/build.gradle.kts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    name: Build release APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Release 생성과 APK 첨부
+    env:
+      # PR 검사에서는 서명·배포하지 않는다.
+      PUBLISH: ${{ github.event_name != 'pull_request' }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check release tag
+        if: env.PUBLISH == 'true'
+        run: |
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::릴리스 태그는 v0.2.0 처럼 v+숫자.숫자.숫자 형식이어야 합니다: $RELEASE_TAG"
+            exit 1
+          fi
+          echo "NURSEFLOW_VERSION_NAME=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+          # 앱 업데이트 설치가 되려면 versionCode가 계속 커져야 한다. 실행 번호는 저장소에서 계속 증가한다.
+          echo "NURSEFLOW_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare signing key
+        if: env.PUBLISH == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=()
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::서명 Secret이 비어 있습니다(${missing[*]}). PR 설명의 'Secrets 등록' 단계를 확인하세요. 서명 없는 APK는 설치할 수 없어 배포하지 않습니다."
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/nurseflow-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          {
+            echo "NURSEFLOW_SIGNING_STORE_FILE=$keystore"
+            echo "NURSEFLOW_SIGNING_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "NURSEFLOW_SIGNING_KEY_ALIAS=$KEY_ALIAS"
+            echo "NURSEFLOW_SIGNING_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          # 카카오 개발자 콘솔에 등록할 릴리스 키 해시(인증서에서 나오는 공개 값)를 실행 요약에 남긴다.
+          hash=$(keytool -exportcert -alias "$KEY_ALIAS" -keystore "$keystore" -storepass "$STORE_PASSWORD" | openssl sha1 -binary | openssl base64)
+          {
+            echo "### 카카오 릴리스 키 해시"
+            echo
+            echo "카카오 개발자 콘솔 > 앱 > 플랫폼 > Android > 키 해시에 아래 값을 추가하세요."
+            echo
+            echo '```'
+            echo "$hash"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check server address and Kakao key
+        env:
+          API_BASE_URL: ${{ vars.NURSEFLOW_RELEASE_API_BASE_URL }}
+          HAS_KAKAO_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY != '' }}
+        run: |
+          if [ "$PUBLISH" = 'true' ] && [ "$HAS_KAKAO_KEY" != 'true' ]; then
+            echo "::warning::KAKAO_NATIVE_APP_KEY Secret이 없어 이 APK에서는 카카오 로그인이 동작하지 않습니다."
+          fi
+          if [ -z "$API_BASE_URL" ]; then
+            echo "::warning::NURSEFLOW_RELEASE_API_BASE_URL 변수가 없어 서버 주소가 비어 있습니다. 이 APK는 데모 모드로만 쓸 수 있고 실제 로그인은 연결되지 않습니다."
+          elif ! [[ "$API_BASE_URL" =~ ^https:// ]]; then
+            echo "::error::release 앱은 HTTPS만 허용합니다. NURSEFLOW_RELEASE_API_BASE_URL을 https:// 로 시작하게 바꾸세요."
+            exit 1
+          fi
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          NURSEFLOW_RELEASE_API_BASE_URL: ${{ vars.NURSEFLOW_RELEASE_API_BASE_URL }}
+          KAKAO_NATIVE_APP_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify signature and name APK
+        id: apk
+        run: |
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if [ "$PUBLISH" = 'true' ]; then
+            src=android/app/build/outputs/apk/release/app-release.apk
+            "$build_tools/apksigner" verify --print-certs "$src" | grep -v -i 'digest' || true
+            "$build_tools/apksigner" verify "$src"
+            out="NurseFlow-${RELEASE_TAG}.apk"
+          else
+            src=android/app/build/outputs/apk/release/app-release-unsigned.apk
+            out="NurseFlow-pr-${{ github.event.pull_request.number }}-unsigned.apk"
+          fi
+          cp "$src" "$out"
+          "$build_tools/aapt2" dump badging "$out" | head -1
+          echo "file=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Keep APK as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.apk.outputs.file }}
+          path: ${{ steps.apk.outputs.file }}
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.apk.outputs.file }}
+          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+        run: |
+          flags=()
+          [ "$PRERELEASE" = 'true' ] && flags+=(--prerelease)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            # 같은 태그로 다시 실행하면 기존 Release의 APK만 교체한다.
+            gh release upload "$RELEASE_TAG" "$APK" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$APK" \
+              --target "$GITHUB_SHA" \
+              --title "NurseFlow ${RELEASE_TAG}" \
+              --generate-notes \
+              "${flags[@]}"
+          fi
+          echo "### Release" >> "$GITHUB_STEP_SUMMARY"
+          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"

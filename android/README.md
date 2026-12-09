@@ -21,7 +21,13 @@ JDK 17 이상과 Android SDK 35가 필요합니다. `android/local.properties`�
 | `sdk.dir` 또는 `ANDROID_HOME` | 설치된 Android SDK 경로 |
 | `kakao.nativeAppKey` 또는 환경변수 `KAKAO_NATIVE_APP_KEY` | Kakao 앱의 네이티브 앱 키 |
 | `nurseflow.apiBaseUrl` | 디버그 API 주소. 기본 `http://10.0.2.2:8080/` |
-| `nurseflow.releaseApiBaseUrl` | 릴리스 HTTPS API 주소. 기본은 연결되지 않는 `https://api.nurseflow.invalid/` |
+| `nurseflow.releaseApiBaseUrl` 또는 환경변수 `NURSEFLOW_RELEASE_API_BASE_URL` | 릴리스 HTTPS API 주소. 기본은 연결되지 않는 `https://api.nurseflow.invalid/` |
+| `nurseflow.versionName`·`nurseflow.versionCode` 또는 `NURSEFLOW_VERSION_NAME`·`NURSEFLOW_VERSION_CODE` | 앱 버전. 기본 `0.1.0`·`1`. CI는 태그에서 채움 |
+| `nurseflow.signing.storeFile`·`storePassword`·`keyAlias`·`keyPassword` 또는 `NURSEFLOW_SIGNING_STORE_FILE`·`_STORE_PASSWORD`·`_KEY_ALIAS`·`_KEY_PASSWORD` | release 서명. 네 값이 모두 있을 때만 서명하고, 없으면 `app-release-unsigned.apk`를 만듭니다. 키 파일(`*.jks`)은 커밋하지 않습니다 |
+
+### 릴리스 APK 배포
+
+`.github/workflows/android-release.yml`이 `v0.2.0` 같은 태그 푸시나 Actions 화면의 수동 실행으로 서명된 APK를 빌드해 GitHub Release에 첨부합니다. 필요한 Secrets는 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `KAKAO_NATIVE_APP_KEY`이고, 서버 주소는 저장소 Variable `NURSEFLOW_RELEASE_API_BASE_URL`(HTTPS)입니다. 서버 주소가 없으면 APK는 데모 모드로만 쓸 수 있습니다. 실행 요약에 카카오 콘솔에 등록할 릴리스 키 해시가 표시됩니다.
 
 Kakao Developers에서 Android 패키지 `com.nurseflow.app`, 사용 중인 서명의 키 해시, Kakao 로그인과 OpenID Connect 설정을 확인하세요. 디버그 로그인 실패 화면에는 키 해시 확인 안내가 표시됩니다. SDK 오류 원문·토큰은 로그에 기록하지 않습니다. 백엔드도 같은 앱에 대한 Kakao audience를 허용해야 합니다. [Kakao 공식 Android 문서](https://developers.kakao.com/docs/ko/kakaologin/android)를 참고하세요.
 
