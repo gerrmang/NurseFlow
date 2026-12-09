@@ -1,0 +1,34 @@
+# NurseFlow 단일 서버 구성: HTTPS 종료, /api/v1 → Spring, 나머지 → 웹 정적 파일(SPA 폴백).
+# 도메인은 .env의 NURSEFLOW_DOMAIN 값으로 채워진다. 인증서는 Caddy가 Let's Encrypt에서 자동 발급·갱신한다.
+#
+# 접근 로그(log 지시어)는 일부러 켜지 않는다. Kakao 콜백 주소의 code·state가 로그에 남으면 안 된다.
+{$NURSEFLOW_DOMAIN} {
+	encode gzip
+
+	# API는 헤더(Origin, Cookie, Set-Cookie, Host)를 바꾸지 않고 그대로 전달한다.
+	handle /api/v1/* {
+		reverse_proxy backend:8080
+	}
+
+	# 그 밖의 경로는 서버에 노출하지 않는다(예: /actuator).
+	handle /api/* {
+		respond 404
+	}
+
+	handle {
+		root * /srv/nurseflow/web
+		# index.html(그리고 SPA 경로로 돌려주는 index.html)은 매번 새로 확인하고, 해시가 붙은 assets만 오래 캐시한다.
+		@notAssets not path /assets/*
+		header @notAssets Cache-Control "no-cache"
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+}
