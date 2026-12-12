@@ -199,7 +199,7 @@ echo '0 4 * * * root /srv/nurseflow/deploy/backup-h2.sh >> /var/log/nurseflow-ba
 sudo /srv/nurseflow/deploy/restore-h2.sh /srv/nurseflow/deploy/backups/nurseflow-h2-<날짜>.tar.gz
 ```
 
-복구 전에 현재 DB를 자동으로 한 번 더 백업하므로 잘못 복구해도 되돌릴 수 있다.
+스크립트는 서버를 멈추기 전에 백업 파일을 임시 폴더에 풀어 검사한다. 압축이 깨졌거나, `nurseflow.mv.db` 하나만 들어 있지 않거나, 파일이 비었거나, H2 DB 형식이 아니면 아무것도 바꾸지 않고 멈춘다. 검사를 통과하면 현재 DB를 한 번 더 백업하고, 기존 파일을 볼륨 안 `nurseflow.mv.db.pre-restore`로 옮긴 뒤 교체한다. 교체 중 실패하면 원래 DB를 되돌려 놓고, 어느 경우든 서버는 다시 켠다.
 
 ## 새 버전으로 업데이트
 
