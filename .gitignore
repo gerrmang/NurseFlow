@@ -7,3 +7,5 @@
 .DS_Store
 .claude/worktrees/
 .claude/settings.local.json
+deploy/.env
+deploy/backups/

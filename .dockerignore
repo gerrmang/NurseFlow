@@ -1,0 +1,17 @@
+# 배포 이미지 빌드에 필요한 것은 backend/와 web/ 소스뿐이다.
+**/.git
+**/.gradle
+**/build
+**/node_modules
+**/dist
+**/local.properties
+**/*.mv.db
+**/*.trace.db
+**/.env
+android
+scripts
+docs
+.claude
+.omx
+.idea
+deploy/backups
