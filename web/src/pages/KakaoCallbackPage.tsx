@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
+import { AUTO_OPEN_WARD } from './WardsPage'
 import { callbackDestination } from '../invite/callbackDestination'
 import { useInviteStore, useLoginReturn } from '../invite/InviteContext'
 import { useSessionManager, useSessionState } from '../session/SessionContext'
@@ -41,5 +42,5 @@ export function KakaoCallbackPage() {
     loginReturn,
   })
   if (destination.kind === 'wait') return <SessionStatusView />
-  return <Navigate to={destination.to} replace state={destination.state} />
+  return <Navigate to={destination.to} replace state={destination.to === '/wards' ? AUTO_OPEN_WARD : destination.state} />
 }

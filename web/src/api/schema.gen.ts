@@ -188,6 +188,9 @@ export interface paths {
          * 병원을 골라 자기 병동을 만들고 관리자가 됨
          * @description 로그인 사용자가 병원 검색(`GET /hospitals/search`) 결과에서 고른 병원과 병동명으로 새 병동을 만든다.
          *     호출자는 그 병동의 `WARD_ADMIN`이 되며 간호사 기록은 만들지 않는다. 병원 선택은 재직 인증이 아니다.
+         *     같은 트랜잭션에서 기본 근무 유형 D(데이 07:00~15:00)·E(이브닝 15:00~23:00)·N(나이트 23:00~다음 날 07:00)을
+         *     휴게 0분, 인정·월 환산 480분으로 만든다(정책 revision 1). 관리자는 이후 근무 유형 API로 수정·비활성화한다.
+         *     이 기능 이전에 만들어진 병동은 서버 시작 시 한 번도 가진 적 없는 종류만 보충하며 기존 유형은 바꾸지 않는다.
          *     클라이언트는 병원의 `source`·`externalId`만 보낸다. 서버가 복제된 공식 병원 목록에서 병원명·주소를 찾아
          *     생성 시점의 표시값으로 저장하므로 클라이언트가 병원명을 바꿔 보낼 수 없다.
          *     목록에 없거나 폐업으로 비활성화된 병원은 422 `HOSPITAL_NOT_FOUND`이며 직접 입력으로 만드는 경로는 없다.
@@ -391,7 +394,7 @@ export interface paths {
         };
         /**
          * 경력 단계 기준과 직급 목록 (소속 구성원 조회 가능)
-         * @description 저장된 값이 없으면 기본값 [12,36,72,120]개월, [팀장, 과장, 신규]와 isDefault=true.
+         * @description 저장된 값이 없으면 기본값 [12,72]개월, [팀장, 과장, 신규]와 isDefault=true.
          */
         get: operations["getCareerPolicy"];
         /** 경력 단계 기준·직급 목록 변경 (관리자, 즉시 적용) */
@@ -702,20 +705,14 @@ export interface paths {
         };
         /**
          * 병동의 편성 대상과 제외 사유 조회 (관리자)
-         * @description 기본 모드에서는 활성 간호사 기록이 있고 해당 병동의 활성 WARD_MEMBER로 초대를 수락했으며
-         *     활성 WARD_ADMIN이 아닌 사람만 편성한다. 계정에 연결되지 않은 가상 간호사 기록은 병동 시연 모드가
-         *     켜졌을 때만 포함한다. 후보 검증·수동 저장·자동 생성·확정·충원 계산은 같은 판정을 사용한다.
-         *     demoMode=true는 가상 데이터 시연 상태이므로 클라이언트에 명확히 표시한다.
+         * @description 관리자가 등록한 활성 간호사 기록은 계정 연결(초대 수락) 여부와 관계없이 편성한다. 계정이 연결된
+         *     기록은 그 계정이 해당 병동의 활성 WARD_MEMBER이고 활성 WARD_ADMIN이 아닐 때만 편성한다.
+         *     관리자가 누군가를 편성에서 빼려면 직원 관리에서 그 기록을 비활성화한다(STAFF_INACTIVE).
+         *     후보 검증·수동 저장·자동 생성·확정·충원 계산은 같은 판정을 사용한다.
+         *     `demoMode`는 폐지된 병동 시연 모드의 흔적으로 항상 false이며, 이 필드를 필수로 읽는 기존 앱 빌드를 위해 남긴다.
          */
         get: operations["getRosterEligibility"];
-        /**
-         * 병동 시연 모드 설정 (관리자)
-         * @description 시연 모드가 바뀌면 병동 정책 revision을 올리고 영향받는 비공개 초안을 재검증 대상으로 표시한다.
-         *     이 병동의 모든 DRAFT 근무표 revision도 증가하므로 기존 초안 ETag로 편집·확정하면
-         *     412 STALE_ROSTER_REVISION이 발생한다. 변경 후 초안을 다시 조회해 새 ETag를 사용해야 한다.
-         *     공개 근무표는 관리자 재확정 전까지 바꾸지 않는다. 서버가 최신 정책 ETag를 비교한다.
-         */
-        put: operations["updateRosterEligibility"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1269,7 +1266,13 @@ export interface paths {
         get: operations["getRosterDraft"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * 초안 버리기 (공개본으로 되돌리기)
+         * @description DRAFT roster만 버린다. 수정 초안(공개본에서 복사한 초안)을 버리면 그 달의 공개본은 그대로 간호사에게 보이고,
+         *     다음 편집에서 공개본을 다시 복사한 새 수정 초안이 만들어진다. 자동배치가 대기·진행 중이면 GENERATION_ALREADY_RUNNING,
+         *     공개본이면 NOT_DRAFT로 거부한다.
+         */
+        delete: operations["discardRosterDraft"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1374,7 +1377,7 @@ export interface paths {
         /**
          * 관리자용 근무표 휴식일 조회
          * @description 병동 현지 근무일 기준으로 명시한 OF·SOF를 조회한다.
-         *     응답 ETag는 근무표 revision이다. 간호사용 공개 근무표 API는 이 목록을 반환하지 않는다.
+         *     응답 ETag는 근무표 revision이다. 공개된 근무표의 휴식일은 공개 근무표 API의 restDays로도 보인다.
          */
         get: operations["listRosterRestDays"];
         /**
@@ -1384,10 +1387,37 @@ export interface paths {
          *     연속근무는 간호사별 서로 다른 근무일을 센다. 알려진 월에서 명시된 OF·SOF만 누적을 끊으며
          *     미배정 날짜와 승인 연차·반차는 휴식일로 추정하지 않는다. 연속된 앞뒤 공개월도 포함하며 공개표가 없는 월에서 확인 범위가 끊긴다.
          *     휴식일을 바꾸면 초안 revision을 올리고 재검증 대상으로 표시한다. 내용이 같으면 ETag 확인 후 revision을 유지한다.
+         *     unassignSlotIds를 주면 새 휴식일과 같은 간호사·날짜에 배정된 해당 슬롯을 같은 트랜잭션에서 해제한다.
+         *     모든 ID는 이 초안에 배정되어 있어야 하며 실패하면 기존 배정·휴식일·revision을 모두 유지한다.
          *     휴식일이 없어지면 저장된 근무가 상한을 넘을 수 있으므로 서버에서 확정할 때 다시 검증한다.
          */
         put: operations["replaceRosterRestDays"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rosters/{rosterId}/rest-days/fill-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rosterId: components["parameters"]["RosterId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 초안의 빈 날을 OF로 채우기
+         * @description 활성 간호사마다 근무·휴식일(OF·SOF)·승인 연차가 모두 없는 날짜에 OF를 넣는다. 자동 배치가 하는 것과 같고,
+         *     OFF를 명시하기 전에 만든 근무표나 손으로 고친 초안을 위한 것이다. 기존 근무와 휴식일은 바꾸지 않는다.
+         *     넣은 OF는 제안(suggested)으로 표시돼 다음 자동 배치가 바꿀 수 있다. 채울 날이 없으면 revision을 유지한다.
+         *     공개된 달은 수정 초안을 만든 뒤 채우고 다시 확정한다.
+         */
+        post: operations["fillRosterOffDays"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1568,11 +1598,11 @@ export interface paths {
          *     정책 인원이 0이고 그런 간호사가 없거나, 인원이 정확히 맞으면 COMPLETE. Night 진단(night-diagnostics)과 같은 기준으로 센다.
          *     seniorCoverage는 팀별 선임 필수 칸 수요와 가용 선임 공급을 근무 종류별(shiftKind)과 팀 전체(shiftKind=null)로 비교한다.
          *     가용 선임은 그 팀의 편성 가능한 선임 자격자 중 근무 형태가 그 종류를 허용하는 사람이다. 팀 간 지원 허용은 공급에 넣지 않는다.
-         *     배치 규칙과 같게, 한 간호사는 시간이 겹치지 않는(반열린 구간) 여러 칸을 같은 날 맡을 수 있고 연속근무 상한은 근무일 수로 센다.
-         *     requiredSeniorDays는 날짜마다 동시에 겹치는 선임 칸의 최대 수를 더한 값(필요한 최소 선임 근무일)이다.
+         *     배치 규칙과 같게, 한 간호사는 한 날짜에 한 칸만 맡고(SAME_DAY_SHIFT) 연속근무 상한은 근무일 수로 센다.
+         *     requiredSeniorDays는 선임 칸 수와 같다(한 칸마다 선임 근무일 하루가 필요하다).
          *     seniorShiftCapacity = availableSeniors × maxShiftsPerNurse(선임 근무일 상한)이며, maxShiftsPerNurse = 월 일수 - floor(월 일수 / (최대 연속 근무일 + 1))이다.
          *     부족 사유: NO_SENIOR(가용 선임 0명), MONTHLY_CAPACITY(requiredSeniorDays > seniorShiftCapacity),
-         *     SAME_DAY(어느 시각에 동시에 겹치는 선임 칸 수 > 선임 수. 자정을 넘는 Night와 다음 날 근무의 겹침 포함, firstShortDate에 처음 넘는 칸의 날짜).
+         *     SAME_DAY(어느 날짜의 선임 칸 수 > 선임 수, 또는 자정을 넘는 Night와 다음 날 근무처럼 동시에 겹치는 선임 칸 수 > 선임 수. firstShortDate에 처음 넘는 날짜).
          *     상한 계산이어서 부족이 없어도 휴식·연차·Night 규칙 때문에 선임 칸이 비어 남을 수 있다. 부족은 알림이며 생성을 막지 않는다.
          *     확정된 근무표는 NOT_DRAFT로 거부한다.
          */
@@ -1618,7 +1648,9 @@ export interface paths {
          *     근무·휴식일·승인 휴가/반차·확정 희망 오프가 없는 날 중 목표 일수에 드는 날, Night 다음 날, 이른 날 순으로 고르며
          *     휴식일 목록에서 suggested=true로 보인다. 다시 생성하면 이전 제안 SOF는 지우고 새로 제안하되, 남는 배정(고정 근무,
          *     인접 공개 월 근무)이 필수 규칙(연속근무 상한 등)을 지키는 데 필요한 제안 SOF는 남기고, 남긴 제안 SOF 수만큼 뺀 나머지 SOF 일수만 새로 제안한다. SOF 기준은 Night 배정 횟수로 센다(같은 날 Night 두 번은 2회).
-         *     진단에는 SOF_SUGGESTED(날짜별), SOF_NOT_SUGGESTED, 팀 하위 절반으로만 이뤄진 근무조가 있는 날의 CAREER_MIX_UNMET,
+         *     배치 중에는 그 달에서 근무하지 않고 승인 연차가 아닌 날이 연속근무를 끊을 수 있다고 보고, 배치와 SOF 제안 뒤 상한을 넘는 근무 묶음마다
+         *     가능한 가장 늦은 그런 날에 OF를 suggested=true로 넣는다(제안 SOF처럼 다음 생성 때 교체). 수동 배정·검증·확정은 기록된 OF·SOF만 휴식으로 센다.
+         *     진단에는 SOF_SUGGESTED(날짜별), SOF_NOT_SUGGESTED, OF를 넣었으면 OF_SUGGESTED(건수), 팀 하위 절반으로만 이뤄진 근무조가 있는 날의 CAREER_MIX_UNMET,
          *     월 최소 Night에 못 미친 Night 전담 간호사가 있으면 DEDICATED_NIGHT_SHORTFALL이 SOFT로 더해진다.
          *     2단계 국소 개선은 빈 칸마다 "이미 배치된 간호사 한 명을 빈 칸으로 옮기고 그가 비운 칸을 다른 간호사로 채우는" 교환을 찾아
          *     채운 칸 수가 늘 때만 적용한다. 그래서 1단계보다 적게 채우는 일은 없다. 모든 배치는 수동 배정과 같은 필수 규칙 판정을 거친다.
@@ -1872,10 +1904,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wards/{wardId}/staff/{nurseId}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** saveStaffDetail */
+        put: operations["saveStaffDetail"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wards/{wardId}/demand-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getDemandTemplate */
+        get: operations["getDemandTemplate"];
+        /** saveDemandTemplate */
+        put: operations["saveDemandTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rosters/{rosterId}/demand-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getDemandPlan */
+        get: operations["getDemandPlan"];
+        /** saveDemandPlan */
+        put: operations["saveDemandPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rosters/{rosterId}/requirements/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** adjustRequirements */
+        put: operations["adjustRequirements"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        StaffDetailState: {
+            displayName: string;
+            qualifications: string[];
+            /** Format: uuid */
+            teamId: string | null;
+            profile: components["schemas"]["CareerProfileInput"] | null;
+            seniorEligible: boolean;
+            stageOverride: number | null;
+            /** @enum {string} */
+            workPattern: "GENERAL" | "DAY_EVENING_ONLY" | "NIGHT_ONLY";
+        };
+        StaffDetailRequest: {
+            expected: components["schemas"]["StaffDetailState"];
+            value: components["schemas"]["StaffDetailState"];
+        };
+        DemandRow: {
+            /** Format: uuid */
+            teamId: string | null;
+            /** Format: uuid */
+            shiftTypeId: string;
+            requiredCount: number;
+            offdayCount?: number | null;
+        };
+        DemandOverride: {
+            /** Format: date */
+            date: string;
+            /** Format: uuid */
+            teamId: string | null;
+            /** Format: uuid */
+            shiftTypeId: string;
+            requiredCount: number;
+        };
+        DemandTemplate: {
+            revision: number;
+            rows: components["schemas"]["DemandRow"][];
+        };
+        DemandPlan: {
+            rows: components["schemas"]["DemandRow"][];
+            overrides: components["schemas"]["DemandOverride"][];
+        };
+        SaveDemandPlan: {
+            plan: components["schemas"]["DemandPlan"];
+            releaseSlotIds?: string[];
+        };
+        AdjustRequirementsRequest: {
+            items: components["schemas"]["StaffingRequirement"][];
+            releaseSlotIds?: string[];
+        };
         InvitationTokenRequest: {
             token: string;
         };
@@ -2055,11 +2205,11 @@ export interface components {
             /** @description false면 비활성화, true면 재활성화 */
             active?: boolean;
         };
-        UpdateRosterEligibilityRequest: {
-            /** @description true면 계정이 연결되지 않은 가상 간호사도 편성할 수 있는 시연 모드 */
-            demoMode: boolean;
-        };
         RosterEligibility: {
+            /**
+             * @deprecated
+             * @description 폐지된 병동 시연 모드. 항상 false이며 기존 앱 빌드 호환을 위해서만 남긴다.
+             */
             demoMode: boolean;
             policyRevision: number;
             items: components["schemas"]["RosterEligibilityItem"][];
@@ -2070,7 +2220,7 @@ export interface components {
             displayName: string;
             eligible: boolean;
             /** @enum {string} */
-            reason: "ELIGIBLE" | "STAFF_INACTIVE" | "DEMO_MODE_DISABLED" | "MEMBERSHIP_INACTIVE_OR_MISSING" | "ADMIN_EXCLUDED";
+            reason: "ELIGIBLE" | "STAFF_INACTIVE" | "MEMBERSHIP_INACTIVE_OR_MISSING" | "ADMIN_EXCLUDED";
         };
         StaffPage: {
             items: components["schemas"]["StaffMember"][];
@@ -2108,7 +2258,7 @@ export interface components {
             teamId: string | null;
         };
         CareerPolicy: {
-            /** @description 2~5단계의 하한(개월). [12,36,72,120] = 1년 미만 1, 1~3년 2, 3~6년 3, 6~10년 4, 10년 이상 5 */
+            /** @description 2~3단계의 하한(개월). [12,72] = 1년 미만 1, 1~6년 2, 6년 이상 3 */
             stageThresholdMonths: number[];
             /** @description 직급 이름 목록. 현재 단계 계산에는 쓰지 않는다. */
             ranks: string[];
@@ -2417,6 +2567,19 @@ export interface components {
             nurseId: string;
             /** @default false */
             locked: boolean;
+            /**
+             * @description 대상 간호사·날짜의 명시적 OF/SOF를 새 배정과 같은 트랜잭션에서 해제한다. 배정 거절 시 휴무도 유지한다.
+             *     확정 희망 오프·승인 부재·다른 날짜 휴무와 모든 필수 규칙은 그대로 적용한다. 서버를 먼저 배포한 뒤 사용한다.
+             * @default false
+             */
+            clearRestDay: boolean;
+            /**
+             * Format: uuid
+             * @description 근무표 그리드 편집(같은 날 D→E 등)용. 같은 간호사가 같은 날짜에 배정된 다른 슬롯 ID를 주면,
+             *     그 배정 해제와 이 슬롯 배정을 한 트랜잭션으로 처리한다. 새 배정이 규칙에 거절되면 기존 배정은 그대로 남는다.
+             *     슬롯이 없거나 다른 간호사·다른 날짜면 SLOT_NOT_FOUND.
+             */
+            moveFromSlotId?: string | null;
         };
         ConsecutiveWorkPolicyInput: {
             /** @example 5 */
@@ -2430,6 +2593,11 @@ export interface components {
              * @description 관리자 대리 입력에서 필수. 간호사는 생략하거나 본인 기록만 보낼 수 있다.
              */
             nurseId?: string;
+            /**
+             * @description 선택 사유 메모. 앞뒤 공백을 지우고 빈 값은 없음으로 저장한다. 줄바꿈·제어 문자나 100자 초과는 400. 건강·진단 정보는 적지 않도록 안내한다. 본인과 병동 관리자에게만 보이고 로그에 남기지 않는다.
+             * @example 가족 행사
+             */
+            note?: string | null;
         };
         OffRequest: {
             /** Format: uuid */
@@ -2457,6 +2625,8 @@ export interface components {
             decidedAt?: string | null;
             /** @description 마감 뒤 접수된 예외 요청 */
             afterDeadline: boolean;
+            /** @description 제출할 때 적은 선택 사유 메모. 없으면 null. */
+            note?: string | null;
         };
         OffRequestList: {
             items: components["schemas"]["OffRequest"][];
@@ -2764,7 +2934,7 @@ export interface components {
             availableSeniors: number;
             /** @description 가용 선임이 이 달에 일할 수 있는 근무일 상한 */
             seniorShiftCapacity: number;
-            /** @description 날짜별로 동시에 겹치는 선임 칸 최대 수의 합 */
+            /** @description 필요한 최소 선임 근무일(선임 칸 수와 같음) */
             requiredSeniorDays: number;
             shortage: boolean;
             reasons: ("NO_SENIOR" | "MONTHLY_CAPACITY" | "SAME_DAY")[];
@@ -2810,10 +2980,20 @@ export interface components {
             /** @enum {string} */
             kind: "OF" | "SOF";
             /**
-             * @description A19b. 응답에서 true면 관리자가 SOF를 넣지 않아 자동배치가 제안 배치한 SOF다. 다음 자동배치가 다시 제안한다.
+             * @description A19b. 응답에서 true면 관리자가 넣지 않고 자동배치가 넣은 휴식일이다. SOF 제안, 연속근무 상한 OF,
+             *     그리고 자동배치 뒤 근무·휴식일·승인 연차가 없는 날을 채운 OF가 여기에 해당한다. 다음 자동배치가 다시 계산한다.
+             *     관리자가 그 날짜에 근무를 직접 배정하면 자동으로 넣은 OF는 지워지고, 관리자가 넣은 OF는 배정을 막는다.
              *     요청에서 보낸 값은 무시하며, 같은 간호사·날짜·종류로 그대로 저장하면 제안 표시가 유지된다.
              */
             suggested?: boolean;
+        };
+        ReplaceRosterRestDays: {
+            items: components["schemas"]["RosterRestDay"][];
+            /**
+             * @description 새 휴식일로 대체할 배정 슬롯. 각 슬롯의 간호사·날짜가 items에 있어야 한다. 서버 선배포 필요.
+             * @default []
+             */
+            unassignSlotIds: string[];
         };
         RosterRestDays: {
             items: components["schemas"]["RosterRestDay"][];
@@ -2825,7 +3005,7 @@ export interface components {
              *     CROSS_TEAM_NOT_ALLOWED이며 모두 HARD이다.
              *     관리자가 확정한 희망 오프 날짜의 배치는 CONFIRMED_OFF_REQUEST(HARD)이다.
              *     자동배치가 직접 배정하면서 미확정 희망 오프를 지키지 못한 날짜는 날짜별 건수와 함께 OFF_REQUEST_NOT_HONORED(SOFT)로 알린다. 고정 배치는 제외한다.
-             *     A19b 자동배치는 SOF_SUGGESTED, SOF_NOT_SUGGESTED, CAREER_MIX_UNMET, DEDICATED_NIGHT_SHORTFALL(모두 SOFT)을 더한다.
+             *     A19b 자동배치는 SOF_SUGGESTED, SOF_NOT_SUGGESTED, OF_SUGGESTED, CAREER_MIX_UNMET, DEDICATED_NIGHT_SHORTFALL(모두 SOFT)을 더한다.
              */
             code: string;
             /** @enum {string} */
@@ -2890,8 +3070,8 @@ export interface components {
              * @description 대표 원인. blockers에서 간호사 수가 가장 많은 코드이며 같으면 아래 순서가 앞선 코드다.
              *     NO_ACTIVE_NURSES(편성 가능 간호사 0명), NOT_ATTEMPTED(제한 시간·취소로 검토하지 못함), QUALIFICATION_MISSING, SENIOR_REQUIRED,
              *     CROSS_TEAM_NOT_ALLOWED, SHIFT_KIND_NOT_ALLOWED, APPROVED_LEAVE_OVERLAP, APPROVED_HALF_DAY_OVERLAP, CONFIRMED_OFF_REQUEST,
-             *     REST_DAY_ASSIGNMENT_CONFLICT, SHIFT_TIME_OVERLAP, REST_AFTER_NIGHT, REST_AFTER_EVENING, CONSECUTIVE_WORK_LIMIT.
-             *     SHIFT_TIME_OVERLAP·REST_AFTER_*·CONSECUTIVE_WORK_LIMIT은 다른 칸 배치 때문에 막힌 경우다. 앞으로 코드가 늘 수 있다.
+             *     REST_DAY_ASSIGNMENT_CONFLICT, SHIFT_TIME_OVERLAP, SAME_DAY_SHIFT, REST_AFTER_NIGHT, REST_AFTER_EVENING, CONSECUTIVE_WORK_LIMIT.
+             *     SHIFT_TIME_OVERLAP·SAME_DAY_SHIFT·REST_AFTER_*·CONSECUTIVE_WORK_LIMIT은 다른 칸 배치 때문에 막힌 경우다. 앞으로 코드가 늘 수 있다.
              */
             reason: string;
             /** @description 대표 원인의 화면용 한 줄 설명. */
@@ -2989,6 +3169,47 @@ export interface components {
             timeZone: string;
             staffing: components["schemas"]["StaffingSummary"];
             slots: components["schemas"]["StaffingSlot"][];
+            /**
+             * @description 근무표가 명시한 휴식일(OF·SOF). OFF는 근무 슬롯이 아니므로 필요 인원·미충원 계산에 들어가지 않는다.
+             *     근무도 휴식일도 없는 간호사·날짜는 미배정이며 OF로 추정하지 않는다.
+             */
+            restDays: components["schemas"]["PublishedRestDay"][];
+            /**
+             * @description 병동 전체 표의 간호사 줄 순서. 팀 순서(팀 없는 간호사는 마지막) → 팀 안 관리자 순서(선임순) → 이름 순.
+             *     이번 달 근무나 휴식일이 있는 간호사와 지금 배치 대상인 간호사를 모두 포함한다. 팀은 현재 설정을 따른다.
+             */
+            members?: components["schemas"]["PublishedMember"][];
+            /**
+             * @description 승인 휴가(VY)·반차가 걸친 날짜(병동 시간대). 병동 관리자에게는 모든 간호사의 것을, 간호사에게는 본인 것만 준다.
+             *     사유는 포함하지 않는다. 같은 날 VY와 반차가 겹치면 VY로 준다.
+             */
+            leaveDays?: components["schemas"]["PublishedLeaveDay"][];
+        };
+        PublishedMember: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: uuid */
+            teamId?: string | null;
+            teamName?: string | null;
+        };
+        PublishedLeaveDay: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "APPROVED_LEAVE" | "APPROVED_HALF_DAY";
+        };
+        PublishedRestDay: {
+            /** Format: uuid */
+            nurseId: string;
+            displayName: string;
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "OF" | "SOF";
         };
         PublishedPersonalCalendar: {
             /** Format: uuid */
@@ -2997,6 +3218,22 @@ export interface components {
             revision: number;
             timeZone: string;
             assignments: components["schemas"]["PersonalAssignment"][];
+            /** @description 본인의 명시 휴식일(OF·SOF). 근무도 휴식일도 없는 날은 미배정이다. */
+            restDays: components["schemas"]["PersonalRestDay"][];
+            /** @description 본인의 승인 휴가(VY)·반차가 걸친 날짜(병동 시간대). 사유는 포함하지 않는다. */
+            leaveDays?: components["schemas"]["PersonalLeaveDay"][];
+        };
+        PersonalLeaveDay: {
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "APPROVED_LEAVE" | "APPROVED_HALF_DAY";
+        };
+        PersonalRestDay: {
+            /** Format: date */
+            date: string;
+            /** @enum {string} */
+            kind: "OF" | "SOF";
         };
         PersonalAssignment: {
             /** Format: date */
@@ -5055,44 +5292,6 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    updateRosterEligibility: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description 마지막으로 받은 병동 공통 정책 ETag.
-                 * @example "policy-3"
-                 */
-                "If-Match": components["parameters"]["PolicyIfMatch"];
-            };
-            path: {
-                wardId: components["parameters"]["WardId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateRosterEligibilityRequest"];
-            };
-        };
-        responses: {
-            /** @description 갱신된 편성 대상 판정 */
-            200: {
-                headers: {
-                    ETag: components["headers"]["PolicyETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RosterEligibility"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            412: components["responses"]["PreconditionFailed"];
-        };
-    };
     listShiftTypes: {
         parameters: {
             query?: {
@@ -6348,6 +6547,44 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    discardRosterDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Strong ETag of the roster revision loaded by the client.
+                 * @example "roster-70c0e496-r12"
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                rosterId: components["parameters"]["RosterId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 초안과 그 초안에만 속한 배치·휴가·휴식일·필요 인원 계획을 삭제함 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            /** @description 자동배치가 진행 중이라 버릴 수 없음 (GENERATION_ALREADY_RUNNING) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     replaceRosterRequirements: {
         parameters: {
             query?: never;
@@ -6496,7 +6733,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RosterRestDays"];
+                "application/json": components["schemas"]["ReplaceRosterRestDays"];
             };
         };
         responses: {
@@ -6540,6 +6777,56 @@ export interface operations {
                 };
             };
             /** @description STALE_ROSTER_REVISION. 최신 초안을 조회한 뒤 다시 저장한다. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    fillRosterOffDays: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Strong ETag of the roster revision loaded by the client.
+                 * @example "roster-70c0e496-r12"
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                rosterId: components["parameters"]["RosterId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 채운 뒤의 휴식일 전체 목록과 근무표 revision ETag */
+            200: {
+                headers: {
+                    ETag: components["headers"]["RosterETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterRestDays"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description NOT_DRAFT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description STALE_ROSTER_REVISION. 최신 초안을 조회한 뒤 다시 실행한다. */
             412: {
                 headers: {
                     [name: string]: unknown;
@@ -7217,6 +7504,159 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    saveStaffDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: string;
+                nurseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffDetailRequest"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+        };
+    };
+    getDemandTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandTemplate"];
+                };
+            };
+        };
+    };
+    saveDemandTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemandTemplate"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandTemplate"];
+                };
+            };
+        };
+    };
+    getDemandPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemandPlan"];
+                };
+            };
+        };
+    };
+    saveDemandPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDemandPlan"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterSummary"];
+                };
+            };
+        };
+    };
+    adjustRequirements: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                rosterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustRequirementsRequest"];
+            };
+        };
+        responses: {
+            /** @description 관리자 조회 또는 저장 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RosterSummary"];
+                };
+            };
         };
     };
 }

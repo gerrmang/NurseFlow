@@ -36,12 +36,15 @@ class ScheduleSettingsScreenUiTest {
             "roster" -> tagged(roster())
             "absences" -> Response.success(Items(listOf(ScheduleAbsence("a1", "n1", "APPROVED_HALF_DAY", originalStart, originalEnd))))
             "pattern" -> if (patternFail) Response.error<SchedulePattern>(503, "".toResponseBody()) else Response.success(SchedulePattern("GENERAL"))
+            "demandTemplate" -> Response.success(DemandTemplate(0, emptyList()))
+            "demandPlan" -> Response.success(DemandPlan(emptyList(), emptyList()))
+            "holidays" -> Response.success(HolidayCalendar("2026-11", emptyList(), emptyList(), HolidaySource(false, null), HolidayTarget("2026-11", 30, 9, 0, 0, 0, 9, 21, 480, 10080), 1))
             "preview" -> Response.success(SchedulePreview(shift, 1, true, true, listOf(ScheduleAffectedDraft("2026-11", 1, 0)), 0))
             else -> {
                 writes++; revision++; captured = args!!.dropLast(1).last()
                 when (method.name) {
                     "createShift", "updateShift" -> tagged(shift)
-                    "requirements" -> tagged(roster())
+                    "saveDemandPlan" -> tagged(roster())
                     "updateAbsence" -> { val i = captured as ScheduleAbsenceInput; tagged(ScheduleAbsence("a1", i.nurseId, i.kind, i.startsAt, i.endsAt)) }
                     else -> error("Unexpected ${method.name}")
                 }
@@ -52,15 +55,13 @@ class ScheduleSettingsScreenUiTest {
         val model = ScheduleSettingsViewModel(api, "w1", { listOf(MembershipDto("w1", "가상 병동", listOf("WARD_ADMIN"), true)) })
         model.setMonth("2026-11")
         rule.setContent { NurseFlowTheme { ScheduleSettingsScreen("가상 병동", model, {}, {}) } }
-        rule.onNodeWithText("가상 병동 · 근무 설정").assertExists()
+        rule.onNodeWithText("근무 설정").assertExists(); rule.onNodeWithText("가상 병동").assertExists()
     }
     private fun tab(name: String) {
-        rule.onNodeWithText("설정 항목: 근무 유형").performScrollTo().performClick()
-        rule.onNodeWithText(name, substring = false).performClick()
+        rule.onNode(hasText(name, substring = false) and isSelectable()).performClick()
     }
     @Test fun editingShiftRequiresPreviewBeforeSaving() {
         show()
-        rule.onNodeWithText("근무 유형: 새 근무 유형").performScrollTo().performClick()
         rule.onNodeWithText("D · 가상 Day").performClick()
         rule.onNodeWithText("월 목표 환산 시간 (분)").performScrollTo().performTextReplacement("420")
         rule.onNodeWithText("영향 확인 후 저장").performScrollTo().assertIsNotEnabled()
@@ -68,21 +69,26 @@ class ScheduleSettingsScreenUiTest {
         rule.onNodeWithText("영향 확인 후 저장").performScrollTo().assertIsEnabled().performClick()
         rule.runOnIdle { assertEquals(1, writes); assertEquals(420, (captured as ScheduleShiftInput).targetCreditMinutes) }
     }
-    @Test fun clearingDemandRequiresCheckboxAndConfirmation() {
+    @Test fun dailyDemandShowsChangesAndAppliesAfterConfirmation() {
         show(); tab("팀별 필요 인원")
-        rule.onNodeWithText("수요 전체 교체", substring = false).performScrollTo().assertIsNotEnabled()
-        rule.onNode(isToggleable()).performScrollTo().performClick()
-        rule.onNodeWithText("수요 전체 교체", substring = false).performClick()
+        // The draft's one slot opens as a date exception on top of a usual count of 0.
+        rule.onNodeWithTag("demand-no-change").performScrollTo().assertExists()
+        rule.onNodeWithTag("demand-daily-0").performScrollTo().performTextReplacement("2")
+        rule.onNodeWithTag("demand-change-summary").performScrollTo().assertExists()
+        rule.onNodeWithText("확인하고 이번 달 적용").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(0, writes) }
-        rule.onNodeWithText("전체 교체 확인").performClick()
-        rule.runOnIdle { assertEquals(1, writes); assertTrue((captured as ScheduleRequirements).items.isEmpty()) }
+        rule.onNodeWithText("적용", substring = false).performClick()
+        rule.runOnIdle {
+            assertEquals(1, writes)
+            val saved = captured as SaveDemandPlan
+            assertEquals(2, saved.plan.rows.single().requiredCount); assertEquals(1, saved.plan.overrides.single().requiredCount)
+        }
     }
     @Test fun editingOnlyAbsenceKindPreservesOriginalNanoseconds() {
         show(); tab("승인 부재")
-        rule.onNodeWithText("승인 부재: 새 부재").performScrollTo().performClick()
-        rule.onNodeWithText("가상 간호사 · 2026-11-05T09:00 · 반차").performClick()
-        rule.onNodeWithText("구분: 승인 반차").performScrollTo().performClick()
-        rule.onNodeWithText("승인 VY", substring = false).performClick()
+        rule.onNodeWithText("가상 간호사 · 2026-11-05T09:00 · 반차").performScrollTo().performClick()
+        rule.onNode(hasText("승인 반차", substring = false) and isSelected()).assertExists()
+        rule.onNodeWithText("승인 VY", substring = false).performScrollTo().performClick()
         rule.onNodeWithText("승인 부재 저장").performScrollTo().performClick()
         rule.runOnIdle {
             val i = captured as ScheduleAbsenceInput
@@ -91,12 +97,13 @@ class ScheduleSettingsScreenUiTest {
     }
     @Test fun unknownPatternCannotBeSavedAsGeneral() {
         patternFail = true; show(); tab("근무 형태")
-        rule.onNodeWithText("간호사: 선택해 주세요").performScrollTo().performClick()
+        rule.onNodeWithText("선택해 주세요").performScrollTo().performClick()
         rule.onNodeWithText("가상 간호사", substring = false).performClick()
         rule.onNodeWithText("근무 형태 저장").assertDoesNotExist()
         rule.onNodeWithText("근무 형태 다시 조회").performScrollTo().assertIsEnabled()
         rule.runOnIdle { assertEquals(0, writes); patternFail = false }
         rule.onNodeWithText("근무 형태 다시 조회").performClick()
-        rule.onNodeWithText("현재 서버 값: 일반").assertExists()
+        rule.onNodeWithText("현재 서버 값").assertExists()
+        rule.onNode(hasText("일반", substring = false) and isSelected()).assertExists()
     }
 }

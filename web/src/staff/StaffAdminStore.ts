@@ -22,6 +22,7 @@ interface State {
   version: number
 }
 const errors: Record<string, string> = {
+  STAFF_EDIT_STALE: '다른 화면에서 정보가 바뀌었어요. 입력은 유지했으니 최신 정보를 확인한 뒤 다시 편집해 주세요.',
   TEAM_NAME_DUPLICATE: '같은 이름의 팀이 있어요. 다른 이름을 입력해 주세요.',
   TEAM_NOT_EMPTY: '활성 간호사가 있는 팀은 삭제할 수 없어요. 먼저 팀을 옮겨 주세요.',
   TEAM_ORDER_STALE: '다른 화면에서 팀 구성이 바뀌었어요. 최신 목록을 확인하고 다시 정렬해 주세요.',
@@ -101,11 +102,11 @@ export class StaffAdminStore {
       const failure = asApiError(error)
       if (failure.code === ClientErrorCode.ABORTED || failure.code === ClientErrorCode.SESSION_EXPIRED) return false
       const uncertain = failure.status === 0 || failure.status >= 500 || failure.code === ClientErrorCode.INVALID_RESPONSE
-      this.patch({ uncertain })
+      this.patch({ uncertain, ...(uncertain && label === '변경사항 저장' ? { stale: true } : {}) })
       message = uncertain ? `${label} 결과를 확인하지 못했어요. 이미 처리됐을 수 있어요. 최신 목록을 확인하기 전에는 다시 보내지 마세요.` : errors[failure.code] ?? '요청을 처리하지 못했어요. 최신 상태와 권한을 확인해 주세요.'
     }
     if (this.disposed) return false
-    const loaded = await this.reload(true)
+    const loaded = success || label !== '변경사항 저장' ? await this.reload(true) : true
     this.patch({ busy: false, noticeTone: success && loaded ? 'info' : 'error', notice: this.state.forbidden ? '병동 관리 권한이 없거나 소속이 변경됐어요. 내 병동 목록에서 확인해 주세요.' : message + (loaded ? '' : ' 최신 목록도 불러오지 못했어요. 다시 불러와 주세요.') })
     return success
   }

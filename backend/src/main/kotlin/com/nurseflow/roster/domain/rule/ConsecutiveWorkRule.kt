@@ -9,11 +9,19 @@ import java.util.NavigableSet
 import java.util.TreeSet
 import java.util.UUID
 
-/** Policy and known days for the current draft and the connected run of active published months. */
+/**
+ * Policy and known days for the current draft and the connected run of active published months.
+ *
+ * Only recorded OF/SOF days break a block. Automatic placement passes [openDays] (the draft month): there a date the
+ * nurse does not work and could rest on (not in [noRestDays], e.g. approved annual leave) also breaks a block,
+ * because the run records an OF on such a date wherever the block needs one ([offDaysNeeded]).
+ */
 class ConsecutiveWorkRule(
     private val maxWorkDays: Int,
     private val coveredDays: ClosedRange<LocalDate>,
     restDays: Collection<RosterRestDay>,
+    private val openDays: ClosedRange<LocalDate>? = null,
+    private val noRestDays: Map<UUID, Set<LocalDate>> = emptyMap(),
 ) {
     private val restsByNurse: Map<UUID, NavigableSet<LocalDate>> = restDays.filter { it.date in coveredDays }.groupBy { it.nurseId }
         .mapValues { (_, rests) -> rests.mapTo(TreeSet()) { it.date } }
@@ -26,14 +34,50 @@ class ConsecutiveWorkRule(
             "REST_DAY_ASSIGNMENT_CONFLICT", RuleSeverity.HARD, "휴식일에는 근무를 배정할 수 없습니다.", date,
         )
         val block = restBoundaries(date, rests)
-        val days = mutableSetOf(date)
-        for (other in assignments) {
-            if (other.nurseId == candidate.nurseId && other.shiftDate in block) {
-                days += other.shiftDate
-                if (days.size > maxWorkDays) return limitViolation(date)
+        val worked = assignments.asSequence().filter { it.nurseId == candidate.nurseId && it.shiftDate in block }
+            .mapTo(TreeSet()) { it.shiftDate }.apply { add(date) }
+        if (openDays == null) return if (worked.size > maxWorkDays) limitViolation(date) else null
+        val noRest = noRestDays[candidate.nurseId].orEmpty()
+        fun gap(day: LocalDate) = day in openDays && day !in worked && day !in noRest
+        // Working days reachable from the candidate without crossing a date that can hold an OF.
+        var count = 1
+        var day = date.minusDays(1)
+        while (day >= block.start && !gap(day)) { if (day in worked) count++; day = day.minusDays(1) }
+        day = date.plusDays(1)
+        while (day <= block.endInclusive && !gap(day)) { if (day in worked) count++; day = day.plusDays(1) }
+        return if (count > maxWorkDays) limitViolation(date) else null
+    }
+
+    /**
+     * The fewest OF days that make every block of [nurseId] fit the limit under recorded rests only, each placed as late
+     * as possible on a date of [openDays] the nurse neither works nor is kept from resting. Assumes placement checked
+     * with [openDays]; a block that cannot be split is left as it is (final validation then reports it).
+     */
+    fun offDaysNeeded(nurseId: UUID, assignments: Collection<ShiftAssignment>): List<LocalDate> {
+        val open = openDays ?: return emptyList()
+        val rests = restsByNurse[nurseId].orEmpty()
+        val worked = assignments.asSequence().filter { it.nurseId == nurseId && it.shiftDate in coveredDays }.mapTo(TreeSet()) { it.shiftDate }
+        val noRest = noRestDays[nurseId].orEmpty()
+        val offs = mutableListOf<LocalDate>()
+        var blockWork = TreeSet<LocalDate>()
+        var lastGap: LocalDate? = null
+        var day = coveredDays.start
+        while (day <= coveredDays.endInclusive) {
+            when {
+                day in rests -> { blockWork = TreeSet(); lastGap = null }
+                day in worked -> {
+                    blockWork += day
+                    if (blockWork.size > maxWorkDays && lastGap != null) {
+                        offs += lastGap
+                        blockWork = TreeSet(blockWork.tailSet(lastGap, false))
+                        lastGap = null
+                    }
+                }
+                day in open && day !in noRest -> lastGap = day
             }
+            day = day.plusDays(1)
         }
-        return null
+        return offs
     }
 
     /**

@@ -43,6 +43,11 @@ class StaffController(private val staff: StaffService) {
         @CurrentSubject subject: String) =
         WorkPatternResponse(staff.setWorkPattern(wardId, nurseId, WorkPattern.valueOf(request.workPattern), subject))
 
+    @PutMapping("/staff/{nurseId}/detail")
+    fun saveDetail(@PathVariable wardId: UUID, @PathVariable nurseId: UUID,
+        @Valid @RequestBody request: com.nurseflow.staff.api.dto.request.StaffDetailRequest,
+        @CurrentSubject subject: String): StaffMemberResponse = staff.saveDetail(wardId, nurseId, request, subject).toResponse()
+
     /** Admin roster pool: team order, then most experienced first. */
     @GetMapping("/staff")
     fun list(

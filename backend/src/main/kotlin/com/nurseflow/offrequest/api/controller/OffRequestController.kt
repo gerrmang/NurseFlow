@@ -42,7 +42,7 @@ class OffRequestController(private val service: OffRequestService) {
         @CurrentSubject actor: String,
     ): ResponseEntity<OffRequestResponse> = ResponseEntity.status(HttpStatus.CREATED)
         .header("Cache-Control", "private, no-store")
-        .body(OffRequestResponse.from(service.submit(wardId, request.nurseId, request.date, actor)))
+        .body(OffRequestResponse.from(service.submit(wardId, request.nurseId, request.date, actor, request.note)))
 
     @PostMapping("/{requestId}/confirm")
     fun confirm(@PathVariable wardId: UUID, @PathVariable requestId: UUID, @CurrentSubject actor: String) =

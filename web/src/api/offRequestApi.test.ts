@@ -11,13 +11,13 @@ it('encodes IDs, sends exact bodies and applies the policy ETag', async () => {
     return Response.json({ ...OFF_ITEM, requestId: 'r/a', ...(body ?? {}), source: body?.nurseId ? 'ADMIN' : 'NURSE', status: action === 'confirm' ? 'CONFIRMED' : action === 'reject' ? 'REJECTED' : action === 'withdraw' ? 'WITHDRAWN' : 'SUBMITTED' })
   })
   const api = createOffRequestApi(fetch, 'w/a')
-  await api.list('2031-03'); await api.submit(OFF_ITEM.date); await api.submit(OFF_ITEM.date, OFF_ITEM.nurseId)
+  await api.list('2031-03'); await api.submit(OFF_ITEM.date); await api.submit(OFF_ITEM.date, OFF_ITEM.nurseId, ' 교육 참석 ')
   for (const action of ['confirm', 'reject', 'withdraw'] as const) await api.decide('r/a', action)
   await api.policy(); await api.savePolicy({ monthlyLimit: 0, deadlineDay: 28 }, OFF_POLICY.etag); await api.eligibility()
   expect(fetch.mock.calls.map(([path, init]) => [path, init?.method ?? 'GET', init?.body ? JSON.parse(String(init.body)) : null])).toEqual([
     ['/wards/w%2Fa/off-requests?month=2031-03', 'GET', null],
     ['/wards/w%2Fa/off-requests', 'POST', { date: OFF_ITEM.date }],
-    ['/wards/w%2Fa/off-requests', 'POST', { date: OFF_ITEM.date, nurseId: OFF_ITEM.nurseId }],
+    ['/wards/w%2Fa/off-requests', 'POST', { date: OFF_ITEM.date, nurseId: OFF_ITEM.nurseId, note: '교육 참석' }],
     ...['confirm', 'reject', 'withdraw'].map(action => [`/wards/w%2Fa/off-requests/r%2Fa/${action}`, 'POST', null]),
     ['/wards/w%2Fa/off-requests/policy', 'GET', null],
     ['/wards/w%2Fa/off-requests/policy', 'PUT', { monthlyLimit: 0, deadlineDay: 28 }],

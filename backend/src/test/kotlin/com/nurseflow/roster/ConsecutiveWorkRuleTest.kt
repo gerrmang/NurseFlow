@@ -44,6 +44,36 @@ class ConsecutiveWorkRuleTest {
         assertNull(ConsecutiveWorkRule(5, month, emptyList()).validate(shift("2026-11-01"), previous + next))
     }
 
+    @Test
+    fun `in the open month a blank day can end a run and the needed OF days are placed as late as possible`() {
+        val month = LocalDate.parse("2026-11-01")..LocalDate.parse("2026-11-30")
+        val open = ConsecutiveWorkRule(5, month, emptyList(), month)
+        val work = (1..5).map { shift("2026-11-%02d".format(it)) }
+        assertEquals("CONSECUTIVE_WORK_LIMIT", open.validate(shift("2026-11-06"), work)?.code)
+        // The 6th stays blank, so the 7th starts a new run.
+        val after = (7..11).map { shift("2026-11-%02d".format(it)) }
+        assertNull(open.validate(shift("2026-11-11"), work + after.dropLast(1)))
+        assertEquals(listOf(LocalDate.parse("2026-11-06")), open.offDaysNeeded(nurse, work + after))
+        // Recorded rests alone: the OF it suggests makes the same days valid.
+        val withOf = ConsecutiveWorkRule(5, month, listOf(RosterRestDay(nurse, LocalDate.parse("2026-11-06"), RestDayKind.OF)))
+        assertNull(withOf.validate(shift("2026-11-11"), work + after.dropLast(1)))
+        assertEquals("CONSECUTIVE_WORK_LIMIT", ConsecutiveWorkRule(5, month, emptyList()).validate(shift("2026-11-11"), work + after.dropLast(1))?.code)
+        // Short runs need no OF; the latest blank day is chosen when several could hold it.
+        assertEquals(emptyList<LocalDate>(), open.offDaysNeeded(nurse, work))
+        val spaced = (1..3).map { shift("2026-11-%02d".format(it)) } + (6..8).map { shift("2026-11-%02d".format(it)) }
+        assertEquals(listOf(LocalDate.parse("2026-11-05")), open.offDaysNeeded(nurse, spaced))
+    }
+
+    @Test
+    fun `annual leave in the open month neither counts as work nor ends a run`() {
+        val month = LocalDate.parse("2026-11-01")..LocalDate.parse("2026-11-30")
+        val leave = mapOf(nurse to setOf(LocalDate.parse("2026-11-04")))
+        val open = ConsecutiveWorkRule(5, month, emptyList(), month, leave)
+        val work = listOf(1, 2, 3, 5, 6).map { shift("2026-11-%02d".format(it)) }
+        assertEquals("CONSECUTIVE_WORK_LIMIT", open.validate(shift("2026-11-07"), work)?.code)
+        assertNull(ConsecutiveWorkRule(5, month, emptyList(), month).validate(shift("2026-11-07"), work))
+    }
+
     private fun shift(value: String): ShiftAssignment {
         val date = LocalDate.parse(value)
         val start = date.atTime(23, 0).toInstant(ZoneOffset.UTC)

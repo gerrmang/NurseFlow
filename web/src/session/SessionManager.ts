@@ -113,7 +113,11 @@ export class SessionManager {
     this.setState({ status: 'restoring' })
     const outcome = await this.refreshSession()
     if (epoch !== this.epoch || outcome.ok) return
-    if (outcome.error.status === 401) {
+    if (outcome.error.code === 'SERVER_UNAVAILABLE') {
+      // 시작할 때 서버에 닿지 못함(웹만 띄운 경우 등): 로그인 화면과 시연 계정 안내를 보여 준다.
+      // 로그인 중 토큰 갱신(renewAfter)에서는 같은 오류라도 세션을 유지하고 연결 오류로만 알린다.
+      this.setState({ status: 'signedOut', notice: 'SERVER_UNAVAILABLE' })
+    } else if (outcome.error.status === 401) {
       this.setState({ status: 'signedOut' })
     } else {
       this.setState({ status: 'restoreFailed', code: outcome.error.code })
@@ -121,12 +125,12 @@ export class SessionManager {
   }
 
   /** Asks the server for a Kakao authorization URL and leaves the page. Repeated clicks send one request. */
-  beginKakaoLogin(): Promise<void> {
+  beginKakaoLogin(demoAccount?: string): Promise<void> {
     if (this.loginStart) return this.loginStart
     this.loginStart = (async () => {
       try {
         const { authorizationUrl } = await this.deps.auth.startKakaoLogin(this.deps.origin + CALLBACK_PATH)
-        this.deps.redirect(authorizationUrl)
+        this.deps.redirect(demoAccount ? demoAccountUrl(authorizationUrl, demoAccount) : authorizationUrl)
       } catch (error) {
         this.loginStart = null
         throw asApiError(error)
@@ -289,4 +293,21 @@ export class SessionManager {
     this.state = next
     for (const listener of this.listeners) listener()
   }
+}
+
+/** Client id of the local fictional login provider (scripts/demo/runtime.mjs); real Kakao never uses it. */
+const DEMO_CLIENT_ID = 'b6-fictional-only'
+
+/**
+ * The ID/password form only works against the local demo runtime: it picks the fictional account directly
+ * instead of showing the provider's account list. Against real Kakao there is no password login.
+ */
+export function demoAccountUrl(authorizationUrl: string, account: string): string {
+  const url = new URL(authorizationUrl)
+  if (url.searchParams.get('client_id') !== DEMO_CLIENT_ID || !url.pathname.endsWith('/authorize')) {
+    throw new ApiError(0, 'PASSWORD_LOGIN_UNAVAILABLE')
+  }
+  url.pathname = `${url.pathname}/select`
+  url.searchParams.set('account', account)
+  return url.toString()
 }

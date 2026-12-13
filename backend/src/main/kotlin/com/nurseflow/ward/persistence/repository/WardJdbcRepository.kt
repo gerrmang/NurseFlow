@@ -111,6 +111,9 @@ class WardJdbcRepository(private val jdbc: JdbcTemplate) {
     ).firstOrNull()
 
     /** Serializes membership changes in one ward (same lock as roster mutations). */
+    fun allWardIds(): List<UUID> =
+        jdbc.query("SELECT ward_id FROM wards ORDER BY ward_id", { rs, _ -> UUID.fromString(rs.getString(1)) })
+
     fun lockWard(wardId: UUID): Boolean =
         jdbc.query("SELECT ward_id FROM wards WHERE ward_id=? FOR UPDATE", { rs, _ -> rs.getString(1) }, wardId)
             .isNotEmpty()

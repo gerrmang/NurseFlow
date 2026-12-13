@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import com.nurseflow.app.feature.invite.parseInviteLink
-import com.nurseflow.app.ui.NurseFlowRoot
+import com.nurseflow.app.ui.NurseFlowEntry
 import com.nurseflow.app.ui.theme.NurseFlowTheme
 
 class MainActivity : ComponentActivity() {
@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
         val container = container
         setContent {
             NurseFlowTheme {
-                NurseFlowRoot(container)
+                NurseFlowEntry(container) { (application as NurseFlowApplication).demoContainer }
             }
         }
     }

@@ -128,7 +128,7 @@ data class EngineResult(
  *    shift group, weekend balance, most time still short, fewer shifts, fewer Nights, id); the first allowed nurse
  *    takes it. Soft goals only order candidates: every placement still passes [PlacementCheck].
  * 2. Local improvement: for each slot still empty, look for a nurse blocked only by their own placements
- *    (overlap, rest after Night/Evening, consecutive days). Move one of that nurse's placements from this run to
+ *    (overlap, one shift a day, rest after Night/Evening, consecutive days). Move one of that nurse's placements from this run to
  *    the empty slot and refill the freed slot with another allowed nurse. It is applied only when both succeed,
  *    so the filled count only grows and the result is never below the greedy one.
  */
@@ -369,13 +369,13 @@ class GenerationEngine(
         const val NOT_ATTEMPTED = "NOT_ATTEMPTED"
 
         /** Codes that depend on the nurse's other placements; everything else is fixed for the nurse and slot. */
-        val PLACEMENT_CODES = setOf("SHIFT_TIME_OVERLAP", "REST_AFTER_NIGHT", "REST_AFTER_EVENING", "CONSECUTIVE_WORK_LIMIT")
+        val PLACEMENT_CODES = setOf("SHIFT_TIME_OVERLAP", "SAME_DAY_SHIFT", "REST_AFTER_NIGHT", "REST_AFTER_EVENING", "CONSECUTIVE_WORK_LIMIT")
 
         /** Tie-break order of reasons, as documented in the API. */
         val REASON_ORDER = listOf(
             NO_ACTIVE_NURSES, NOT_ATTEMPTED, "QUALIFICATION_MISSING", "SENIOR_REQUIRED", "CROSS_TEAM_NOT_ALLOWED",
             "SHIFT_KIND_NOT_ALLOWED", "APPROVED_LEAVE_OVERLAP", "APPROVED_HALF_DAY_OVERLAP", "CONFIRMED_OFF_REQUEST",
-            "REST_DAY_ASSIGNMENT_CONFLICT", "SHIFT_TIME_OVERLAP", "REST_AFTER_NIGHT", "REST_AFTER_EVENING", "CONSECUTIVE_WORK_LIMIT",
+            "REST_DAY_ASSIGNMENT_CONFLICT", "SHIFT_TIME_OVERLAP", "SAME_DAY_SHIFT", "REST_AFTER_NIGHT", "REST_AFTER_EVENING", "CONSECUTIVE_WORK_LIMIT",
         )
 
         private fun rank(code: String) = REASON_ORDER.indexOf(code).let { if (it < 0) REASON_ORDER.size else it }
@@ -395,6 +395,7 @@ class GenerationEngine(
             "CONFIRMED_OFF_REQUEST" to "확정된 희망 오프 날짜인 간호사가 많습니다.",
             "REST_DAY_ASSIGNMENT_CONFLICT" to "이날이 휴식일(OF·SOF 등)인 간호사가 많습니다.",
             "SHIFT_TIME_OVERLAP" to "같은 시간대에 이미 다른 근무가 배치된 간호사가 많습니다.",
+            "SAME_DAY_SHIFT" to "같은 날 이미 다른 근무가 배치된 간호사가 많습니다.",
             "REST_AFTER_NIGHT" to "나이트 다음 날 데이 금지 규칙에 걸리는 간호사가 많습니다.",
             "REST_AFTER_EVENING" to "이브닝 다음 날 데이 금지 규칙에 걸리는 간호사가 많습니다.",
             "CONSECUTIVE_WORK_LIMIT" to "최대 연속 근무일에 걸리는 간호사가 많습니다.",

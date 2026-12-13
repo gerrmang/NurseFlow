@@ -12,13 +12,15 @@ export function createStaffAdminApi(fetch: AuthorizedFetch, wardId: string) {
   const team = (id: string) => `${base}/teams/${encodeURIComponent(id)}`
   const items = async <T>(path: string) => (await readJson<{ items: T[] }>(await fetch(path))).items
   return {
+    detail: async (id: string, expected: StaffDetailState, value: StaffDetailState) => readJson<StaffMember>(await fetch(nurse(id) + '/detail', json('PUT', { expected, value }))),
+    workPattern: async (id: string) => readJson<{ workPattern: StaffDetailState['workPattern'] }>(await fetch(nurse(id) + '/work-pattern')),
     teams: () => items<Team>(`${base}/teams`),
     staff: () => items<StaffMember>(`${base}/staff?includeInactive=true`),
     members: () => items<WardMember>(`${base}/members`),
     policy: async () => readJson<CareerPolicy>(await fetch(`${base}/career-policy`)),
     eligibility: async () => {
       const value = await readJson<RosterEligibility>(await fetch(`${base}/roster-eligibility`))
-      if (!value || typeof value.demoMode !== 'boolean' || !Number.isInteger(value.policyRevision) || value.policyRevision < 0) {
+      if (!value || !Number.isInteger(value.policyRevision) || value.policyRevision < 0 || !Array.isArray(value.items)) {
         throw new ApiError(0, ClientErrorCode.INVALID_RESPONSE)
       }
       return value
@@ -38,3 +40,9 @@ export function createStaffAdminApi(fetch: AuthorizedFetch, wardId: string) {
   }
 }
 export type StaffAdminApi = ReturnType<typeof createStaffAdminApi>
+
+export interface StaffDetailState {
+ displayName: string; qualifications: string[]; teamId: string | null;
+ profile: CareerProfileInput | null; seniorEligible: boolean; stageOverride: number | null;
+ workPattern: 'GENERAL' | 'DAY_EVENING_ONLY' | 'NIGHT_ONLY';
+}

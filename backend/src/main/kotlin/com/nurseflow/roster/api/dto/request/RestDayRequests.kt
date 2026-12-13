@@ -20,7 +20,10 @@ data class ConsecutiveWorkPolicyRequest(val maxConsecutiveWorkDays: JsonNode) {
 }
 
 @InvalidRequestCode(ErrorCode.INVALID_REST_DAYS)
-data class ReplaceRestDaysRequest(@field:Size(max = 10_000) @field:Valid val items: List<RestDayInput>)
+data class ReplaceRestDaysRequest(
+    @field:Size(max = 10_000) @field:Valid val items: List<RestDayInput>,
+    @field:Size(max = 10_000) val unassignSlotIds: List<UUID> = emptyList(),
+)
 
 data class RestDayInput(
     val nurseId: UUID,

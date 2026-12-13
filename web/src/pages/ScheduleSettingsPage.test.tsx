@@ -1,9 +1,9 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '../api/http'
 import type { Absence } from '../api/scheduleSettingsApi'
 import { setupApp } from '../test/harness'
-import { USER_A } from '../test/fakeAuthServer'
+import { json, USER_A } from '../test/fakeAuthServer'
 import { ADMIN_WARD, NURSE_A, TEAM_A, ROSTER, SHIFT, taggedJson } from '../test/scheduleFixtures'
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-24T00:00:00Z')) })
@@ -18,6 +18,9 @@ function open(admin = true, assigned = false) {
   const base = app.backend.fetch
   vi.spyOn(app.backend, 'fetch').mockImplementation(async (url, init) => {
     const path = url.replace('/api/v1', '')
+    if(path.endsWith('/demand-template'))return taggedJson({revision:0,rows:[]})
+    if(path.includes('/holiday-calendar'))return taggedJson({days:[],publicHolidays:[]})
+    if(path.endsWith('/demand-plan')&&(!init?.method||init.method==='GET'))return taggedJson({rows:[],overrides:[]})
     if (path.endsWith('/preview')) return preview()
     if (path.includes('/rosters') || path.includes('/shift-types') || path.includes('/work-pattern')) {
       if (init?.method && init.method !== 'GET') return writes(path, init)
@@ -53,19 +56,91 @@ it('opens the catalog row for editing and focuses the impact confirmation before
   expect(screen.getByLabelText('종료 시각')).toHaveValue('16:00')
   expect(app.writes).not.toHaveBeenCalled()
 })
-it('validates midnight and recognized minutes before sending a create', async () => {
+it('treats an end before the start as the next day and credits worked time minus the break', async () => {
   const app = open()
-  await app.user.type(await screen.findByLabelText('근무 코드'), 'N')
+  await app.user.type(await screen.findByLabelText('근무 코드'), 'N2')
   await app.user.type(screen.getByLabelText('표시 이름'), '가상 Night')
   fireEvent.change(screen.getByLabelText('시작 시각'), { target: { value: '22:00' } })
   fireEvent.change(screen.getByLabelText('종료 시각'), { target: { value: '07:00' } })
-  await app.user.click(screen.getByRole('button', { name: '근무 유형 생성' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('자정 경과')
-  expect(app.writes).not.toHaveBeenCalled()
-  await app.user.click(screen.getByLabelText('종료는 다음 날'))
+  fireEvent.change(screen.getByLabelText('휴게 시간(분)'), { target: { value: '60' } })
+  expect(screen.getByRole('status', { name: '근무 시간 계산' })).toHaveTextContent('종료는 다음 날 07:00 · 근무 9시간 − 휴게 1시간 = 8시간 · 이 시간을 인정 시간과 월 목표 시간에 그대로 써요')
+  expect(screen.queryByLabelText('실제 인정시간(분)')).not.toBeInTheDocument()
   await app.user.click(screen.getByRole('button', { name: '근무 유형 생성' }))
   await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
-  expect(JSON.parse(app.writes.mock.calls[0]![1].body as string)).toMatchObject({ spansMidnight: true, startTime: '22:00', endTime: '07:00' })
+  expect(JSON.parse(app.writes.mock.calls[0]![1].body as string)).toMatchObject({ spansMidnight: true, startTime: '22:00', endTime: '07:00', breakMinutes: 60, recognizedMinutes: 480, targetCreditMinutes: 480 })
+})
+it('rejects a break as long as the shift before sending a create', async () => {
+  const app = open()
+  await app.user.type(await screen.findByLabelText('근무 코드'), 'D2')
+  await app.user.type(screen.getByLabelText('표시 이름'), '가상 Day 2')
+  fireEvent.change(screen.getByLabelText('종료 시각'), { target: { value: '09:00' } })
+  fireEvent.change(screen.getByLabelText('휴게 시간(분)'), { target: { value: '120' } })
+  await app.user.click(screen.getByRole('button', { name: '근무 유형 생성' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('휴게 시간')
+  expect(app.writes).not.toHaveBeenCalled()
+})
+it('prefills the usual hours when a new shift kind is chosen', async () => {
+  const app = open()
+  await app.user.selectOptions(await screen.findByLabelText('근무 종류'), 'NIGHT')
+  expect(screen.getByLabelText('시작 시각')).toHaveValue('23:00')
+  expect(screen.getByLabelText('종료 시각')).toHaveValue('07:00')
+  await app.user.selectOptions(screen.getByLabelText('근무 종류'), 'EVENING')
+  expect(screen.getByLabelText('시작 시각')).toHaveValue('15:00')
+  expect(screen.getByLabelText('종료 시각')).toHaveValue('23:00')
+})
+it('creates only the missing default shifts, one after another with the latest policy tag', async () => {
+  const app = open()
+  app.writes.mockResolvedValueOnce(taggedJson({ ...SHIFT, shiftTypeId: '40000000-0000-4000-8000-000000000002', code: 'E', kind: 'EVENING' }, '"policy-2"'))
+  const group = await screen.findByRole('group', { name: '기본 근무 유형' })
+  expect(group).toHaveTextContent('E 이브닝 15:00~23:00')
+  expect(group).toHaveTextContent('N 나이트 23:00~다음 날 07:00')
+  expect(group).not.toHaveTextContent('D 데이')
+  await app.user.click(screen.getByRole('button', { name: '기본 근무 유형 만들기' }))
+  await waitFor(() => expect(app.writes).toHaveBeenCalledTimes(2))
+  const [first, second] = app.writes.mock.calls
+  expect(JSON.parse(first![1].body as string)).toEqual({ code: 'E', displayName: '이브닝', kind: 'EVENING', startTime: '15:00', endTime: '23:00', spansMidnight: false, breakMinutes: 0 })
+  expect(JSON.parse(second![1].body as string)).toEqual({ code: 'N', displayName: '나이트', kind: 'NIGHT', startTime: '23:00', endTime: '07:00', spansMidnight: true, breakMinutes: 0 })
+  expect(new Headers(first![1].headers).get('If-Match')).toBe('"policy-1"')
+  expect(new Headers(second![1].headers).get('If-Match')).toBe('"policy-2"')
+})
+it('does not offer defaults once every kind exists and never reuses a code held by an inactive shift', async () => {
+  const app = open()
+  app.data.shifts = [SHIFT, { ...SHIFT, shiftTypeId: '40000000-0000-4000-8000-000000000002', code: 'E', displayName: '가상 Evening', kind: 'EVENING', active: false }, { ...SHIFT, shiftTypeId: '40000000-0000-4000-8000-000000000003', code: 'N9', kind: 'NIGHT' }]
+  await app.user.click(await screen.findByRole('button', { name: '새로고침' }))
+  const group = await screen.findByRole('group', { name: '기본 근무 유형' })
+  expect(group).toHaveTextContent('꺼 둔 E 가상 Evening')
+  expect(screen.queryByRole('button', { name: '기본 근무 유형 만들기' })).not.toBeInTheDocument()
+})
+it('shows a code clash instead of silently skipping a missing default, and offers another code', async () => {
+  const app = open()
+  // D is held by an Evening shift, so the ward has no Day shift and D cannot be reused for it.
+  app.data.shifts = [{ ...SHIFT, code: 'D', displayName: '가상 Evening', kind: 'EVENING' }, { ...SHIFT, shiftTypeId: '40000000-0000-4000-8000-000000000003', code: 'N', kind: 'NIGHT' }]
+  await app.user.click(await screen.findByRole('button', { name: '새로고침' }))
+  const group = await screen.findByRole('group', { name: '기본 근무 유형' })
+  const clash = within(group).getByRole('alert')
+  expect(clash).toHaveTextContent('데이 근무 유형이 없어요.')
+  expect(clash).toHaveTextContent('기본 코드 D는 이미 이브닝 유형 “가상 Evening”이(가) 쓰고 있어')
+  expect(clash).toHaveTextContent('직접 등록해 주세요')
+  await app.user.click(within(clash).getByRole('button', { name: 'D1 코드로 데이 만들기 (07:00~15:00)' }))
+  await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
+  expect(JSON.parse(app.writes.mock.calls[0]![1].body as string)).toMatchObject({ code: 'D1', kind: 'DAY', startTime: '07:00', endTime: '15:00' })
+})
+it('keeps hand-set credited minutes apart from the worked-minus-break calculation', async () => {
+  const app = open()
+  app.data.shifts = [{ ...SHIFT, startTime: '07:00', endTime: '15:00', breakMinutes: 30, recognizedMinutes: 420, targetCreditMinutes: 420 }]
+  await app.user.click(await screen.findByRole('button', { name: '새로고침' }))
+  await app.user.selectOptions(await screen.findByLabelText('편집할 근무 유형'), SHIFT.shiftTypeId)
+  const hours = screen.getByRole('status', { name: '근무 시간 계산' })
+  expect(hours).toHaveTextContent('근무 8시간 − 휴게 30분 = 7시간 30분 · 직접 정한 인정 7시간 · 월 환산 7시간')
+  expect(hours).not.toHaveTextContent('= 인정 7시간')
+})
+it('keeps hand-set credited minutes on an existing shift', async () => {
+  const app = open()
+  app.data.shifts = [{ ...SHIFT, recognizedMinutes: 450, targetCreditMinutes: 450 }]
+  await app.user.click(await screen.findByRole('button', { name: '새로고침' }))
+  await app.user.selectOptions(await screen.findByLabelText('편집할 근무 유형'), SHIFT.shiftTypeId)
+  expect(screen.getByLabelText('인정·환산 시간 직접 정하기')).toBeChecked()
+  expect(screen.getByLabelText('실제 인정시간(분)')).toHaveValue(450)
 })
 it('previews affected drafts before shift updates and sends the original policy tag', async () => {
   const app = open(); await app.user.selectOptions(await screen.findByLabelText('편집할 근무 유형'), SHIFT.shiftTypeId)
@@ -85,41 +160,23 @@ it('does not fabricate editable legacy OTHER input', async () => {
   expect(app.preview).not.toHaveBeenCalled()
   expect(await screen.findByRole('region', { name: '설정 변경 확인' })).toHaveTextContent('기존 초안은 재검증')
 })
-it('requires explicit whole replacement and includes team demand and qualifications', async () => {
-  const app = open(); await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '팀별 필요 인원' }))
-  await app.user.click(screen.getByRole('button', { name: '수요 항목 추가' }))
-  expect(screen.getByRole('button', { name: '수요 전체 교체 확인' })).toBeDisabled()
-  await app.user.type(screen.getByLabelText('필요 자격 (쉼표 구분)'), ' ICU, CRRT , , ')
-  await app.user.click(screen.getByRole('checkbox', { name: /기존 수요·필요 자격 전체/ }))
-  await app.user.click(screen.getByRole('button', { name: '수요 전체 교체 확인' }))
-  expect(app.writes).not.toHaveBeenCalled()
-  app.writes.mockResolvedValueOnce(taggedJson(ROSTER, '"roster-r2"'))
-  await app.user.click(screen.getByRole('button', { name: '확인하고 저장' }))
-  await waitFor(() => expect(app.writes).toHaveBeenCalledOnce())
-  expect(JSON.parse(app.writes.mock.calls[0]![1].body as string)).toEqual({ items: [{ date: '2026-11-01', teamId: TEAM_A.teamId, shiftTypeId: SHIFT.shiftTypeId, requiredCount: 1, requiredQualifications: ['ICU', 'CRRT'] }] })
+it('opens the shared month baseline editor instead of a daily replacement list',async()=>{
+ const app=open();await app.user.click(await screen.findByRole('button',{name:'팀별 필요 인원'}))
+ const input=await screen.findByRole('spinbutton',{name:TEAM_A.name+' D 기본 인원'});await waitFor(()=>expect(input).toBeEnabled())
+ fireEvent.change(input,{target:{value:'2'}})
+ expect(screen.queryByRole('button',{name:'수요 항목 추가'})).not.toBeInTheDocument()
+ await app.user.click(screen.getByRole('button',{name:'이번 달 적용 미리보기'}));await app.user.click(screen.getByRole('button',{name:'확인하고 이번 달 적용'}))
+ await waitFor(()=>expect(app.writes).toHaveBeenCalledOnce());expect(JSON.parse(app.writes.mock.calls[0]![1].body as string).plan.rows[0]).toMatchObject({teamId:TEAM_A.teamId,requiredCount:2})
 })
-it('keeps demand rows and allows correction and resubmission after server validation rejection', async () => {
-  const app = open(); await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '팀별 필요 인원' }))
-  await app.user.click(screen.getByRole('button', { name: '수요 항목 추가' }))
-  fireEvent.change(screen.getByLabelText('필요 인원'), { target: { value: '12' } })
-  await app.user.type(screen.getByLabelText('필요 자격 (쉼표 구분)'), ' ICU, CRRT ')
-  await app.user.click(screen.getByRole('checkbox', { name: /기존 수요·필요 자격 전체/ }))
-  await app.user.click(screen.getByRole('button', { name: '수요 전체 교체 확인' }))
-  app.writes.mockRejectedValueOnce(new ApiError(400, 'TOO_MANY_SLOTS'))
-  await app.user.click(screen.getByRole('button', { name: '확인하고 저장' }))
-  expect(await screen.findByText('전체 필요 인원이 서버 상한을 초과했어요.')).toBeInTheDocument()
-  expect(screen.getByLabelText('필요 인원')).toHaveValue(12)
-  expect(screen.getByLabelText('필요 자격 (쉼표 구분)')).toHaveValue(' ICU, CRRT ')
-  fireEvent.change(screen.getByLabelText('필요 인원'), { target: { value: '2' } })
-  await app.user.click(screen.getByRole('checkbox', { name: /기존 수요·필요 자격 전체/ }))
-  await app.user.click(screen.getByRole('button', { name: '수요 전체 교체 확인' }))
-  app.writes.mockResolvedValueOnce(taggedJson(ROSTER, '"roster-r2"'))
-  await app.user.click(screen.getByRole('button', { name: '확인하고 저장' }))
-  await waitFor(() => expect(app.writes).toHaveBeenCalledTimes(2))
-  expect(JSON.parse(app.writes.mock.calls[1]![1].body as string).items[0]).toMatchObject({ requiredCount: 2, requiredQualifications: ['ICU', 'CRRT'] })
+
+it('preserves the month baseline after a server rejection',async()=>{
+ const app=open();app.writes.mockResolvedValueOnce(json(400,{code:'INVALID_REQUIREMENTS'}))
+ await app.user.click(await screen.findByRole('button',{name:'팀별 필요 인원'}))
+ const input=await screen.findByRole('spinbutton',{name:TEAM_A.name+' D 기본 인원'});await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:'2'}})
+ await app.user.click(screen.getByRole('button',{name:'이번 달 적용 미리보기'}));await app.user.click(screen.getByRole('button',{name:'확인하고 이번 달 적용'}))
+ expect(await screen.findByText('저장하지 못했어요. 입력값과 연결을 확인해 주세요.')).toBeInTheDocument();expect(input).toHaveValue(2)
 })
+
 it('keeps new shift input after a duplicate code rejection', async () => {
   const app = open()
   await app.user.type(await screen.findByLabelText('근무 코드'), 'D2')
@@ -153,19 +210,19 @@ it.each([2026, 2027])('uses the local month just after midnight on the first day
   await app.user.click(screen.getByRole('button', { name: '이 달 초안 만들기' }))
   expect(screen.getByRole('region', { name: '설정 변경 확인' })).toHaveTextContent(`${year}-01 초안을 만들까요?`)
 })
-it('blocks demand replacement when any assignment already exists', async () => {
-  const app = open(true, true); await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '팀별 필요 인원' }))
-  expect(screen.getByRole('alert')).toHaveTextContent('이미 배치')
-  expect(screen.getByRole('button', { name: '수요 항목 추가' })).toBeDisabled()
+it('allows baseline review after placement without offering destructive whole replacement',async()=>{
+ const app=open(true,true);await app.user.click(await screen.findByRole('button',{name:'팀별 필요 인원'}))
+ const input=await screen.findByRole('spinbutton',{name:TEAM_A.name+' D 기본 인원'});await waitFor(()=>expect(input).toBeEnabled())
+ expect(screen.getByText('날짜별 예외 · 1일')).toBeInTheDocument();expect(app.writes).not.toHaveBeenCalled()
 })
+
 it('does not automatically create a draft on entering an empty month', async () => {
   const app = open(); app.data.draft = false; await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   expect(screen.getByRole('button', { name: '이 달 초안 만들기' })).toBeEnabled(); expect(app.writes).not.toHaveBeenCalled()
 })
 it('converts absence input in the ward zone without collecting a reason', async () => {
-  const app = open(); await screen.findByLabelText('근무 코드'); await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  const app = open(); await screen.findByLabelText('근무 코드'); await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   await app.user.selectOptions(screen.getByLabelText('부재 간호사'), NURSE_A.nurseId)
   fireEvent.change(screen.getByLabelText('부재 시작'), { target: { value: '2026-11-02T09:00' } })
   fireEvent.change(screen.getByLabelText('부재 종료'), { target: { value: '2026-11-02T13:00' } })
@@ -188,7 +245,7 @@ it('requires result acknowledgement before resending an uncertain creation', asy
 })
 it('keeps absence input after server validation rejection', async () => {
   const app = open(); await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   await app.user.selectOptions(screen.getByLabelText('부재 간호사'), NURSE_A.nurseId)
   fireEvent.change(screen.getByLabelText('부재 시작'), { target: { value: '2026-11-02T09:00' } })
   fireEvent.change(screen.getByLabelText('부재 종료'), { target: { value: '2026-11-02T13:00' } })
@@ -237,7 +294,7 @@ async function editAbsence(absence = existingAbsence, zone = 'Asia/Seoul') {
   app.data.roster.timeZone = zone
   app.writes.mockImplementation(async () => taggedJson(absence, '"roster-r2"'))
   await screen.findByLabelText('근무 코드')
-  await app.user.click(screen.getByRole('button', { name: '승인 VY·반차' }))
+  await app.user.click(screen.getByRole('button', { name: '승인 휴가·반차' }))
   await app.user.click(screen.getByRole('button', { name: '부재 수정' }))
   return app
 }

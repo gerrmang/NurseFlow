@@ -62,7 +62,7 @@ class GenerationEngineTest {
         assertEquals(mapOf(day.id to a.id), greedy.selected)
         val unfilled = greedy.unfilled.single()
         assertEquals("QUALIFICATION_MISSING", unfilled.reason, "a: overlap, b: qualification; a tie follows the documented order")
-        assertEquals(listOf("QUALIFICATION_MISSING" to 1, "SHIFT_TIME_OVERLAP" to 1), unfilled.blockers)
+        assertEquals(listOf("QUALIFICATION_MISSING" to 1, "SHIFT_TIME_OVERLAP" to 1, "SAME_DAY_SHIFT" to 1), unfilled.blockers)
 
         val improved = GenerationEngine(check).run(input)
         assertEquals(mapOf(day.id to b.id, mid.id to a.id), improved.selected.toSortedMap())

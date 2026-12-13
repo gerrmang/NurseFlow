@@ -66,6 +66,14 @@ describe('restore', () => {
     manager.start('/', '')
     await vi.waitFor(() => expect(manager.getState()).toEqual({ status: 'restoreFailed', code: 'WEB_CLIENT_REQUIRED' }))
   })
+
+  it('shows the login screen with a server-unavailable notice when no server answers', async () => {
+    const server = new FakeAuthServer()
+    server.failNext('refresh', new ApiError(503, 'SERVER_UNAVAILABLE'))
+    const manager = managerFor(server)
+    manager.start('/', '')
+    await vi.waitFor(() => expect(manager.getState()).toEqual({ status: 'signedOut', notice: 'SERVER_UNAVAILABLE' }))
+  })
 })
 
 describe('authorized requests', () => {
@@ -82,6 +90,19 @@ describe('authorized requests', () => {
     expect(server.calls.filter((op) => op === 'refresh')).toHaveLength(2) // restore + one shared refresh
     expect(fetchSpy).toHaveBeenCalledTimes(10) // 5 first attempts + 5 single retries
     expect(server.isFamilyActive(USER_A.userId)).toBe(true)
+  })
+
+  it('keeps a signed-in session when a renewal cannot reach the server', async () => {
+    const server = new FakeAuthServer()
+    const manager = managerFor(server)
+    await signedIn(server, manager)
+    server.expireAllAccessTokens()
+    server.failNext('refresh', new ApiError(503, 'SERVER_UNAVAILABLE'))
+
+    await expect(manager.api.getMe()).rejects.toMatchObject({ code: 'SERVER_UNAVAILABLE' })
+
+    expect(manager.getState().status).toBe('signedIn')
+    expect((await manager.api.getMe()).userId).toBe(USER_A.userId)
   })
 
   it('stops after one retry when the refreshed token is still rejected', async () => {

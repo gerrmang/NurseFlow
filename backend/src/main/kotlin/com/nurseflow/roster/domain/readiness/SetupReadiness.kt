@@ -47,11 +47,10 @@ enum class SeniorShortageReason {
     NO_SENIOR,
     /**
      * The team needs more senior working days than its seniors have in the month under the consecutive-work
-     * limit. A day's need is the most senior slots of that day running at the same time: one nurse may take
-     * several slots of a day as long as they do not overlap, and they count as one working day.
+     * limit. A nurse takes at most one shift a date, so every senior slot needs its own senior working day.
      */
     MONTHLY_CAPACITY,
-    /** At some moment more of the team's senior slots run at once than it has seniors (overlapping slots need different nurses). */
+    /** Some date has more of the team's senior slots than it has seniors (a nurse takes one shift a date), or more run at once across midnight. */
     SAME_DAY,
 }
 
@@ -64,10 +63,10 @@ data class SeniorCoverage(
     val availableSeniors: Int,
     /** Upper bound of senior working days this month: seniors × [SetupReadinessEvaluator.maxShiftsPerNurse]. */
     val seniorShiftCapacity: Int,
-    /** Fewest senior working days the slots need: per date, the most of its senior slots overlapping at once, summed. */
+    /** Fewest senior working days the slots need: one per senior slot, since a nurse takes one shift a date. */
     val requiredSeniorDays: Int,
     val reasons: List<SeniorShortageReason>,
-    /** For SAME_DAY: the date of the first slot at which overlapping senior slots exceed the seniors. */
+    /** For SAME_DAY: the first date whose senior slots exceed the seniors. */
     val firstShortDate: LocalDate? = null,
 ) {
     val shortage: Boolean get() = reasons.isNotEmpty()
@@ -197,8 +196,7 @@ object SetupReadinessEvaluator {
 
     /**
      * Senior demand against supply per team and shift kind, plus the team as a whole. It follows the placement
-     * rules: a nurse may hold several slots of one day if they do not overlap (half-open intervals), and the
-     * consecutive-work limit counts working days, not slots. A lower bound only: a team with no shortage here can
+     * rules: a nurse holds at most one slot a date, and the consecutive-work limit counts working days. A lower bound only: a team with no shortage here can
      * still end with unfilled senior slots once leave, rest and night rules apply. Cross-team support is not
      * counted as supply, so the notice errs towards showing a shortage.
      */
@@ -220,8 +218,13 @@ object SetupReadinessEvaluator {
     }
 
     private fun coverage(team: ReadinessTeam, kind: ShiftKind?, slots: List<ReadinessSlot>, available: Int, maxDays: Int): SeniorCoverage {
-        val days = slots.groupBy { it.date }.values.sumOf { maxConcurrent(it) }
-        val peak = maxConcurrent(slots)
+        // A nurse takes one slot a date, and a Night running past midnight also blocks the next date's early slot.
+        val perDate = slots.groupingBy { it.date }.eachCount()
+        val days = slots.size
+        val peak = maxOf(perDate.values.max(), maxConcurrent(slots))
+        val firstShort = if (available > 0 && peak > available) {
+            listOfNotNull(perDate.filterValues { it > available }.keys.minOrNull(), firstDateAbove(slots, available)).min()
+        } else null
         return SeniorCoverage(
             team.id, team.name, kind, slots.size, available, available * maxDays, days,
             buildList {
@@ -231,8 +234,17 @@ object SetupReadinessEvaluator {
                     if (peak > available) add(SeniorShortageReason.SAME_DAY)
                 }
             },
-            if (available > 0 && peak > available) firstDateAbove(slots, available) else null,
+            firstShort,
         )
+    }
+
+    /**
+     * Most working days one nurse can have in the month with a day off after every [maxConsecutive] working
+     * days. Rest days, leave and night rest make the real number smaller.
+     */
+    fun maxShiftsPerNurse(month: YearMonth, maxConsecutive: Int): Int {
+        val days = month.lengthOfMonth()
+        return days - days / (maxConsecutive + 1)
     }
 
     /** Most slots running at one instant: the fewest nurses that can hold them all. Ends sort before starts at equal times. */
@@ -258,15 +270,6 @@ object SetupReadinessEvaluator {
     private fun events(slots: List<ReadinessSlot>): List<Triple<Instant, Int, ReadinessSlot>> =
         slots.flatMap { listOf(Triple(it.startsAt, 1, it), Triple(it.endsAt, -1, it)) }
             .sortedWith(compareBy({ it.first }, { it.second }))
-
-    /**
-     * Most working days one nurse can have in the month with a day off after every [maxConsecutive] working
-     * days. Rest days, leave and night rest make the real number smaller.
-     */
-    fun maxShiftsPerNurse(month: YearMonth, maxConsecutive: Int): Int {
-        val days = month.lengthOfMonth()
-        return days - days / (maxConsecutive + 1)
-    }
 
     private fun shiftTypes(input: WardSetupInput): ReadinessItem {
         val present = rosterKinds.filter { it in input.activeShiftKinds }

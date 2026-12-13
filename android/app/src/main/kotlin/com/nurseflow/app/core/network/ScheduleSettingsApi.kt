@@ -21,6 +21,11 @@ interface ScheduleSettingsApi {
     @POST("api/v1/rosters/{id}/absences") suspend fun createAbsence(@Path("id") id: String, @Header("If-Match") tag: String, @Header("Idempotency-Key") key: String, @Body input: ScheduleAbsenceInput): Response<ScheduleAbsence>
     @PUT("api/v1/rosters/{id}/absences/{absence}") suspend fun updateAbsence(@Path("id") id: String, @Path("absence") absence: String, @Header("If-Match") tag: String, @Body input: ScheduleAbsenceInput): Response<ScheduleAbsence>
     @DELETE("api/v1/rosters/{id}/absences/{absence}") suspend fun deleteAbsence(@Path("id") id: String, @Path("absence") absence: String, @Header("If-Match") tag: String): Response<Unit>
+    @GET("api/v1/wards/{w}/demand-template") suspend fun demandTemplate(@Path("w") ward: String): Response<DemandTemplate>
+    @PUT("api/v1/wards/{w}/demand-template") suspend fun saveDemandTemplate(@Path("w") ward: String, @Body input: DemandTemplate): Response<DemandTemplate>
+    @GET("api/v1/rosters/{id}/demand-plan") suspend fun demandPlan(@Path("id") id: String): Response<DemandPlan>
+    @PUT("api/v1/rosters/{id}/demand-plan") suspend fun saveDemandPlan(@Path("id") id: String, @Header("If-Match") tag: String, @Body input: SaveDemandPlan): Response<ScheduleRoster>
+    @GET("api/v1/wards/{w}/holiday-calendar") suspend fun holidays(@Path("w") ward: String, @Query("month") month: String): Response<HolidayCalendar>
     @GET("api/v1/wards/{w}/staff/{id}/work-pattern") suspend fun pattern(@Path("w") ward: String, @Path("id") id: String): Response<SchedulePattern>
     @PUT("api/v1/wards/{w}/staff/{id}/work-pattern") suspend fun savePattern(@Path("w") ward: String, @Path("id") id: String, @Body input: SchedulePattern): Response<SchedulePattern>
 }
@@ -53,7 +58,15 @@ interface ScheduleSettingsApi {
 @Serializable data class ScheduleSlot(
     val slotId: String, val date: String, val shiftTypeId: String, val shiftCode: String,
     val status: String, val teamId: String? = null, val seniorRequired: Boolean = false,
+    val assignment: ScheduleAssignment? = null,
 )
+@Serializable data class ScheduleAssignment(val nurseId: String, val displayName: String, val locked: Boolean = false)
+/** One team and shift's usual count; [offdayCount] (null: same as every day) applies on weekends and holidays. */
+@Serializable data class DemandRow(val teamId: String?, val shiftTypeId: String, val requiredCount: Int, val offdayCount: Int? = null)
+@Serializable data class DemandOverride(val date: String, val teamId: String?, val shiftTypeId: String, val requiredCount: Int)
+@Serializable data class DemandTemplate(val revision: Int, val rows: List<DemandRow>)
+@Serializable data class DemandPlan(val rows: List<DemandRow>, val overrides: List<DemandOverride>)
+@Serializable data class SaveDemandPlan(val plan: DemandPlan, val releaseSlotIds: List<String> = emptyList())
 @Serializable data class ScheduleRequirement(val date: String, val shiftTypeId: String, val requiredCount: Int, val requiredQualifications: List<String>, val teamId: String? = null)
 @Serializable data class ScheduleRequirements(val items: List<ScheduleRequirement>)
 @Serializable data class ScheduleAbsence(val absenceId: String, val nurseId: String, val kind: String, val startsAt: String, val endsAt: String)

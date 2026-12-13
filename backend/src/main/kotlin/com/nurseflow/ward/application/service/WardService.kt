@@ -7,6 +7,7 @@ import com.nurseflow.common.idempotency.IdempotencyKeyRaceException
 import com.nurseflow.common.idempotency.MutationReplayRepository
 import com.nurseflow.common.idempotency.ReplayLookup
 import com.nurseflow.hospital.application.service.HospitalSearchService
+import com.nurseflow.policy.application.service.DefaultShiftTypes
 import com.nurseflow.ward.application.model.CreateWardCommand
 import com.nurseflow.ward.application.model.WardMembershipResult
 import com.nurseflow.ward.application.model.WardRole
@@ -29,6 +30,7 @@ class WardService(
     private val transactions: TransactionTemplate,
     private val replays: MutationReplayRepository,
     private val properties: WardProperties,
+    private val defaultShiftTypes: DefaultShiftTypes,
 ) {
     /** Only memberships stored on the server count; token claims never grant ward access. */
     @Transactional(readOnly = true)
@@ -89,8 +91,8 @@ class WardService(
     }
 
     /**
-     * Creates a ward for a hospital from the official list and makes the caller its only WARD_ADMIN.
-     * No nurse record is created. Picking a hospital proves no employment and grants nothing on other
+     * Creates a ward for a hospital from the official list and makes the caller its only WARD_ADMIN, with the
+     * default D/E/N shift types ([DefaultShiftTypes]). No nurse record is created. Picking a hospital proves no employment and grants nothing on other
      * wards of the same hospital, so the same hospital and ward name may be used by several admins.
      * Retrying with the same Idempotency-Key returns the first result; a concurrent duplicate loses on
      * the replay row's primary key and is answered from it.
@@ -145,6 +147,8 @@ class WardService(
         repo.insertWard(ward)
         repo.insertMembership(ward.wardId, subject, WardRole.WARD_ADMIN.name, canViewWardCalendar = true)
         audit.record(ward.wardId, subject, "WARD_CREATED", hospital.externalId)
+        // Every ward starts with D/E/N so the admin only adjusts hours instead of entering them (same transaction).
+        defaultShiftTypes.createMissing(ward.wardId, subject)
         val result = WardMembershipResult(ward.wardId, ward.name, listOf(WardRole.WARD_ADMIN), true, hospital.name)
         replays.recordReplay(key, OPERATION, requestHash, result)
         return result

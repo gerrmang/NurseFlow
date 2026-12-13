@@ -15,11 +15,12 @@ data class OffRequestResponse(
     val submittedAt: Instant,
     val decidedAt: Instant?,
     val afterDeadline: Boolean,
+    val note: String?,
 ) {
     companion object {
         fun from(request: OffRequest) = OffRequestResponse(
             request.id, request.nurseId, request.date, request.status.name, request.source.name,
-            request.submittedAt, request.decidedAt, request.afterDeadline,
+            request.submittedAt, request.decidedAt, request.afterDeadline, request.note,
         )
     }
 }

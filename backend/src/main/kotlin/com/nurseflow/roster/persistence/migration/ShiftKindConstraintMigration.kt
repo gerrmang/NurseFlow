@@ -2,11 +2,14 @@ package com.nurseflow.roster.persistence.migration
 
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
+import org.springframework.core.annotation.Order
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
 
 /** Extends the original H2 check constraint without replacing the shift_types table or its rows. */
+/** Runs before [com.nurseflow.policy.application.service.DefaultShiftTypeBackfill], which inserts EVENING types. */
 @Component
+@Order(0)
 class ShiftKindConstraintMigration(private val jdbc: JdbcTemplate) : ApplicationRunner {
     override fun run(args: ApplicationArguments) = migrate()
 

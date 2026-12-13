@@ -6,8 +6,8 @@ import tools.jackson.databind.JsonNode
 import java.time.LocalDate
 import java.util.UUID
 
-/** `nurseId` is set only by a ward admin entering a request on a nurse's behalf. */
-data class SubmitOffRequestRequest(val date: LocalDate, val nurseId: UUID? = null)
+/** `nurseId` is set only by a ward admin entering a request on a nurse's behalf. `note` is an optional short reason. */
+data class SubmitOffRequestRequest(val date: LocalDate, val nurseId: UUID? = null, val note: String? = null)
 
 /** Whole JSON numbers only: a fraction or a numeric string is rejected rather than truncated. */
 data class OffRequestPolicyRequest(val monthlyLimit: JsonNode, val deadlineDay: JsonNode) {

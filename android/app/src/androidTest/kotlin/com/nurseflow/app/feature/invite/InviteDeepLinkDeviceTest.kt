@@ -128,7 +128,7 @@ class InviteDeepLinkDeviceTest {
         awaitText("병원 입사 연월을 입력해 주세요.")
         typeInto("병원 입사 연월 (YYYY-MM)", "2020-03")
         click("가입하기")
-        awaitText("아직 확정된 근무표가 없습니다")
+        awaitText("이번 달 근무표가 아직 공개되지 않았어요.")
         awaitText("가상 초대 병동")
         val body = redeems.single()
         assertEquals(setOf("token", "hospitalJoinedOn"), body.keys().asSequence().toSet())
@@ -212,7 +212,7 @@ class InviteDeepLinkDeviceTest {
         assertFalse(hasText("untrusted detail"))
         typeInto("병원 입사 연월 (YYYY-MM)", "2021-07")
         click("가입하기")
-        awaitText("아직 확정된 근무표가 없습니다")
+        awaitText("이번 달 근무표가 아직 공개되지 않았어요.")
         assertEquals(listOf("1960-01", "2021-07"), redeems.map { it.getString("hospitalJoinedOn") })
         assertTrue(container.session.state.value is SessionState.SignedIn)
     }
@@ -247,7 +247,7 @@ class InviteDeepLinkDeviceTest {
         instrumentation.targetContext.startActivity(viewIntent(link(adminToken)))
         awaitText("관리자 초대는 입사 연월 입력 없이 가입합니다.")
         click("가입하기")
-        awaitText("아직 확정된 근무표가 없습니다")
+        awaitText("이번 달 근무표가 아직 공개되지 않았어요.")
         assertEquals(setOf("token"), redeems.single().keys().asSequence().toSet())
     }
 

@@ -63,6 +63,7 @@ data class RosterRestDays(val items: List<RosterRestDay>, val revision: Int)
 class RosterService(
     private val repo: RosterJdbcRepository,
     private val mapper: JsonMapper,
+    private val demandPlans: com.nurseflow.roster.persistence.repository.DemandPlanRepository,
     private val replays: MutationReplayRepository,
     private val supportAllowances: SupportAllowanceJdbcRepository,
     private val setupReadiness: SetupReadinessService,
@@ -122,8 +123,41 @@ class RosterService(
         publishedAbsences.forEach { absence ->
             repo.insertAbsence(UUID.randomUUID(), id, absence.nurseId, absence.kind, absence.startsAt, absence.endsAt)
         }
-        published?.let { repo.copyRestDays(it.id, id) }
+        published?.let { repo.copyRestDays(it.id, id); demandPlans.copyPlan(it.id,id) }
+        if (published == null) {
+            val template = demandPlans.template(wardId)
+            if (template.rows.isNotEmpty()) {
+                val plan = com.nurseflow.roster.persistence.repository.DemandPlan(template.rows)
+                replaceRequirements(id, "\"" + etag(id,1) + "\"", ReplaceRequirementsRequest(demandPlans.expand(wardId,request.month,plan)),subject)
+                demandPlans.savePlan(id,plan)
+            }
+        }
         return view(repo.findRoster(id)!!).also { recordReplay(idempotencyKey, action, request, it) }
+    }
+
+    @Transactional(readOnly = true)
+    fun demandPlan(id: UUID, subject: String): com.nurseflow.roster.persistence.repository.DemandPlan {
+        visibleToAdmin(id,subject)
+        return demandPlans.plan(id) ?: com.nurseflow.roster.persistence.repository.DemandPlan()
+    }
+
+    @Transactional
+    fun saveDemandPlan(id: UUID, ifMatch: String, plan: com.nurseflow.roster.persistence.repository.DemandPlan, release: Set<UUID>, subject: String): RosterSummary {
+        val roster = lockedDraft(id,ifMatch,subject)
+        val result = replaceRequirements(id,ifMatch,ReplaceRequirementsRequest(demandPlans.expand(roster.wardId,roster.month,plan)),subject,true,release)
+        demandPlans.savePlan(id,plan)
+        return result
+    }
+
+    /**
+     * Discards a draft. For a revision draft this is "back to the published roster": the published roster was never
+     * touched, so nurses keep seeing it, and the next edit starts a fresh copy of it. Not while placement runs.
+     */
+    @Transactional
+    fun discardDraft(rosterId: UUID, ifMatch: String, subject: String) {
+        val roster = lockedDraft(rosterId, ifMatch, subject)
+        if (repo.pendingGenerationCount(roster.id) > 0) throw BusinessException(ErrorCode.GENERATION_ALREADY_RUNNING)
+        repo.deleteDraft(roster.id)
     }
 
     @Transactional(readOnly = true)
@@ -135,6 +169,7 @@ class RosterService(
     @Transactional
     fun replaceRequirements(
         rosterId: UUID, ifMatch: String, request: ReplaceRequirementsRequest, subject: String,
+        preserveAssignments: Boolean = false, releaseSlotIds: Set<UUID> = emptySet(),
     ): RosterSummary {
         val roster = lockedDraft(rosterId, ifMatch, subject)
         if (request.items.size > 1000 || request.items.any {
@@ -149,7 +184,7 @@ class RosterService(
         if (request.items.sumOf { it.requiredCount } > MAX_ROSTER_SLOTS) {
             throw BusinessException(ErrorCode.TOO_MANY_SLOTS)
         }
-        if (repo.slots(roster.id).any { it.nurseId != null }) {
+        if (!preserveAssignments && repo.slots(roster.id).any { it.nurseId != null }) {
             throw BusinessException(ErrorCode.ASSIGNMENTS_EXIST)
         }
         val month = parseMonth(roster.month)
@@ -175,8 +210,30 @@ class RosterService(
                     qualifications, teamId, teamId != null && index == 0)
             }
         }
-        repo.deleteSlots(roster.id)
-        newSlots.forEach { repo.insertSlot(roster.id, it) }
+        if (!preserveAssignments) {
+            repo.deleteSlots(roster.id)
+            newSlots.forEach { repo.insertSlot(roster.id, it) }
+        } else {
+            val old = repo.slots(roster.id)
+            if (releaseSlotIds.any { id -> old.none { it.id == id && !it.locked && it.nurseId != null } }) throw BusinessException(ErrorCode.INVALID_REQUIREMENTS)
+            val groups = newSlots.groupBy { Triple(it.date,it.shiftTypeId,it.teamId) }
+            val oldGroups = old.groupBy { Triple(it.date,it.shiftTypeId,it.teamId) }
+            (groups.keys + oldGroups.keys).forEach { key ->
+                val desired = groups[key].orEmpty()
+                val existing = oldGroups[key].orEmpty()
+                val retained = existing.filter { it.id !in releaseSlotIds }.sortedWith(compareByDescending<DbSlot> { it.nurseId != null }.thenByDescending { it.seniorRequired }).take(desired.size)
+                if (existing.count { it.id in releaseSlotIds } > (existing.size-desired.size).coerceAtLeast(0)) throw BusinessException(ErrorCode.INVALID_REQUIREMENTS)
+                val removed = existing.filter { it !in retained }
+                if (removed.any { it.locked || (it.nurseId != null && it.id !in releaseSlotIds) }) throw BusinessException(ErrorCode.ASSIGNMENTS_EXIST)
+                if (retained.any { desired.first().requiredQualifications.isNotEmpty() && it.requiredQualifications != desired.first().requiredQualifications.toSet() }) throw BusinessException(ErrorCode.INVALID_REQUIREMENTS)
+                removed.forEach { repo.deleteSlot(roster.id,it.id) }
+                val senior = retained.firstOrNull { it.seniorRequired } ?: retained.firstOrNull { it.nurseId == null }
+                if (desired.firstOrNull()?.seniorRequired == true && retained.isNotEmpty() && retained.size == desired.size && senior == null) throw BusinessException(ErrorCode.ASSIGNMENTS_EXIST)
+                retained.forEach { repo.setSeniorRequired(roster.id,it.id,desired.first().seniorRequired && it.id == senior?.id) }
+                desired.drop(retained.size).forEachIndexed { index, slot -> repo.insertSlot(roster.id,slot.copy(seniorRequired=slot.teamId != null && senior == null && index == 0,requiredQualifications=slot.requiredQualifications.ifEmpty { existing.firstOrNull()?.requiredQualifications?.toList().orEmpty() })) }
+            }
+        }
+        demandPlans.clearPlan(roster.id)
         repo.increment(roster.id)
         return summary(repo.findRoster(roster.id)!!)
     }
@@ -194,9 +251,10 @@ class RosterService(
     }
 
     @Transactional
-    fun replaceRestDays(rosterId: UUID, ifMatch: String, items: List<RosterRestDay>, subject: String): RosterRestDays {
+    fun replaceRestDays(rosterId: UUID, ifMatch: String, items: List<RosterRestDay>, subject: String, unassignSlotIds: List<UUID> = emptyList()): RosterRestDays {
         val roster = lockedDraft(rosterId, ifMatch, subject)
-        if (items.size > 10_000 || items.distinctBy { it.nurseId to it.date }.size != items.size) {
+        if (items.size > 10_000 || items.distinctBy { it.nurseId to it.date }.size != items.size ||
+            unassignSlotIds.size > 10_000 || unassignSlotIds.distinct().size != unassignSlotIds.size) {
             throw BusinessException(ErrorCode.INVALID_REST_DAYS)
         }
         val month = YearMonth.parse(roster.month)
@@ -205,11 +263,20 @@ class RosterService(
             val nurseIds = repo.wardNurseIds(roster.wardId)
             if (items.any { it.nurseId !in nurseIds }) throw BusinessException(ErrorCode.NURSE_NOT_FOUND)
         }
+        val slots = repo.slots(rosterId).associateBy { it.id }
+        // Only placements explicitly replaced by a rest day may be released, under the same lock/transaction.
+        val released = unassignSlotIds.map { id ->
+            val slot = slots[id] ?: throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
+            if (slot.nurseId == null || items.none { it.nurseId == slot.nurseId && it.date == slot.date })
+                throw BusinessException(ErrorCode.INVALID_REST_DAYS)
+            slot
+        }
         val existing = repo.restDays(rosterId)
         // A19b: saving a suggested SOF unchanged keeps it marked as suggested.
         val suggested = existing.filter { it.suggested }.map { Triple(it.nurseId, it.date, it.kind) }.toSet()
         val marked = items.map { it.copy(suggested = Triple(it.nurseId, it.date, it.kind) in suggested) }
-        if (marked.toSet() == existing.toSet()) return RosterRestDays(existing, roster.revision)
+        if (marked.toSet() == existing.toSet() && released.isEmpty()) return RosterRestDays(existing, roster.revision)
+        released.forEach { repo.unassignSlot(it.id, rosterId) }
         val workDays = repo.slots(rosterId).mapNotNull { it.nurseId?.let { nurseId -> nurseId to it.date } }.toSet()
         val annualLeave = (repo.absences(rosterId) + repo.adjacentPublishedAbsences(roster.wardId, roster.month))
             .filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
@@ -218,6 +285,21 @@ class RosterService(
                     annualLeave[rest.nurseId]?.any { rest.conflictsWith(it, roster.zone) } == true
             }) throw BusinessException(ErrorCode.REST_DAY_CONFLICT)
         repo.replaceRestDays(rosterId, marked)
+        repo.markDraftForRevalidation(rosterId)
+        return RosterRestDays(repo.restDays(rosterId), roster.revision + 1)
+    }
+
+    /**
+     * For a draft made before rosters stated OFF (or edited by hand since): puts an OF on every active nurse's day that has
+     * no shift, rest day or annual leave, as automatic placement does. Existing rest days and shifts are kept. The OFs are
+     * marked suggested, so a later placement may replace them like any it put in itself.
+     */
+    @Transactional
+    fun fillOffRestDays(rosterId: UUID, ifMatch: String, subject: String): RosterRestDays {
+        val roster = lockedDraft(rosterId, ifMatch, subject)
+        val added = fillOff(roster, repo.slots(rosterId), repo.activeNurses(roster.wardId).map { it.id })
+        if (added.isEmpty()) return RosterRestDays(repo.restDays(rosterId), roster.revision)
+        repo.insertRestDays(rosterId, added)
         repo.markDraftForRevalidation(rosterId)
         return RosterRestDays(repo.restDays(rosterId), roster.revision + 1)
     }
@@ -278,7 +360,7 @@ class RosterService(
         if (roster.status != "DRAFT") throw BusinessException(ErrorCode.NOT_DRAFT)
         val slot = repo.slots(roster.id).firstOrNull { it.id == input.slotId }
             ?: throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
-        val violations = candidateViolations(roster, slot, input.nurseId)
+        val violations = manualViolations(roster, slot, input.nurseId).first
         return AssignmentValidation(violations.isEmpty(), violations, rosterRevision = roster.revision)
     }
 
@@ -293,12 +375,22 @@ class RosterService(
         replayView(idempotencyKey, action, payload)?.let { return it }
         checkRevision(roster, ifMatch)
         ensureDraft(roster)
-        val slot = repo.slots(roster.id).firstOrNull { it.id == slotId }
+        val slots = repo.slots(roster.id)
+        val slot = slots.firstOrNull { it.id == slotId }
             ?: throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
-        val violations = candidateViolations(roster, slot, input.nurseId)
+        // A move: the nurse's own slot that day is released in this transaction, so a refused placement keeps it.
+        input.moveFromSlotId?.let { fromId ->
+            val from = slots.firstOrNull { it.id == fromId }
+            if (from == null || fromId == slotId || from.nurseId != input.nurseId || from.date != slot.date) {
+                throw BusinessException(ErrorCode.SLOT_NOT_FOUND)
+            }
+            repo.unassignSlot(fromId, roster.id)
+        }
+        val (violations, autoOff) = manualViolations(roster, slot, input.nurseId, input.clearRestDay)
         if (violations.isNotEmpty()) {
             throw BusinessException(ErrorCode.RULE_VIOLATION, ruleViolations = violations)
         }
+        autoOff?.let { repo.deleteRestDays(roster.id, listOf(it)) }
         repo.assignSlot(slotId, roster.id, input.nurseId, input.locked)
         repo.increment(roster.id)
         return view(repo.findRoster(roster.id)!!).also { recordReplay(idempotencyKey, action, payload, it) }
@@ -542,9 +634,9 @@ class RosterService(
             finishStoppedBeforePlacement(jobId, it)
             return
         }
-        val context = source.context(roster, dropped)
+        val context = source.context(roster, dropped, openMonth = true)
         val assignments = context.assignments.filterNot { it.assignmentId in removedIds }.toMutableList()
-        val preexistingViolations = preservedViolations(context)
+        val preexistingViolations = preservedViolations(source.context(roster, dropped))
         if (preexistingViolations.isNotEmpty()) {
             finishFailedUnlessCancelled(jobId, preexistingViolations.distinctBy { it.code to it.affectedDate })
             return
@@ -596,6 +688,9 @@ class RosterService(
         val placedSlots = repo.slots(roster.id)
         val (sofSuggestions, sofDiagnostics) = suggestSof(roster, placedSlots, soft)
         repo.insertRestDays(roster.id, sofSuggestions)
+        val (offSuggestions, offDiagnostics) = suggestOff(roster, placedSlots, soft)
+        repo.insertRestDays(roster.id, offSuggestions)
+        repo.insertRestDays(roster.id, fillOff(roster, placedSlots, soft.nurses.map { it.id }))
         val finalSlots = placedSlots
         val finalContext = loadValidationContext(roster, finalSlots)
         val nurseCache = mutableMapOf<UUID, DbNurse?>()
@@ -611,7 +706,7 @@ class RosterService(
             if (it.seniorRequired) RuleDiagnostic("SENIOR_UNFILLED", "SOFT", "선임 필수 칸이 비어 있습니다.", it.date)
             else RuleDiagnostic("UNFILLED_SLOT", "SOFT", "현재 배치 순서와 필수 규칙으로 채우지 못한 칸입니다.", it.date)
         }.distinctBy { it.code to it.affectedDate } + unmetOffRequests(selected, finalSlots, finalContext) +
-            careerMixDiagnostics(finalSlots, soft) + dedicatedNightDiagnostics(finalSlots, soft) + sofDiagnostics + if (timedOut) {
+            careerMixDiagnostics(finalSlots, soft) + dedicatedNightDiagnostics(finalSlots, soft) + sofDiagnostics + offDiagnostics + if (timedOut) {
             listOf(RuleDiagnostic("TIME_LIMIT_REACHED", "SOFT", "제한 시간에 도달해 남은 칸은 검토가 필요합니다."))
         } else {
             emptyList()
@@ -638,7 +733,17 @@ class RosterService(
         val roster = repo.activePublished(wardId, month)
             ?: throw BusinessException(ErrorCode.PUBLISHED_ROSTER_NOT_FOUND)
         val v = view(roster)
-        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots)
+        val names = repo.nurseNames(wardId)
+        val rests = repo.restDays(roster.id).map { PublishedRestDay(it.nurseId, names[it.nurseId] ?: "간호사", it.date, it.kind.name) }
+        // Other nurses' absences stay private to admins; a nurse sees only their own leave in the ward table.
+        val admin = "WARD_ADMIN" in repo.memberships(wardId, subject)
+        val viewer = if (admin) null else repo.findNurseIdBySubject(wardId, subject)
+        val leave = leaveDays(roster).filter { admin || (viewer != null && it.first == viewer) }
+            .map { (nurse, day) -> PublishedLeaveDay(nurse, names[nurse] ?: "간호사", day.first, day.second) }
+        val shown = v.slots.mapNotNull { it.assignment?.nurseId }.toSet() + rests.map { it.nurseId } + leave.map { it.nurseId }
+        val members = repo.calendarMembers(wardId).filter { it.rosterable || it.nurseId in shown }
+            .map { PublishedMember(it.nurseId, it.displayName, it.teamId, it.teamName) }
+        return PublishedWardCalendar(wardId, month, roster.revision, roster.zone.id, v.staffing, v.slots, rests, members = members, leaveDays = leave)
     }
 
     @Transactional(readOnly = true)
@@ -651,7 +756,23 @@ class RosterService(
             ?: throw BusinessException(ErrorCode.PUBLISHED_ROSTER_NOT_FOUND)
         val own = repo.slots(roster.id).filter { it.nurseId == nurseId }
             .map { PersonalAssignment(it.date, it.shiftCode, it.startsAt, it.endsAt) }
-        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own)
+        val rests = repo.restDays(roster.id).filter { it.nurseId == nurseId }.map { PersonalRestDay(it.date, it.kind.name) }
+        val leave = leaveDays(roster).filter { it.first == nurseId }.map { PersonalLeaveDay(it.second.first, it.second.second) }
+        return PublishedPersonalCalendar(wardId, month, roster.revision, roster.zone.id, own, rests, leave)
+    }
+
+    /**
+     * The month's dates each approved absence covers in the ward's time zone, one per nurse and date. A date with both a
+     * VY and a half-day shows VY.
+     */
+    private fun leaveDays(roster: DbRoster): List<Pair<UUID, Pair<LocalDate, String>>> {
+        val month = YearMonth.parse(roster.month)
+        val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
+        val absences = repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month)
+        return absences.flatMap { a -> days.filter { dateOverlaps(it, roster.zone, a.startsAt, a.endsAt) }.map { Triple(a.nurseId, it, a.kind) } }
+            .groupBy { it.first to it.second }
+            .map { (key, list) -> key.first to (key.second to (if (list.any { it.third == ApprovedAbsenceKind.APPROVED_LEAVE.name }) ApprovedAbsenceKind.APPROVED_LEAVE.name else list.first().third)) }
+            .sortedWith(compareBy({ it.second.first }, { it.first.toString() }))
     }
 
     /** A17: every publication of the month, newest first. Any ward member; no draft and no content. */
@@ -842,6 +963,18 @@ class RosterService(
         if (!matches) throw BusinessException(ErrorCode.CONFIRM_ACK_MISMATCH)
     }
 
+    /**
+     * A manual placement: an OF automatic placement put on that day gives way to it, so the nurse is checked without
+     * it and the caller removes it on assignment. An admin-entered OF/SOF blocks the day unless the request explicitly
+     * replaces it with work; confirmed off requests and all other hard rules still apply.
+     */
+    private fun manualViolations(roster: DbRoster, slot: DbSlot, nurseId: UUID, clearRestDay: Boolean = false): Pair<List<RuleDiagnostic>, RosterRestDay?> {
+        val autoOff = repo.restDays(roster.id).firstOrNull { it.nurseId == nurseId && it.date == slot.date && (clearRestDay || (it.kind == RestDayKind.OF && it.suggested)) }
+            ?: return candidateViolations(roster, slot, nurseId) to null
+        val context = loadValidationSource(roster, repo.slots(roster.id)).context(roster, setOf(autoOff))
+        return candidateViolations(roster, slot, nurseId, context) to autoOff
+    }
+
     private fun candidateViolations(
         roster: DbRoster,
         slot: DbSlot,
@@ -884,7 +1017,7 @@ class RosterService(
         val rests: List<RosterRestDay>,
         val adjacentRests: List<RosterRestDay>,
         val maxConsecutiveWorkDays: Int,
-        val confirmedOffs: ConfirmedOffRequestRule,
+        val confirmedOffDays: Set<Pair<UUID, LocalDate>>,
         val requestedOffs: Set<Pair<UUID, LocalDate>>,
         val crossTeam: CrossTeamSupportRule,
     )
@@ -903,26 +1036,45 @@ class RosterService(
         while (last.plusMonths(1) in available) last = last.plusMonths(1)
         val covered = first.atDay(1)..last.atEndOfMonth()
         val policy = repo.maxConsecutiveWorkDays(roster.wardId) ?: throw BusinessException(ErrorCode.WARD_NOT_FOUND)
+        val confirmedOffDays = repo.confirmedOffDays(roster.wardId, covered.start, covered.endInclusive)
         return ValidationSource(
             existing, ownAbsences + adjacentAbsences, ownAbsences, covered,
             repo.restDays(roster.id), repo.adjacentPublishedRestDays(roster.wardId, roster.month), policy,
-            ConfirmedOffRequestRule(repo.offRequestDays(roster.wardId, month, "CONFIRMED")),
+            confirmedOffDays,
             repo.offRequestDays(roster.wardId, month, "SUBMITTED", onTimeOnly = true).toSet(),
             CrossTeamSupportRule(supportAllowances.activeOverlapping(roster.wardId, month.atDay(1), month.atEndOfMonth())),
         )
     }
 
-    /** Builds the context without database reads; [droppedRest] are suggested SOF days this generation replaces. */
-    private fun ValidationSource.context(roster: DbRoster, droppedRest: Set<RosterRestDay> = emptySet()): ValidationContext {
+    /**
+     * Builds the context without database reads; [droppedRest] are suggested rest days this generation replaces. With
+     * [openMonth] (automatic placement) a day of the draft month the nurse does not work counts as a possible OF for the
+     * consecutive-work limit; the run then records the OF days it needs ([ConsecutiveWorkRule.offDaysNeeded]).
+     */
+    private fun ValidationSource.context(
+        roster: DbRoster, droppedRest: Set<RosterRestDay> = emptySet(), openMonth: Boolean = false,
+    ): ValidationContext {
         val approved = absences.map { ApprovedAbsence(it.nurseId, ApprovedAbsenceKind.valueOf(it.kind), it.startsAt, it.endsAt) }
         val rests = rests.filter { it !in droppedRest }
         val annualLeave = absences.filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
-        val effectiveRests = (rests + adjacentRests).filter { rest ->
+        val effectiveRests = (rests + adjacentRests + confirmedOffDays.map { (nurseId, date) ->
+            RosterRestDay(nurseId, date, RestDayKind.OF)
+        }).filter { rest ->
             rest.date in covered && annualLeave[rest.nurseId]?.none { rest.conflictsWith(it, roster.zone) } != false
         }
-        val consecutiveWork = ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests)
+        val consecutiveWork = if (openMonth) {
+            val month = YearMonth.parse(roster.month)
+            val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
+            // Annual leave cannot hold an OF (REST_DAY_CONFLICT), so it never breaks a block.
+            val noRest = annualLeave.mapValues { (_, leave) ->
+                days.filter { day -> leave.any { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) } }.toSet()
+            }
+            ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests, month.atDay(1)..month.atEndOfMonth(), noRest)
+        } else {
+            ConsecutiveWorkRule(maxConsecutiveWorkDays, covered, effectiveRests)
+        }
         val restConflicts = restLeaveConflicts(rests, absences, roster.zone) + restLeaveConflicts(adjacentRests, ownAbsences, roster.zone)
-        return ValidationContext(existing, approved, consecutiveWork, restConflicts, confirmedOffs, requestedOffs, crossTeam)
+        return ValidationContext(existing, approved, consecutiveWork, restConflicts, ConfirmedOffRequestRule(confirmedOffDays), requestedOffs, crossTeam)
     }
 
     /** True when the suggested [rest] overlaps approved annual leave: it can never stay, whatever else is kept. */
@@ -1121,6 +1273,44 @@ class RosterService(
             RuleDiagnostic("SOF_NOT_SUGGESTED", "SOFT", "빈 날이 없어 간호사 ${failed.size}명에게 SOF 휴무를 넣지 못했습니다. 직접 넣어 주세요."),
         )
         return suggestions to diagnostics
+    }
+
+    /**
+     * The OF days the placement relied on: placement let a day of the month the nurse does not work end a run of work,
+     * so each block of work longer than the limit gets an OF on its latest such day. Recorded after the SOF days,
+     * which already break blocks, and marked suggested so the next run replaces them.
+     */
+    private fun suggestOff(roster: DbRoster, slots: List<DbSlot>, soft: SoftGoals): Pair<List<RosterRestDay>, List<RuleDiagnostic>> {
+        val context = loadValidationSource(roster, slots).context(roster, openMonth = true)
+        val offs = soft.nurses.sortedBy { it.id.toString() }.flatMap { nurse ->
+            context.consecutiveWork.offDaysNeeded(nurse.id, context.assignments).map { RosterRestDay(nurse.id, it, RestDayKind.OF, suggested = true) }
+        }
+        val diagnostics = if (offs.isEmpty()) emptyList() else listOf(
+            RuleDiagnostic("OF_SUGGESTED", "SOFT",
+                "연속 근무 ${repo.maxConsecutiveWorkDays(roster.wardId)}일 제한을 지키도록 간호사 ${offs.map { it.nurseId }.distinct().size}명에게 OF ${offs.size}일을 넣었습니다."),
+        )
+        return offs to diagnostics
+    }
+
+    /**
+     * Every other day of the month a rosterable nurse has no shift starting, no rest day and no annual leave becomes an
+     * OF, so the roster states each nurse's day (D, E, N, OF, SOF) instead of leaving it blank. They are marked
+     * suggested: the next run replaces them, and a manual assignment on that day removes it.
+     */
+    private fun fillOff(roster: DbRoster, slots: List<DbSlot>, nurseIds: List<UUID>): List<RosterRestDay> {
+        val month = YearMonth.parse(roster.month)
+        val days = (1..month.lengthOfMonth()).map { month.atDay(it) }
+        val working = slots.filter { it.nurseId != null }.map { it.nurseId!! to it.date }.toSet()
+        val resting = repo.restDays(roster.id).map { it.nurseId to it.date }.toSet()
+        // Annual leave here or in a published neighbouring month running into this one cannot hold an OF.
+        val leave = (repo.absences(roster.id) + repo.adjacentPublishedAbsences(roster.wardId, roster.month))
+            .filter { it.kind == ApprovedAbsenceKind.APPROVED_LEAVE.name }.groupBy { it.nurseId }
+        return nurseIds.distinct().sortedBy { it.toString() }.flatMap { nurse ->
+            days.filter { day ->
+                (nurse to day) !in working && (nurse to day) !in resting &&
+                    leave[nurse]?.none { dateOverlaps(day, roster.zone, it.startsAt, it.endsAt) } != false
+            }.map { RosterRestDay(nurse, it, RestDayKind.OF, suggested = true) }
+        }
     }
 
     /**

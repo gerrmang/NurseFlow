@@ -3,11 +3,7 @@ package com.nurseflow.staff.domain
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
-/**
- * Ward-defined career stage rule. `stageThresholdMonths` are the four lower bounds of stages
- * 2..5 in months of experience: the default [12, 36, 72, 120] means
- * <1y = 1, 1–3y = 2, 3–6y = 3, 6–10y = 4, 10y+ = 5. Ranks are names only (no effect on stage yet).
- */
+/** Three stages, with the lower bounds of stages 2 and 3 in months. */
 data class CareerPolicy(val stageThresholdMonths: List<Int>, val ranks: List<String>) {
     init {
         require(isValid(stageThresholdMonths, ranks)) { "invalid career policy" }
@@ -16,12 +12,12 @@ data class CareerPolicy(val stageThresholdMonths: List<Int>, val ranks: List<Str
     fun stageFor(experienceMonths: Int): Int = 1 + stageThresholdMonths.count { experienceMonths >= it }
 
     companion object {
-        val DEFAULT = CareerPolicy(listOf(12, 36, 72, 120), listOf("팀장", "과장", "신규"))
+        val DEFAULT = CareerPolicy(listOf(12, 72), listOf("팀장", "과장", "신규"))
         const val MAX_RANKS = 20
         const val MAX_RANK_LENGTH = 30
 
         fun isValid(thresholds: List<Int>, ranks: List<String>): Boolean =
-            thresholds.size == 4 &&
+            thresholds.size == 2 &&
                 thresholds.all { it in 1..600 } &&
                 thresholds.zipWithNext().all { (a, b) -> a < b } &&
                 ranks.size in 1..MAX_RANKS &&

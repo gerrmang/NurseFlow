@@ -2,7 +2,15 @@
 
 Kotlin + Jetpack Compose 앱입니다. Kakao 로그인·세션·내 병동 목록(B1), 공개 근무표 조회(B9a), 초대 관리·가입(B3a), 병원 검색·병동 생성(B4a), 팀·간호사·구성원 관리(B5a)를 연결합니다. B5a 검증 범위와 미실행 항목은 [검증 기록](B5a-verification.md)을 확인하세요.
 
-기존 Figma 기반 `DemoRoster`는 **가상 근무표 시연 보기 (서버 미연동)**에서만 엽니다. 가상 병동과 근무표의 수정·공개는 서버 또는 다른 사용자에게 공유되지 않습니다. 서버에서 조회한 병동을 가상 근무표와 연결하지 않습니다.
+## 서버 없이 시연하기 (시연 모드)
+
+로그인 화면 아래 **시연 계정으로 둘러보기**에서 `병동 관리자` 또는 `간호사 이하늘`을 누르면 서버·Kakao 키·네트워크 없이 에뮬레이터나 기기에서 앱 전체를 둘러볼 수 있습니다. 화면 위에 `시연 모드 · 가상 병동이며 저장되지 않아요`가 계속 보입니다.
+
+- 읽기: `app/src/main/assets/demo/demo-data.json`에 녹화한 응답(가상 B6 병동, 간호사 24명, 이번 달 공개 근무표, 다음 달 빈 초안·희망 오프)으로 답합니다. 실제 화면·ViewModel·Retrofit 클라이언트를 그대로 쓰고, OkHttp 맨 끝의 `DemoInterceptor`가 네트워크 대신 응답합니다.
+- 쓰기: 앱 안의 가상 병동(`core/demo/DemoWorld.kt`, 웹 데모 `demoWorld.ts`를 옮김)이 받습니다. 다음 달 초안의 자동배치·칸 배치·해제·공개, 공개 후 수정 초안·수정 취소, 승인 휴가·반차, 필요 인원, 근무 형태, 희망 오프 신청·확정·반려·철회가 실제로 반영됩니다. 관리자로 공개한 뒤 로그아웃하고 간호사 이하늘(A2)로 들어가면 공개된 근무가 보입니다. 규칙 검사는 서버 필수 규칙의 핵심만 옮긴 것이라 실제 서버와 결과가 다를 수 있습니다.
+- 그 밖의 쓰기(팀·간호사·근무 유형 편집, 초대 등)는 `DEMO_READ_ONLY`로 거절해 저장되지 않았다고 보여 줍니다.
+- 세션은 메모리에만 두고(Keystore·DataStore를 쓰지 않음) 앱을 끄면 처음으로 돌아갑니다. 시연에서 로그아웃하면 실제 로그인 화면으로 돌아갑니다. 실제 계정·서버 요청은 시연 경로를 지나지 않습니다.
+- 녹화한 달이 고정(현재 2026년 12월·2027년 1월)이라 다른 달은 "시연 자료에 없는 화면"으로 보입니다. 다시 녹화하려면 저장소 루트에서 `backend`의 bootJar를 만든 뒤 `node scripts/demo/record-android-demo.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar`를 실행합니다(JDK 21, Node 22). 가상 데이터만 기록하고 토큰은 저장하지 않습니다.
 
 ## 로컬 실행
 
@@ -13,7 +21,13 @@ JDK 17 이상과 Android SDK 35가 필요합니다. `android/local.properties`�
 | `sdk.dir` 또는 `ANDROID_HOME` | 설치된 Android SDK 경로 |
 | `kakao.nativeAppKey` 또는 환경변수 `KAKAO_NATIVE_APP_KEY` | Kakao 앱의 네이티브 앱 키 |
 | `nurseflow.apiBaseUrl` | 디버그 API 주소. 기본 `http://10.0.2.2:8080/` |
-| `nurseflow.releaseApiBaseUrl` | 릴리스 HTTPS API 주소. 기본은 연결되지 않는 `https://api.nurseflow.invalid/` |
+| `nurseflow.releaseApiBaseUrl` 또는 환경변수 `NURSEFLOW_RELEASE_API_BASE_URL` | 릴리스 HTTPS API 주소. 기본은 연결되지 않는 `https://api.nurseflow.invalid/` |
+| `nurseflow.versionName`·`nurseflow.versionCode` 또는 `NURSEFLOW_VERSION_NAME`·`NURSEFLOW_VERSION_CODE` | 앱 버전. 기본 `0.1.0`·`1`. CI는 태그에서 채움 |
+| `nurseflow.signing.storeFile`·`storePassword`·`keyAlias`·`keyPassword` 또는 `NURSEFLOW_SIGNING_STORE_FILE`·`_STORE_PASSWORD`·`_KEY_ALIAS`·`_KEY_PASSWORD` | release 서명. 네 값이 모두 있을 때만 서명하고, 없으면 `app-release-unsigned.apk`를 만듭니다. 키 파일(`*.jks`)은 커밋하지 않습니다 |
+
+### 릴리스 APK 배포
+
+`.github/workflows/android-release.yml`이 `v0.2.0` 같은 태그 푸시나 Actions 화면의 수동 실행으로 서명된 APK를 빌드해 GitHub Release에 첨부합니다. 필요한 Secrets는 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `KAKAO_NATIVE_APP_KEY`이고, 서버 주소는 저장소 Variable `NURSEFLOW_RELEASE_API_BASE_URL`(HTTPS)입니다. 서버 주소가 없으면 APK는 데모 모드로만 쓸 수 있습니다. 실행 요약에 카카오 콘솔에 등록할 릴리스 키 해시가 표시됩니다.
 
 Kakao Developers에서 Android 패키지 `com.nurseflow.app`, 사용 중인 서명의 키 해시, Kakao 로그인과 OpenID Connect 설정을 확인하세요. 디버그 로그인 실패 화면에는 키 해시 확인 안내가 표시됩니다. SDK 오류 원문·토큰은 로그에 기록하지 않습니다. 백엔드도 같은 앱에 대한 Kakao audience를 허용해야 합니다. [Kakao 공식 Android 문서](https://developers.kakao.com/docs/ko/kakaologin/android)를 참고하세요.
 

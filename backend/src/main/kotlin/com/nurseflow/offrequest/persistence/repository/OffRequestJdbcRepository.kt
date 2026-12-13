@@ -19,9 +19,9 @@ class OffRequestJdbcRepository(private val jdbc: JdbcTemplate) {
     fun insert(request: OffRequest) {
         jdbc.update(
             """INSERT INTO off_requests(request_id,ward_id,nurse_id,off_date,status,source,submitted_by,submitted_at,
-                after_deadline) VALUES(?,?,?,?,?,?,?,?,?)""",
+                after_deadline,note) VALUES(?,?,?,?,?,?,?,?,?,?)""",
             request.id, request.wardId, request.nurseId, Date.valueOf(request.date), request.status.name,
-            request.source.name, request.submittedBy, request.submittedAt.toString(), request.afterDeadline,
+            request.source.name, request.submittedBy, request.submittedAt.toString(), request.afterDeadline, request.note,
         )
     }
 
@@ -93,10 +93,11 @@ class OffRequestJdbcRepository(private val jdbc: JdbcTemplate) {
         decidedBy = rs.getString("decided_by"),
         decidedAt = rs.getString("decided_at")?.let(Instant::parse),
         afterDeadline = rs.getBoolean("after_deadline"),
+        note = rs.getString("note"),
     )
 
     private companion object {
         const val SELECT = """SELECT request_id,ward_id,nurse_id,off_date,status,source,submitted_by,submitted_at,
-            decided_by,decided_at,after_deadline FROM off_requests"""
+            decided_by,decided_at,after_deadline,note FROM off_requests"""
     }
 }

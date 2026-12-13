@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shiftTime } from './calendar'
+import { koreanDay, koreanMonth, localDate, nextRefreshMs, nextShift, shiftTime } from './calendar'
 
 describe('shiftTime', () => {
   it.each(['Z', 'UTC', 'GMT', 'UT', '+00:00', 'UTC-00:00'])(
@@ -34,5 +34,36 @@ describe('shiftTime', () => {
   it('지역 시간대의 서머타임 전환을 유지한다', () => {
     expect(shiftTime('2026-03-08T06:30:00Z', '2026-03-08T07:30:00Z', 'America/New_York'))
       .toBe('01:30 → 03:30')
+  })
+})
+
+describe('Korean labels and next shift', () => {
+  it('formats months and days without ISO strings', () => {
+    expect(koreanMonth('2027-01')).toBe('2027년 1월')
+    expect(koreanDay('2027-01-05')).toBe('1월 5일 (화)')
+    expect(koreanDay('bad')).toBe('bad')
+  })
+  it('picks the shift in progress or the next one by its real start and end', () => {
+    const day = { id: 'd', start: '2027-01-05T00:00:00Z', end: '2027-01-05T08:00:00Z' }
+    const night = { id: 'n', start: '2027-01-05T13:00:00Z', end: '2027-01-05T22:00:00Z' }
+    const later = { id: 'l', start: '2027-01-09T00:00:00Z', end: '2027-01-09T08:00:00Z' }
+    const items = [later, night, day]
+    // A day shift that already ended today is not "next"; the evening shift is.
+    expect(nextShift(items, new Date('2027-01-05T09:00:00Z'))).toEqual({ item: night, inProgress: false })
+    expect(nextShift(items, new Date('2027-01-05T03:00:00Z'))).toEqual({ item: day, inProgress: true })
+    // A night shift crossing midnight stays current until it ends.
+    expect(nextShift(items, new Date('2027-01-05T20:00:00Z'))).toEqual({ item: night, inProgress: true })
+    expect(nextShift(items, new Date('2027-01-05T22:00:00Z'))).toEqual({ item: later, inProgress: false })
+    expect(nextShift(items, new Date('2027-01-10T00:00:00Z'))).toBeNull()
+    expect(localDate(new Date(2027, 0, 5))).toBe('2027-01-05')
+  })
+})
+
+describe('next refresh', () => {
+  it('wakes just after the next shift start or end, at most a minute away', () => {
+    const night = { start: '2027-01-05T13:00:00Z', end: '2027-01-05T22:00:00Z' }
+    expect(nextRefreshMs([night], new Date('2027-01-05T21:59:30Z'))).toBe(30_001)
+    expect(nextRefreshMs([night], new Date('2027-01-05T10:00:00Z'))).toBe(60_000)
+    expect(nextRefreshMs([], new Date('2027-01-05T10:00:00Z'))).toBe(60_000)
   })
 })

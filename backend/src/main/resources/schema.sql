@@ -13,7 +13,8 @@ ALTER TABLE wards ADD COLUMN IF NOT EXISTS hospital_name VARCHAR(200);
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS hospital_address VARCHAR(500);
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS created_by VARCHAR(255);
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS created_at VARCHAR(40);
--- A7: fictional, unlinked staff are rosterable only when the ward explicitly enables demo mode.
+-- A7: formerly the ward demo mode that made unlinked staff rosterable. Unlinked active staff are now always
+-- rosterable, so the column is no longer read or written; it stays so older databases need no migration.
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS demo_mode BOOLEAN DEFAULT FALSE NOT NULL;
 ALTER TABLE wards ADD COLUMN IF NOT EXISTS max_consecutive_work_days INT DEFAULT 5 NOT NULL
     CHECK (max_consecutive_work_days BETWEEN 1 AND 31);
@@ -96,6 +97,8 @@ CREATE TABLE IF NOT EXISTS off_requests (
     after_deadline BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX IF NOT EXISTS ix_off_requests_ward_date ON off_requests(ward_id, off_date);
+-- Optional short note the nurse or admin adds to a preferred day off. Shown only to the nurse and ward admins, never logged.
+ALTER TABLE off_requests ADD COLUMN IF NOT EXISTS note VARCHAR(100);
 
 CREATE TABLE IF NOT EXISTS roster_slots (
     slot_id UUID PRIMARY KEY,
@@ -444,3 +447,17 @@ CREATE TABLE IF NOT EXISTS night_dedicated_terms (
     CHECK (start_month <= planned_end_month)
 );
 CREATE INDEX IF NOT EXISTS ix_night_dedicated_terms_ward ON night_dedicated_terms(ward_id, nurse_id);
+
+-- Idempotent career policy transition, with a recovery snapshot.
+CREATE TABLE IF NOT EXISTS career_stage_migration (
+ migration_key VARCHAR(64) PRIMARY KEY, completed BOOLEAN NOT NULL
+);
+CREATE TABLE IF NOT EXISTS career_policy_v1_backup (ward_id UUID PRIMARY KEY, thresholds VARCHAR(200) NOT NULL);
+CREATE TABLE IF NOT EXISTS career_override_v1_backup (nurse_id UUID PRIMARY KEY, stage_override INT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS ward_demand_templates (
+ ward_id UUID PRIMARY KEY REFERENCES wards(ward_id), revision INT NOT NULL, rows_json CLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS roster_demand_plans (
+ roster_id UUID PRIMARY KEY REFERENCES rosters(roster_id), plan_json CLOB NOT NULL
+);

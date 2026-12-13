@@ -146,7 +146,6 @@ class TargetHourHttpTest : ApiTestBase() {
     @Test
     fun `diagnostics report each nurse's hours with month-end nights counted in the next month`() {
         val ward = insertWard()
-        jdbc.update("UPDATE wards SET demo_mode=TRUE WHERE ward_id=?", ward)
         val (admin, token) = userToken()
         val (member, memberToken) = userToken()
         grant(ward, admin, "WARD_ADMIN")

@@ -12,10 +12,12 @@ import com.nurseflow.policy.application.service.TargetHourPolicyService
 import com.nurseflow.roster.domain.model.ShiftKind
 import com.nurseflow.roster.domain.model.RestDayKind
 import com.nurseflow.roster.domain.model.RosterRestDay
+import com.nurseflow.staff.application.model.StaffInputCommand
 import com.nurseflow.staff.application.service.StaffService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -55,65 +57,58 @@ class RosterServiceIntegrationTest @Autowired constructor(
     private lateinit var targetPolicies: TargetHourPolicyService
 
     @Test
-    fun `unlinked staff cannot be validated assigned or confirmed until demo mode is enabled`() {
-        val fictional = UUID.randomUUID()
+    fun `staff the admin registered without an account are validated, generated and confirmed`() {
+        val registered = UUID.randomUUID()
         jdbc.update("INSERT INTO nurses(nurse_id,ward_id,display_name,qualifications,active) VALUES(?,?,?,'[]',TRUE)",
-            fictional, wardId, "가상 미가입 간호사")
-        val draft = newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId)
-        val slot = draft.slots.single().slotId
+            registered, wardId, "가상 미가입 간호사")
+        assertEquals("ELIGIBLE", eligibility.get(wardId, admin).items.single { it.nurseId == registered }.reason)
 
-        val candidate = service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(slot, fictional), admin)
-        assertFalse(candidate.allowed)
-        assertTrue(candidate.hardViolations.any { it.code == "NURSE_INACTIVE" })
-        assertThrows(BusinessException::class.java) { assign(draft, fictional) }
-        // A stored assignment from before the policy changed must also fail at publication.
-        jdbc.update("UPDATE roster_slots SET nurse_id=? WHERE slot_id=?", fictional, slot)
-        assertThrows(BusinessException::class.java) {
-            service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
-        }
-        jdbc.update("UPDATE roster_slots SET nurse_id=NULL WHERE slot_id=?", slot)
-
-        eligibility.setDemoMode(wardId, true, ShiftTypeService.policyEtag(0), admin)
-        val refreshed = service.getRoster(draft.rosterId, admin)
-        assertTrue(service.validate(refreshed.rosterId, tag(refreshed), ValidateAssignmentRequest(slot, fictional), admin).allowed)
-        val assigned = assign(refreshed, fictional)
+        // Manual placement accepts the record that has no linked account.
+        val manual = newRoster("2026-10", LocalDate.parse("2026-10-05"), dayTypeId)
+        val slot = manual.slots.single().slotId
+        assertTrue(service.validate(manual.rosterId, tag(manual), ValidateAssignmentRequest(slot, registered), admin).allowed)
+        val assigned = assign(manual, registered)
         service.confirm(assigned.rosterId, tag(assigned), UUID.randomUUID(), acknowledgeAll(assigned.rosterId), admin)
         assertEquals("PUBLISHED", service.getRoster(assigned.rosterId, admin).status)
+
+        // Automatic placement uses it too: with the linked nurse inactive, it is the only one who can fill the slot.
+        jdbc.update("UPDATE nurses SET active=FALSE WHERE nurse_id=?", nurseId)
+        val november = newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId)
+        val automatic = waitForGeneration(generation.start(
+            november.rosterId, tag(november), UUID.randomUUID(), StartGenerationRequest(false), admin,
+        ))
+        assertEquals("COMPLETED", automatic.status, automatic.diagnostics.toString())
+        val generated = service.getRoster(november.rosterId, admin)
+        assertEquals(registered, generated.slots.single().assignment?.nurseId)
+        service.confirm(generated.rosterId, tag(generated), UUID.randomUUID(), acknowledgeAll(generated.rosterId), admin)
+        assertEquals("PUBLISHED", service.getRoster(generated.rosterId, admin).status)
     }
 
     @Test
-    fun `disabling demo mode invalidates fictional assignments but preserves the published roster`() {
-        val fictional = UUID.randomUUID()
+    fun `deactivating a registered record leaves it out of placement but keeps the published roster`() {
+        val registered = UUID.randomUUID()
         jdbc.update("INSERT INTO nurses(nurse_id,ward_id,display_name,qualifications,active) VALUES(?,?,?,'[]',TRUE)",
-            fictional, wardId, "가상 미가입 간호사")
-        val publishedDraft = assign(newRoster("2026-10", LocalDate.parse("2026-10-30"), dayTypeId), nurseId)
-        service.confirm(publishedDraft.rosterId, tag(publishedDraft), UUID.randomUUID(), acknowledgeAll(publishedDraft.rosterId), admin)
+            registered, wardId, "가상 미가입 간호사")
+        val october = assign(newRoster("2026-10", LocalDate.parse("2026-10-30"), dayTypeId), registered)
+        service.confirm(october.rosterId, tag(october), UUID.randomUUID(), acknowledgeAll(october.rosterId), admin)
         val publishedBefore = service.publishedWard(wardId, "2026-10", admin)
+        val november = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), registered)
 
-        eligibility.setDemoMode(wardId, true, ShiftTypeService.policyEtag(0), admin)
-        val assigned = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), fictional)
-        val disabled = eligibility.setDemoMode(wardId, false, ShiftTypeService.policyEtag(1), admin)
+        staff.updateStaff(wardId, registered, StaffInputCommand("가상 미가입 간호사", emptyList(), false, null), admin)
 
-        assertFalse(disabled.demoMode)
-        assertEquals(2, disabled.policyRevision)
-        assertEquals("DEMO_MODE_DISABLED", disabled.items.single { it.nurseId == fictional }.reason)
-        val changed = service.getRoster(assigned.rosterId, admin)
-        assertEquals(assigned.revision + 1, changed.revision)
-        assertTrue(changed.needsRevalidation)
-        assertEquals(fictional, changed.slots.single().assignment?.nurseId)
-
-        val stale = assertThrows(BusinessException::class.java) {
-            service.confirm(assigned.rosterId, tag(assigned), UUID.randomUUID(), acknowledgeAll(assigned.rosterId), admin)
-        }
-        assertEquals("STALE_ROSTER_REVISION", stale.errorCode.name)
+        assertEquals("STAFF_INACTIVE", eligibility.get(wardId, admin).items.single { it.nurseId == registered }.reason)
+        val current = service.getRoster(november.rosterId, admin)
+        val slot = current.slots.single().slotId
+        val candidate = service.validate(current.rosterId, tag(current), ValidateAssignmentRequest(slot, registered), admin)
+        assertFalse(candidate.allowed)
+        assertTrue(candidate.hardViolations.any { it.code == "NURSE_INACTIVE" })
         val rejected = assertThrows(BusinessException::class.java) {
-            service.confirm(changed.rosterId, tag(changed), UUID.randomUUID(), acknowledgeAll(changed.rosterId), admin)
+            service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
         }
         assertEquals("RULE_VIOLATION", rejected.errorCode.name)
         assertTrue(rejected.ruleViolations.filterIsInstance<RuleDiagnostic>().any { it.code == "NURSE_INACTIVE" })
-        assertEquals("DRAFT", service.getRoster(changed.rosterId, admin).status)
+        assertEquals("DRAFT", service.getRoster(current.rosterId, admin).status)
         assertEquals(publishedBefore, service.publishedWard(wardId, "2026-10", admin))
-        assertThrows(BusinessException::class.java) { service.publishedWard(wardId, "2026-11", admin) }
     }
 
     @Test
@@ -252,6 +247,30 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `the published ward table lists nurses by team, then the admin's order in the team`() {
+        // Published before the ward has teams; the table follows the teams as they are now.
+        val draft = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), nurseId)
+        service.confirm(draft.rosterId, tag(draft), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val teamA = UUID.randomUUID(); val teamB = UUID.randomUUID()
+        jdbc.update("INSERT INTO ward_teams(team_id,ward_id,name,sort_order) VALUES(?,?,?,?)", teamA, wardId, "가상 A팀", 2)
+        jdbc.update("INSERT INTO ward_teams(team_id,ward_id,name,sort_order) VALUES(?,?,?,?)", teamB, wardId, "가상 B팀", 1)
+        val senior = UUID.randomUUID(); val other = UUID.randomUUID(); val loose = UUID.randomUUID(); val gone = UUID.randomUUID()
+        for ((id, name) in listOf(senior to "가 선임", other to "나 B팀", loose to "다 무소속", gone to "라 퇴사"))
+            jdbc.update("INSERT INTO nurses(nurse_id,ward_id,display_name,qualifications,active) VALUES(?,?,?,'[]',TRUE)", id, wardId, name)
+        jdbc.update("UPDATE nurses SET team_id=?, team_order=? WHERE nurse_id=?", teamA, 2, nurseId)
+        jdbc.update("UPDATE nurses SET team_id=?, team_order=? WHERE nurse_id=?", teamA, 1, senior)
+        jdbc.update("UPDATE nurses SET team_id=? WHERE nurse_id=?", teamB, other)
+        jdbc.update("UPDATE nurses SET active=FALSE WHERE nurse_id=?", gone)
+        val members = service.publishedWard(wardId, "2026-11", admin).members
+        // B팀 sorts first; inside A팀 the admin's order wins over the name; no team comes last; an inactive nurse with nothing published is left out.
+        assertEquals(listOf(other, senior, nurseId, loose), members.map { it.nurseId })
+        assertEquals(listOf("가상 B팀", "가상 A팀", "가상 A팀", null), members.map { it.teamName })
+        assertEquals(members, service.publishedWard(wardId, "2026-11", "test-nurse").members)
+        // The admin's editing grid lists staff in the same order.
+        assertEquals(listOf(other, senior, nurseId, loose, gone), eligibility.get(wardId, admin).items.map { it.nurseId })
+    }
+
+    @Test
     fun `confirm rechecks next-month day against newly published night`() {
         val october = newRoster("2026-10", LocalDate.parse("2026-10-31"), nightTypeId)
         val november = newRoster("2026-11", LocalDate.parse("2026-11-01"), dayTypeId)
@@ -296,8 +315,17 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val automatic = waitForGeneration(generation.start(
             november.rosterId, tag(november), UUID.randomUUID(), StartGenerationRequest(false), admin,
         ))
-        assertEquals("PARTIAL", automatic.status)
-        assertEquals(0, automatic.staffing!!.assigned)
+        // Automatic placement may let the blank Nov 1 end the run (Nov 2 is leave): it fills Nov 3 and records that OF.
+        assertEquals("COMPLETED", automatic.status, automatic.diagnostics.toString())
+        assertEquals(1, automatic.staffing!!.assigned)
+        assertTrue(automatic.diagnostics.any { it.code == "OF_SUGGESTED" })
+        val autoPlaced = service.getRoster(november.rosterId, admin)
+        // The OF the limit needs is among the OF days placement put on every day without work.
+        val placedRests = service.listRestDays(november.rosterId, admin).items
+        assertTrue(RosterRestDay(nurseId, LocalDate.parse("2026-11-01"), RestDayKind.OF, suggested = true) in placedRests)
+        assertTrue(placedRests.all { it.kind == RestDayKind.OF && it.suggested })
+        // Without that OF the same assignment breaks the limit again.
+        service.replaceRestDays(november.rosterId, tag(autoPlaced), emptyList(), admin)
 
         val afterGeneration = service.getRoster(november.rosterId, admin)
         jdbc.update("UPDATE roster_slots SET nurse_id=?,locked=TRUE WHERE slot_id=?", nurseId, slot)
@@ -335,6 +363,84 @@ class RosterServiceIntegrationTest @Autowired constructor(
             service.confirm(gap.rosterId, tag(gap), UUID.randomUUID(), acknowledgeAll(gap.rosterId), admin)
         }
         assertTrue(rejected.ruleViolations.filterIsInstance<RuleDiagnostic>().any { it.code == "CONSECUTIVE_WORK_LIMIT" })
+    }
+
+    @Test
+    fun `automatic placement states an OF on every day without work and publishes it apart from unfilled slots`() {
+        val draft = newRoster("2026-11", listOf(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 3)), dayTypeId)
+        // Annual leave on the 10th: that day stays without an OF.
+        service.addAbsence(draft.rosterId, tag(draft), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-11-09T15:00:00Z"), Instant.parse("2026-11-10T15:00:00Z")), admin)
+        val job = runGeneration(service.getRoster(draft.rosterId, admin))
+        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
+        val rests = service.listRestDays(draft.rosterId, admin).items.filter { it.nurseId == nurseId }
+        val offDays = rests.map { it.date }.toSet()
+        assertTrue(rests.all { it.kind == RestDayKind.OF && it.suggested })
+        assertEquals((1..30).map { LocalDate.of(2026, 11, it) }.toSet() - setOf(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 10)), offDays)
+
+        // Published: the nurse sees her shifts and OF days; the ward view lists OF days apart from the slots.
+        val generated = service.getRoster(draft.rosterId, admin)
+        service.confirm(draft.rosterId, tag(generated), UUID.randomUUID(), acknowledgeAll(draft.rosterId), admin)
+        val mine = service.publishedMine(wardId, "2026-11", "test-nurse")
+        assertEquals(2, mine.assignments.size)
+        assertEquals(27, mine.restDays.count { it.kind == "OF" })
+        assertTrue(mine.restDays.none { it.date == LocalDate.of(2026, 11, 10) })
+        val ward = service.publishedWard(wardId, "2026-11", admin)
+        assertEquals(27, ward.restDays.count { it.nurseId == nurseId && it.kind == "OF" })
+        assertTrue(ward.restDays.all { it.displayName.isNotBlank() })
+
+        // The leave day reads as VY, not as unassigned: to the nurse and the admin, but never to a colleague.
+        val leave = LocalDate.of(2026, 11, 10)
+        assertEquals(listOf(leave to "APPROVED_LEAVE"), mine.leaveDays.map { it.date to it.kind })
+        assertEquals(listOf(nurseId to leave), ward.leaveDays.map { it.nurseId to it.date })
+        assertEquals(listOf(leave), service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
+    }
+
+    @Test
+    fun `published calendars include long leave from another active published month and keep it private`() {
+        val september = newRoster("2026-09", LocalDate.parse("2026-09-15"), dayTypeId)
+        service.addAbsence(september.rosterId, tag(september), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-09-29T15:00:00Z"), Instant.parse("2026-11-02T15:00:00Z")), admin)
+        val saved = service.getRoster(september.rosterId, admin)
+        service.confirm(saved.rosterId, tag(saved), UUID.randomUUID(), acknowledgeAll(saved.rosterId), admin)
+        val november = newRoster("2026-11", LocalDate.parse("2026-11-15"), dayTypeId)
+        service.addAbsence(november.rosterId, tag(november), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_HALF_DAY", Instant.parse("2026-11-02T00:00:00Z"), Instant.parse("2026-11-02T04:00:00Z")), admin)
+        val current = service.getRoster(november.rosterId, admin)
+        service.confirm(current.rosterId, tag(current), UUID.randomUUID(), acknowledgeAll(current.rosterId), admin)
+        val expected = listOf(LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-02"))
+        val mine = service.publishedMine(wardId, "2026-11", "test-nurse").leaveDays
+        assertEquals(expected, mine.map { it.date })
+        assertTrue(mine.all { it.kind == "APPROVED_LEAVE" }) // full leave wins, duplicate dates collapse
+        val ward = service.publishedWard(wardId, "2026-11", admin).leaveDays
+        assertEquals(expected, ward.filter { it.nurseId == nurseId }.map { it.date })
+        assertEquals(expected, service.publishedWard(wardId, "2026-11", "test-nurse").leaveDays.map { it.date })
+        jdbc.update("INSERT INTO nurses(nurse_id,ward_id,subject,display_name,qualifications,active) VALUES(?,?,?,?,?,TRUE)",
+            UUID.randomUUID(), wardId, "test-nurse-3", "가상 간호사 3", "[]")
+        jdbc.update("INSERT INTO ward_memberships(ward_id,subject,role,can_view_ward_calendar) VALUES(?,'test-nurse-3','WARD_MEMBER',TRUE)", wardId)
+        assertTrue(service.publishedWard(wardId, "2026-11", "test-nurse-3").leaveDays.isEmpty())
+    }
+
+    @Test
+    fun `a manual assignment replaces an OF placement put in but not one the admin entered`() {
+        val draft = newRoster("2026-11", listOf(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 5)), dayTypeId)
+        jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
+        val auto = service.getRoster(draft.rosterId, admin)
+        service.replaceRestDays(draft.rosterId, tag(auto), listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 5), RestDayKind.OF)), admin)
+        jdbc.update("INSERT INTO roster_rest_days(roster_id,nurse_id,rest_date,kind,suggested) VALUES(?,?,?,'OF',TRUE)",
+            draft.rosterId, nurseId, java.sql.Date.valueOf("2026-11-02"))
+        var current = service.getRoster(draft.rosterId, admin)
+        val second = current.slots.single { it.date == LocalDate.of(2026, 11, 2) }
+        assertTrue(service.validate(draft.rosterId, tag(current), ValidateAssignmentRequest(second.slotId, nurseId), admin).allowed)
+        current = service.assign(draft.rosterId, second.slotId, tag(current), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        assertEquals(listOf(LocalDate.of(2026, 11, 5)), service.listRestDays(draft.rosterId, admin).items.map { it.date })
+        val fifth = current.slots.single { it.date == LocalDate.of(2026, 11, 5) }
+        val refused = service.validate(draft.rosterId, tag(current), ValidateAssignmentRequest(fifth.slotId, nurseId), admin)
+        assertTrue(refused.hardViolations.any { it.code == "REST_DAY_ASSIGNMENT_CONFLICT" })
     }
 
     @Test
@@ -565,6 +671,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
         assertEquals(null, afterGeneration.slots.single().assignment)
         // An assignment stored before the confirmation, kept as a locked one, fails generation and publication.
         jdbc.update("UPDATE roster_slots SET nurse_id=?,locked=TRUE WHERE slot_id=?", nurseId, slot)
+        jdbc.update("DELETE FROM roster_rest_days WHERE roster_id=? AND nurse_id=? AND rest_date=?", invalidated.rosterId, nurseId, java.sql.Date.valueOf(date))
         val locked = waitForGeneration(generation.start(
             invalidated.rosterId, tag(afterGeneration), UUID.randomUUID(), StartGenerationRequest(true), admin,
         ))
@@ -581,6 +688,65 @@ class RosterServiceIntegrationTest @Autowired constructor(
         assertEquals(afterGeneration.revision + 1, reopened.revision)
         service.confirm(reopened.rosterId, tag(reopened), UUID.randomUUID(), acknowledgeAll(reopened.rosterId), admin)
         assertEquals("PUBLISHED", service.getRoster(reopened.rosterId, admin).status)
+    }
+
+    @Test
+    fun `confirmed off resets consecutive work before a later assignment`() {
+        val days = (1..5).map { LocalDate.of(2026, 11, it) } + LocalDate.of(2026, 11, 7)
+        var draft = newRoster("2026-11", days, dayTypeId)
+        for (date in days.take(5)) {
+            val slot = draft.slots.single { it.date == date }
+            draft = service.assign(draft.rosterId, slot.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        }
+        val later = draft.slots.single { it.date == days.last() }
+        assertTrue(service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(later.slotId, nurseId), admin)
+            .hardViolations.any { it.code == "CONSECUTIVE_WORK_LIMIT" })
+
+        val off = offRequests.submit(wardId, nurseId, LocalDate.of(2026, 11, 6), admin)
+        offRequests.confirm(wardId, off.id, admin)
+        draft = service.getRoster(draft.rosterId, admin)
+        assertTrue(service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(later.slotId, nurseId), admin).allowed)
+        val assigned = service.assign(draft.rosterId, later.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        assertEquals(nurseId, assigned.slots.single { it.slotId == later.slotId }.assignment?.nurseId)
+    }
+
+    @Test
+    fun `confirmed off in a published preceding month resets the run at the boundary`() {
+        val octoberDays = (26..30).map { LocalDate.of(2026, 10, it) }
+        var october = newRoster("2026-10", octoberDays, dayTypeId)
+        for (date in octoberDays) {
+            val slot = october.slots.single { it.date == date }
+            october = service.assign(october.rosterId, slot.slotId, tag(october), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        }
+        service.confirm(october.rosterId, tag(october), UUID.randomUUID(), acknowledgeAll(october.rosterId), admin)
+        val november = newRoster("2026-11", LocalDate.of(2026, 11, 1), dayTypeId)
+        val slot = november.slots.single()
+        assertTrue(service.validate(november.rosterId, tag(november), ValidateAssignmentRequest(slot.slotId, nurseId), admin)
+            .hardViolations.any { it.code == "CONSECUTIVE_WORK_LIMIT" })
+
+        val off = offRequests.submit(wardId, nurseId, LocalDate.of(2026, 10, 31), admin)
+        offRequests.confirm(wardId, off.id, admin)
+        assertTrue(service.validate(november.rosterId, tag(november), ValidateAssignmentRequest(slot.slotId, nurseId), admin).allowed)
+    }
+
+    @Test
+    fun `approved leave overlapping confirmed off does not reset consecutive work`() {
+        val days = (1..5).map { LocalDate.of(2026, 11, it) } + LocalDate.of(2026, 11, 7)
+        var draft = newRoster("2026-11", days, dayTypeId)
+        for (date in days.take(5)) {
+            val slot = draft.slots.single { it.date == date }
+            draft = service.assign(draft.rosterId, slot.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+        }
+        val off = offRequests.submit(wardId, nurseId, LocalDate.of(2026, 11, 6), admin)
+        offRequests.confirm(wardId, off.id, admin)
+        draft = service.getRoster(draft.rosterId, admin)
+        service.addAbsence(draft.rosterId, tag(draft), UUID.randomUUID(),
+            ApprovedAbsenceInput(nurseId, "APPROVED_LEAVE", Instant.parse("2026-11-05T15:00:00Z"),
+                Instant.parse("2026-11-06T15:00:00Z")), admin)
+        draft = service.getRoster(draft.rosterId, admin)
+        val later = draft.slots.single { it.date == days.last() }
+        assertTrue(service.validate(draft.rosterId, tag(draft), ValidateAssignmentRequest(later.slotId, nurseId), admin)
+            .hardViolations.any { it.code == "CONSECUTIVE_WORK_LIMIT" })
     }
 
     @Test
@@ -812,24 +978,24 @@ class RosterServiceIntegrationTest @Autowired constructor(
         assertEquals("COMPLETED", job.status, job.diagnostics.toString())
         var rests = service.listRestDays(draft.rosterId, admin)
         // A target day right after a Night: Tuesday 3 November.
-        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 3), RestDayKind.SOF, suggested = true)), rests.items)
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 3), RestDayKind.SOF, suggested = true)), rests.items.sof())
         assertEquals(listOf(LocalDate.of(2026, 11, 3)), job.diagnostics.filter { it.code == "SOF_SUGGESTED" }.map { it.affectedDate })
 
         // Generating again replaces the suggestion instead of adding a second one.
         runGeneration(service.getRoster(draft.rosterId, admin))
         rests = service.listRestDays(draft.rosterId, admin)
-        assertEquals(1, rests.items.size)
-        assertTrue(rests.items.single().suggested)
+        assertEquals(1, rests.items.sof().size)
+        assertTrue(rests.items.sof().single().suggested)
 
         // Saving the list unchanged keeps the mark; an SOF the admin puts in instead stops further suggestions.
         val current = service.getRoster(draft.rosterId, admin)
         service.replaceRestDays(draft.rosterId, tag(current), rests.items.map { it.copy(suggested = false) }, admin)
-        assertTrue(service.listRestDays(draft.rosterId, admin).items.single().suggested)
+        assertTrue(service.listRestDays(draft.rosterId, admin).items.sof().single().suggested)
         val saved = service.getRoster(draft.rosterId, admin)
         service.replaceRestDays(draft.rosterId, tag(saved), listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF)), admin)
         val adminOwned = runGeneration(service.getRoster(draft.rosterId, admin))
         assertTrue(adminOwned.diagnostics.none { it.code == "SOF_SUGGESTED" })
-        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF)), service.listRestDays(draft.rosterId, admin).items)
+        assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF)), service.listRestDays(draft.rosterId, admin).items.sof())
     }
 
     @Test
@@ -859,11 +1025,11 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val job = runGeneration(service.getRoster(draft.rosterId, admin), preserveLocked = true)
         assertEquals("COMPLETED", job.status, job.diagnostics.toString())
         assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 4), RestDayKind.SOF, suggested = true)),
-            service.listRestDays(draft.rosterId, admin).items)
+            service.listRestDays(draft.rosterId, admin).items.sof())
     }
 
     @Test
-    fun `two Nights on one day both count toward the SOF threshold`() {
+    fun `a nurse takes one Night a date, so a second Night on that date goes unfilled and does not count toward SOF`() {
         jdbc.update("UPDATE wards SET max_consecutive_work_days=31 WHERE ward_id=?", wardId)
         val early = UUID.randomUUID()
         val late = UUID.randomUUID()
@@ -872,15 +1038,17 @@ class RosterServiceIntegrationTest @Autowired constructor(
         jdbc.update("""INSERT INTO shift_types(shift_type_id,ward_id,code,display_name,kind,start_time,end_time,spans_midnight)
             VALUES(?,?,'N2','저녁 나이트','NIGHT','18:00:00','23:00:00',FALSE)""", late, wardId)
         val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
-        // Six Nights on five dates: the 11th has both.
+        // Six Night slots on five dates: the 11th has two, which one nurse may not both take.
         service.replaceRequirements(draft.rosterId, tag(draft), ReplaceRequirementsRequest(
             listOf(2, 4, 6, 9, 11).map { StaffingRequirement(LocalDate.of(2026, 11, it), late, 1, emptyList()) } +
                 StaffingRequirement(LocalDate.of(2026, 11, 11), early, 1, emptyList()),
         ), admin)
         val job = runGeneration(service.getRoster(draft.rosterId, admin))
-        assertEquals("COMPLETED", job.status, job.diagnostics.toString())
-        assertEquals(1, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
-        assertEquals(1, service.listRestDays(draft.rosterId, admin).items.count { it.suggested })
+        assertEquals("PARTIAL", job.status, job.diagnostics.toString())
+        val roster = service.getRoster(draft.rosterId, admin)
+        assertEquals(5, roster.slots.count { it.assignment != null })
+        assertTrue(roster.slots.filter { it.date == LocalDate.of(2026, 11, 11) }.count { it.assignment != null } == 1)
+        assertEquals(0, job.diagnostics.count { it.code == "SOF_SUGGESTED" }, job.diagnostics.toString())
     }
 
     @Test
@@ -921,7 +1089,7 @@ class RosterServiceIntegrationTest @Autowired constructor(
         val job = runGeneration(service.getRoster(draft.rosterId, admin))
         assertEquals("COMPLETED", job.status, job.diagnostics.toString())
         assertEquals(listOf(RosterRestDay(nurseId, LocalDate.of(2026, 11, 20), RestDayKind.SOF, suggested = true)),
-            service.listRestDays(draft.rosterId, admin).items)
+            service.listRestDays(draft.rosterId, admin).items.sof())
     }
 
     @Test
@@ -941,7 +1109,9 @@ class RosterServiceIntegrationTest @Autowired constructor(
 
         val job = runGeneration(service.getRoster(draft.rosterId, admin))
         assertEquals("COMPLETED", job.status, job.diagnostics.toString())
-        assertEquals(emptyList<RosterRestDay>(), service.listRestDays(draft.rosterId, admin).items)
+        assertEquals(emptyList<RosterRestDay>(), service.listRestDays(draft.rosterId, admin).items.sof())
+        // The leave days get no OF: annual leave cannot hold a rest day.
+        assertTrue(service.listRestDays(draft.rosterId, admin).items.none { it.date <= LocalDate.of(2026, 11, 2) })
         assertEquals(nurseId, service.getRoster(draft.rosterId, admin).slots.single().assignment?.nurseId)
     }
 
@@ -1232,6 +1402,60 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     @Test
+    fun `moving a nurse to another shift that day is one step, and a refused move keeps the old shift`() {
+        val date = LocalDate.parse("2026-11-12")
+        val created = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        val draft = service.replaceRequirements(created.rosterId, tag(created), ReplaceRequirementsRequest(listOf(
+            StaffingRequirement(date, dayTypeId, 1, emptyList()), StaffingRequirement(date, nightTypeId, 1, emptyList()),
+        )), admin).let { service.getRoster(created.rosterId, admin) }
+        val day = draft.slots.first { it.shiftTypeId == dayTypeId }.slotId
+        val night = draft.slots.first { it.shiftTypeId == nightTypeId }.slotId
+        val placed = service.assign(draft.rosterId, day, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId, true), admin)
+        jdbc.update("UPDATE nurses SET work_pattern='DAY_EVENING_ONLY' WHERE nurse_id=?", nurseId)
+        val refused = assertThrows(BusinessException::class.java) {
+            service.assign(placed.rosterId, night, tag(placed), UUID.randomUUID(), AssignNurseRequest(nurseId, true, day), admin)
+        }
+        assertEquals("RULE_VIOLATION", refused.errorCode.name)
+        val kept = service.getRoster(placed.rosterId, admin)
+        assertEquals(nurseId, kept.slots.first { it.slotId == day }.assignment?.nurseId)
+        assertEquals(placed.revision, kept.revision)
+        // Only the same nurse's slot on the same date can be released this way.
+        val wrong = assertThrows(BusinessException::class.java) {
+            service.assign(kept.rosterId, night, tag(kept), UUID.randomUUID(), AssignNurseRequest(UUID.randomUUID(), true, day), admin)
+        }
+        assertEquals("SLOT_NOT_FOUND", wrong.errorCode.name)
+        jdbc.update("UPDATE nurses SET work_pattern='GENERAL' WHERE nurse_id=?", nurseId)
+        val moved = service.assign(kept.rosterId, night, tag(kept), UUID.randomUUID(), AssignNurseRequest(nurseId, true, day), admin)
+        assertNull(moved.slots.first { it.slotId == day }.assignment)
+        assertEquals(nurseId, moved.slots.first { it.slotId == night }.assignment?.nurseId)
+        assertEquals(kept.revision + 1, moved.revision)
+    }
+
+    @Test
+    fun `discarding a revision draft keeps the published roster and lets the next edit start a fresh copy`() {
+        val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
+        service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
+        val draft = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        val slotId = draft.slots.first { it.assignment != null }.slotId
+        val edited = service.getRoster(draft.rosterId, admin).let { service.unassign(it.rosterId, slotId, tag(it), admin) }
+        assertTrue(edited > draft.revision)
+        // Only an admin, only with the current revision.
+        val nurse = assertThrows(BusinessException::class.java) { service.discardDraft(draft.rosterId, tag(service.getRoster(draft.rosterId, admin)), "test-nurse") }
+        assertEquals("WARD_ADMIN_REQUIRED", nurse.errorCode.name)
+        val stale = assertThrows(BusinessException::class.java) { service.discardDraft(draft.rosterId, tag(draft), admin) }
+        assertEquals("STALE_ROSTER_REVISION", stale.errorCode.name)
+        service.discardDraft(draft.rosterId, tag(service.getRoster(draft.rosterId, admin)), admin)
+        assertEquals(listOf("PUBLISHED"), service.listRosters(wardId, "2026-11", admin).map { it.status })
+        assertEquals(1, service.publishedWard(wardId, "2026-11", admin).slots.count { it.assignment != null })
+        // A published roster itself is never discarded.
+        val published = service.getRoster(first.rosterId, admin)
+        val notDraft = assertThrows(BusinessException::class.java) { service.discardDraft(first.rosterId, tag(published), admin) }
+        assertEquals("NOT_DRAFT", notDraft.errorCode.name)
+        val again = service.createRoster(wardId, CreateRosterRequest("2026-11"), admin, UUID.randomUUID())
+        assertEquals(1, again.slots.count { it.assignment != null })
+    }
+
+    @Test
     fun `confirming a draft opened before A17 numbers it above every revision of the month`() {
         val first = assign(newRoster("2026-11", LocalDate.of(2026, 11, 2), dayTypeId), nurseId)
         service.confirm(first.rosterId, tag(first), UUID.randomUUID(), acknowledgeAll(first.rosterId), admin)
@@ -1263,6 +1487,81 @@ class RosterServiceIntegrationTest @Autowired constructor(
     }
 
     /** Unassigns every slot of a (revision) draft and returns it as it now stands. */
+    @Test
+    fun `explicit grid rest replacement preserves OF and SOF on rejected work and clears them only on success`() {
+        var draft = newRoster("2026-11", listOf(LocalDate.parse("2026-11-02"), LocalDate.parse("2026-11-05")), dayTypeId)
+        for ((index, kind) in listOf(RestDayKind.OF, RestDayKind.SOF).withIndex()) {
+            val slot = draft.slots.sortedBy { it.date }[index]
+            val rest = RosterRestDay(nurseId, slot.date, kind)
+            service.replaceRestDays(draft.rosterId, tag(draft), listOf(rest), admin)
+            draft = service.getRoster(draft.rosterId, admin)
+            jdbc.update("UPDATE nurses SET work_pattern='NIGHT_ONLY' WHERE nurse_id=?", nurseId)
+            val rejected = assertThrows(BusinessException::class.java) {
+                service.assign(draft.rosterId, slot.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId, true, clearRestDay = true), admin)
+            }
+            assertTrue(rejected.ruleViolations.filterIsInstance<RuleDiagnostic>().any { it.code == "SHIFT_KIND_NOT_ALLOWED" })
+            assertEquals(listOf(rest), service.listRestDays(draft.rosterId, admin).items)
+            assertEquals(draft.revision, service.getRoster(draft.rosterId, admin).revision)
+            jdbc.update("UPDATE nurses SET work_pattern='GENERAL' WHERE nurse_id=?", nurseId)
+            assertThrows(BusinessException::class.java) {
+                service.assign(draft.rosterId, slot.slotId, tag(draft), UUID.randomUUID(), AssignNurseRequest(nurseId), admin)
+            } // default request still respects manual rest days
+            val key = UUID.randomUUID()
+            val input = AssignNurseRequest(nurseId, true, clearRestDay = true)
+            val placed = service.assign(draft.rosterId, slot.slotId, tag(draft), key, input, admin)
+            assertEquals(placed, service.assign(draft.rosterId, slot.slotId, tag(draft), key, input, admin))
+            assertTrue(service.listRestDays(draft.rosterId, admin).items.isEmpty())
+            assertEquals(nurseId, placed.slots.single { it.slotId == slot.slotId }.assignment?.nurseId)
+            assertEquals(draft.revision + 1, placed.revision)
+            draft = placed
+        }
+    }
+
+    @Test
+    fun `clearing a grid rest day never bypasses a confirmed off request`() {
+        val date = LocalDate.parse("2026-11-02")
+        val draft = newRoster("2026-11", date, dayTypeId)
+        val off = offRequests.submit(wardId, nurseId, date, admin)
+        offRequests.confirm(wardId, off.id, admin)
+        val current = service.getRoster(draft.rosterId, admin)
+        val rest = RosterRestDay(nurseId, date, RestDayKind.OF)
+        service.replaceRestDays(current.rosterId, tag(current), listOf(rest), admin)
+        val before = service.getRoster(draft.rosterId, admin)
+        val refused = assertThrows(BusinessException::class.java) {
+            service.assign(before.rosterId, before.slots.single().slotId, tag(before), UUID.randomUUID(), AssignNurseRequest(nurseId, clearRestDay = true), admin)
+        }
+        assertTrue(refused.ruleViolations.filterIsInstance<RuleDiagnostic>().any { it.code == "CONFIRMED_OFF_REQUEST" })
+        assertEquals(before.revision, service.getRoster(before.rosterId, admin).revision)
+        assertEquals(listOf(rest), service.listRestDays(before.rosterId, admin).items)
+    }
+
+    @Test
+    fun `grid OFF transition is atomic and accepts only placements replaced by a rest day`() {
+        val draft = assign(newRoster("2026-11", LocalDate.parse("2026-11-02"), dayTypeId), nurseId)
+        val slot = draft.slots.single()
+        val rest = RosterRestDay(nurseId, slot.date, RestDayKind.OF)
+        val other = newRoster("2026-12", LocalDate.parse("2026-12-02"), dayTypeId).slots.single().slotId
+        for ((items, ids) in listOf(emptyList<RosterRestDay>() to listOf(slot.slotId), listOf(rest) to listOf(slot.slotId, other), listOf(rest) to listOf(slot.slotId, slot.slotId))) {
+            assertThrows(BusinessException::class.java) { service.replaceRestDays(draft.rosterId, tag(draft), items, admin, ids) }
+            assertEquals(draft.revision, service.getRoster(draft.rosterId, admin).revision)
+            assertEquals(nurseId, service.getRoster(draft.rosterId, admin).slots.single().assignment?.nurseId)
+            assertTrue(service.listRestDays(draft.rosterId, admin).items.isEmpty())
+        }
+        // A leave conflict found after releasing the placement must roll the release back too.
+        jdbc.update("INSERT INTO approved_absences(absence_id,roster_id,nurse_id,kind,starts_at,ends_at) VALUES(?,?,?,'APPROVED_LEAVE',?,?)",
+            UUID.randomUUID(), draft.rosterId, nurseId, "2026-11-01T15:00:00Z", "2026-11-02T15:00:00Z")
+        assertThrows(BusinessException::class.java) { service.replaceRestDays(draft.rosterId, tag(draft), listOf(rest), admin, listOf(slot.slotId)) }
+        assertEquals(draft.revision, service.getRoster(draft.rosterId, admin).revision)
+        assertEquals(nurseId, service.getRoster(draft.rosterId, admin).slots.single().assignment?.nurseId)
+        jdbc.update("DELETE FROM approved_absences WHERE roster_id=?", draft.rosterId)
+        val result = service.replaceRestDays(draft.rosterId, tag(draft), listOf(rest), admin, listOf(slot.slotId))
+        assertEquals(draft.revision + 1, result.revision)
+        assertEquals(listOf(rest), result.items)
+        assertNull(service.getRoster(draft.rosterId, admin).slots.single().assignment)
+        val current = service.getRoster(draft.rosterId, admin)
+        assertThrows(BusinessException::class.java) { service.replaceRestDays(current.rosterId, tag(current), listOf(rest), admin, listOf(slot.slotId)) }
+    }
+
     private fun clearAssignments(draft: RosterView): RosterView {
         var current = draft
         current.slots.filter { it.assignment != null }.forEach { slot ->
@@ -1299,4 +1598,8 @@ class RosterServiceIntegrationTest @Autowired constructor(
     private fun acknowledgeAll(rosterId: UUID) = service.confirmationCheck(rosterId, admin).acknowledgeAll()
 
     private fun tag(roster: RosterView): String = "\"${service.etag(roster.rosterId, roster.revision)}\""
+
+    /** SOF days only: automatic placement also puts a suggested OF on every day a nurse does not work. */
+    private fun List<RosterRestDay>.sof() = filter { it.kind == RestDayKind.SOF }
+
 }

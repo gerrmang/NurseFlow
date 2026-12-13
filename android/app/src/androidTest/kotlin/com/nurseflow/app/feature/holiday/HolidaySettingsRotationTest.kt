@@ -44,7 +44,7 @@ class HolidaySettingsRotationTest {
                 rule.onNodeWithText("하루 기준시간 (분)").performScrollTo().assertTextContains("420")
                 assertEquals(before, reads.get())
                 rule.onNodeWithText("대상 월 (YYYY-MM)").performScrollTo().assertTextContains(month)
-                rule.onNodeWithText("뒤로", substring = false).performScrollTo().performClick()
+                rule.onNodeWithContentDescription("뒤로").performClick()
                 rule.onNodeWithText("취소").performClick()
                 rule.onNodeWithText("하루 기준시간 (분)").performScrollTo().assertTextContains("420")
             }

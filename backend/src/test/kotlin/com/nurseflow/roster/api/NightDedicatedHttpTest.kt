@@ -53,7 +53,6 @@ class NightDedicatedHttpTest : ApiTestBase() {
     @Test
     fun `dedicated terms default to the rotation, refuse overlaps and end early or cancel without losing history`() {
         val ward = insertWard()
-        jdbc.update("UPDATE wards SET demo_mode=TRUE WHERE ward_id=?", ward)
         val (admin, token) = userToken()
         val (member, memberToken) = userToken()
         grant(ward, admin, "WARD_ADMIN")
@@ -117,7 +116,6 @@ class NightDedicatedHttpTest : ApiTestBase() {
     @Test
     fun `diagnostics count Nights by start date and report SOF need, dedicated minimum and headcount`() {
         val ward = insertWard()
-        jdbc.update("UPDATE wards SET demo_mode=TRUE WHERE ward_id=?", ward)
         val (admin, token) = userToken()
         val (member, memberToken) = userToken()
         grant(ward, admin, "WARD_ADMIN")

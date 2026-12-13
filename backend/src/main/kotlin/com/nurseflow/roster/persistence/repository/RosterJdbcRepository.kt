@@ -161,6 +161,13 @@ class RosterJdbcRepository(
         wardId, status, java.sql.Date.valueOf(month.atDay(1)), java.sql.Date.valueOf(month.atEndOfMonth()),
     )
 
+    /** Confirmed days across the current month and contiguous published months used by the work-run rule. */
+    fun confirmedOffDays(wardId: UUID, from: java.time.LocalDate, to: java.time.LocalDate): Set<Pair<UUID, java.time.LocalDate>> = jdbc.query(
+        "SELECT nurse_id,off_date FROM off_requests WHERE ward_id=? AND status='CONFIRMED' AND off_date BETWEEN ? AND ?",
+        { rs, _ -> uuid(rs, "nurse_id") to rs.getDate("off_date").toLocalDate() },
+        wardId, java.sql.Date.valueOf(from), java.sql.Date.valueOf(to),
+    ).toSet()
+
     fun wardNurseIds(wardId: UUID): Set<UUID> = jdbc.query(
         "SELECT nurse_id FROM nurses WHERE ward_id=?", { rs, _ -> uuid(rs, "nurse_id") }, wardId,
     ).toSet()
@@ -225,6 +232,9 @@ class RosterJdbcRepository(
         { rs, _ -> uuid(rs, "team_id") }, wardId,
     ).toSet()
 
+    fun deleteSlot(rosterId: UUID, slotId: UUID) { jdbc.update("DELETE FROM roster_slots WHERE roster_id=? AND slot_id=?", rosterId,slotId) }
+    fun setSeniorRequired(rosterId: UUID, slotId: UUID, required: Boolean) { jdbc.update("UPDATE roster_slots SET senior_required=? WHERE roster_id=? AND slot_id=?",required,rosterId,slotId) }
+
     fun deleteSlots(rosterId: UUID) {
         jdbc.update("DELETE FROM roster_slots WHERE roster_id=?", rosterId)
     }
@@ -277,26 +287,18 @@ class RosterJdbcRepository(
     // ── Nurses ──
 
     /**
-     * A record linked to an account is rostered only while that account is an active WARD_MEMBER and not an
-     * active admin (admins are never rostered; a deactivated member has no ward access). Membership and staff
-     * rules keep such records inactive; this predicate also covers data from before those rules, so candidates,
-     * manual and automatic assignment, confirmation and staffing counts agree. An unlinked fictional record
-     * requires the ward's explicit demo mode.
+     * An active nurse record the ward admin registered is rostered whether or not an account is linked to it, so
+     * staff who have not accepted an invitation still take part in automatic placement. A record linked to an
+     * account is rostered only while that account is an active WARD_MEMBER and not an active admin (admins are
+     * never rostered; a deactivated member has no ward access). Membership and staff rules keep such records
+     * inactive; this predicate also covers data from before those rules, so candidates, manual and automatic
+     * assignment, confirmation and staffing counts agree. To leave someone out, the admin deactivates the record.
      */
-    private val rosterable = """nurses.active=TRUE AND ((nurses.subject IS NULL AND EXISTS (
-        SELECT 1 FROM wards w WHERE w.ward_id=nurses.ward_id AND w.demo_mode=TRUE)) OR (
+    private val rosterable = """nurses.active=TRUE AND (nurses.subject IS NULL OR (
         EXISTS (SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
             AND m.role='WARD_MEMBER' AND m.active=TRUE)
         AND NOT EXISTS (SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
             AND m.role='WARD_ADMIN' AND m.active=TRUE)))"""
-
-    fun demoMode(wardId: UUID): Boolean? = jdbc.query(
-        "SELECT demo_mode FROM wards WHERE ward_id=?", { rs, _ -> rs.getBoolean(1) }, wardId,
-    ).firstOrNull()
-
-    fun setDemoMode(wardId: UUID, enabled: Boolean) {
-        jdbc.update("UPDATE wards SET demo_mode=? WHERE ward_id=?", enabled, wardId)
-    }
 
     fun maxConsecutiveWorkDays(wardId: UUID): Int? = jdbc.query(
         "SELECT max_consecutive_work_days FROM wards WHERE ward_id=?", { rs, _ -> rs.getInt(1) }, wardId,
@@ -313,13 +315,17 @@ class RosterJdbcRepository(
     data class EligibilityRow(val id: UUID, val displayName: String, val staffActive: Boolean, val subject: String?,
         val memberActive: Boolean, val adminActive: Boolean)
 
+    /** In the ward table's order: by team, then the admin's order in the team, then name (see [calendarMembers]). */
     fun eligibilityRows(wardId: UUID): List<EligibilityRow> = jdbc.query(
         """SELECT nurses.nurse_id,nurses.display_name,nurses.active,nurses.subject,
                   EXISTS(SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
                       AND m.role='WARD_MEMBER' AND m.active=TRUE) AS member_active,
                   EXISTS(SELECT 1 FROM ward_memberships m WHERE m.ward_id=nurses.ward_id AND m.subject=nurses.subject
                       AND m.role='WARD_ADMIN' AND m.active=TRUE) AS admin_active
-           FROM nurses WHERE nurses.ward_id=? ORDER BY nurses.display_name,nurses.nurse_id""",
+           FROM nurses LEFT JOIN ward_teams t ON t.team_id=nurses.team_id AND t.active=TRUE
+           WHERE nurses.ward_id=?
+           ORDER BY CASE WHEN t.team_id IS NULL THEN 1 ELSE 0 END, t.sort_order, t.name,
+               CASE WHEN nurses.team_order IS NULL THEN 1 ELSE 0 END, nurses.team_order, nurses.display_name, nurses.nurse_id""",
         { rs, _ -> EligibilityRow(uuid(rs,"nurse_id"),rs.getString("display_name"),rs.getBoolean("active"),
             rs.getString("subject"),rs.getBoolean("member_active"),rs.getBoolean("admin_active")) }, wardId,
     )
@@ -364,6 +370,25 @@ class RosterJdbcRepository(
 
     fun activeNurseCount(wardId: UUID): Int =
         jdbc.queryForObject("SELECT COUNT(*) FROM nurses WHERE ward_id=? AND $rosterable", Int::class.java, wardId) ?: 0
+
+    /** Display names of the ward's nurses, active or not, for published rest days. */
+    fun nurseNames(wardId: UUID): Map<UUID, String> = jdbc.query(
+        "SELECT nurse_id, display_name FROM nurses WHERE ward_id=?", { rs, _ -> uuid(rs, "nurse_id") to rs.getString("display_name") }, wardId,
+    ).toMap()
+
+    /**
+     * The ward's nurses as the published ward table lists them: by team (team order, no team last), then the admin's
+     * seniority order in the team, then name. [CalendarMember.rosterable] marks those rostering would place now.
+     */
+    fun calendarMembers(wardId: UUID): List<CalendarMember> = jdbc.query(
+        """SELECT nurses.nurse_id, nurses.display_name, t.team_id, t.name AS team_name, CASE WHEN $rosterable THEN TRUE ELSE FALSE END AS rosterable
+            FROM nurses LEFT JOIN ward_teams t ON t.team_id=nurses.team_id AND t.active=TRUE
+            WHERE nurses.ward_id=?
+            ORDER BY CASE WHEN t.team_id IS NULL THEN 1 ELSE 0 END, t.sort_order, t.name,
+                CASE WHEN nurses.team_order IS NULL THEN 1 ELSE 0 END, nurses.team_order, nurses.display_name, nurses.nurse_id""",
+        { rs, _ -> CalendarMember(uuid(rs, "nurse_id"), rs.getString("display_name"), rs.getObject("team_id", UUID::class.java), rs.getString("team_name"), rs.getBoolean("rosterable")) },
+        wardId,
+    )
 
     fun findNurseIdBySubject(wardId: UUID, subject: String): UUID? = jdbc.query(
         // Same rule as rostering: an admin's (or inactive member's) leftover record has no personal calendar.
@@ -450,6 +475,18 @@ class RosterJdbcRepository(
             jobId, rosterId, requestedBy, sourceRevision, preserveLocked, timeLimitSeconds, createdAt.toString(),
             sourcePolicyRevision, sourceInputHash,
         )
+    }
+
+    /** Removes a draft and everything that belongs only to it. Published rosters are never passed here. */
+    fun deleteDraft(rosterId: UUID) {
+        listOf(
+            "DELETE FROM generation_jobs WHERE roster_id=?",
+            "DELETE FROM roster_demand_plans WHERE roster_id=?",
+            "DELETE FROM approved_absences WHERE roster_id=?",
+            "DELETE FROM roster_rest_days WHERE roster_id=?",
+            "DELETE FROM roster_slots WHERE roster_id=?",
+            "DELETE FROM rosters WHERE roster_id=? AND status='DRAFT'",
+        ).forEach { jdbc.update(it, rosterId) }
     }
 
     fun pendingGenerationCount(rosterId: UUID): Int =
@@ -541,3 +578,6 @@ data class NurseCareer(val nurseId: UUID, val teamId: UUID?, val teamOrder: Int?
 
 /** Oldest publication first: by the instant it was published, then by revision. */
 val PUBLICATION_ORDER: Comparator<DbRoster> = compareBy<DbRoster>({ it.publishedAt }, { it.revision })
+
+
+data class CalendarMember(val nurseId: UUID, val displayName: String, val teamId: UUID?, val teamName: String?, val rosterable: Boolean)

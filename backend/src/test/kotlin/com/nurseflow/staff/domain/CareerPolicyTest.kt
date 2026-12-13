@@ -11,7 +11,7 @@ class CareerPolicyTest {
 
     @Test
     fun `default boundaries are under 1y, 1-3y, 3-6y, 6-10y, 10y plus`() {
-        val expected = mapOf(0 to 1, 11 to 1, 12 to 2, 35 to 2, 36 to 3, 71 to 3, 72 to 4, 119 to 4, 120 to 5, 400 to 5)
+        val expected = mapOf(0 to 1, 11 to 1, 12 to 2, 35 to 2, 36 to 2, 71 to 2, 72 to 3, 119 to 3, 120 to 3, 400 to 3)
         expected.forEach { (months, stage) -> assertEquals(stage, policy.stageFor(months), "$months months") }
     }
 
@@ -23,8 +23,8 @@ class CareerPolicyTest {
     }
 
     @Test
-    fun `policy must have four increasing thresholds and distinct ranks`() {
-        assertTrue(CareerPolicy.isValid(listOf(6, 24, 60, 120), listOf("팀장", "과장", "신규")))
+    fun `policy must have two increasing thresholds and distinct ranks`() {
+        assertTrue(CareerPolicy.isValid(listOf(6, 60), listOf("팀장", "과장", "신규")))
         assertFalse(CareerPolicy.isValid(listOf(12, 36, 72), listOf("신규")))
         assertFalse(CareerPolicy.isValid(listOf(12, 12, 72, 120), listOf("신규")))
         assertFalse(CareerPolicy.isValid(listOf(12, 36, 72, 120), listOf("신규", "신규")))

@@ -29,7 +29,7 @@ jobs:
       - name: Check demo API, runtime and CLI failure recovery
         env:
           NURSEFLOW_B6_TEST_JAR: backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar
-        run: node --test scripts/demo/api.test.mjs scripts/demo/runtime.test.mjs scripts/demo/local.test.mjs
+        run: node --test scripts/demo/api.test.mjs scripts/demo/runtime.test.mjs scripts/demo/local.test.mjs scripts/e2e/process-scope.test.mjs
       - name: Verify fictional seed and two-account invitation flow
         run: node scripts/demo/local.mjs --jar backend/build/libs/nurseflow-backend-0.1.0-SNAPSHOT.jar --verify
 

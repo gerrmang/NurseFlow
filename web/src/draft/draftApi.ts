@@ -18,6 +18,11 @@ export type ConfirmationCheck = S['ConfirmationCheck']
 export type ConfirmAcknowledgements = S['ConfirmAcknowledgements']
 export type NightDiagnostics = S['RosterNightDiagnostics']
 export type NurseNightDiagnosis = S['NurseNightDiagnosis']
+export type Requirement = S['StaffingRequirement']
+export type ShiftType = S['ShiftType']
+export type HolidayDay = S['HolidayCalendarDay']
+export type AffectedAssignment = S['AffectedAssignment']
+export type RestDay = S['RosterRestDay']
 export interface Tagged<T> { value: T; etag: string }
 
 /** An API error that also keeps the server's safe rule diagnostics (422 RULE_VIOLATION, SETUP_INCOMPLETE). */
@@ -51,11 +56,12 @@ const diagnostic = (v: unknown): v is Diagnostic => object(v) && text(v.code, 64
 const staffing = (v: unknown) => object(v) && ['required', 'assigned', 'unfilled', 'hardRuleViolations'].every(k => count(v[k])) && (v.seniorUnfilled == null || count(v.seniorUnfilled))
 const summary = (v: unknown) => object(v) && text(v.rosterId, 64) && text(v.wardId, 64) && month(v.month) && ['DRAFT', 'PUBLISHED'].includes(String(v.status)) && count(v.revision) && zone(v.timeZone) && staffing(v.staffing)
 const assignment = (v: unknown) => v == null || (object(v) && text(v.nurseId, 64) && text(v.displayName, 100) && typeof v.locked === 'boolean')
+const restList = (v: unknown) => object(v) && Array.isArray(v.items) && v.items.every(d => object(d) && text(d.nurseId, 64) && date(d.date) && (d.kind === 'OF' || d.kind === 'SOF'))
 const slot = (v: unknown) => object(v) && text(v.slotId, 64) && date(v.date) && text(v.shiftTypeId, 64) && text(v.shiftCode, 64) && ['DAY', 'EVENING', 'NIGHT', 'OTHER'].includes(String(v.shiftKind)) && instant(v.startAt) && instant(v.endAt) && ['FILLED', 'UNFILLED'].includes(String(v.status)) && assignment(v.assignment) && (v.status === 'FILLED') === (v.assignment != null)
 const roster = (v: unknown) => summary(v) && object(v) && Array.isArray(v.slots) && v.slots.every(slot) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
 const job = (v: unknown) => object(v) && text(v.jobId, 64) && text(v.rosterId, 64) && ['QUEUED', 'RUNNING', ...TERMINAL_JOB].includes(String(v.status)) && count(v.sourceRosterRevision) && instant(v.createdAt) && (v.progressPercent == null || (count(v.progressPercent) && Number(v.progressPercent) <= 100)) && (v.staffing == null || staffing(v.staffing)) && (v.diagnostics == null || (Array.isArray(v.diagnostics) && v.diagnostics.every(diagnostic)))
 const validation = (v: unknown) => object(v) && typeof v.allowed === 'boolean' && Array.isArray(v.hardViolations) && v.hardViolations.every(diagnostic) && Array.isArray(v.softWarnings) && v.softWarnings.every(diagnostic) && count(v.rosterRevision)
-const eligibility = (v: unknown) => object(v) && typeof v.demoMode === 'boolean' && Array.isArray(v.items) && v.items.every(i => object(i) && text(i.nurseId, 64) && text(i.displayName, 100) && typeof i.eligible === 'boolean' && typeof i.reason === 'string')
+const eligibility = (v: unknown) => object(v) && Array.isArray(v.items) && v.items.every(i => object(i) && text(i.nurseId, 64) && text(i.displayName, 100) && typeof i.eligible === 'boolean' && typeof i.reason === 'string')
 const uuidList = (v: unknown) => Array.isArray(v) && v.every(i => text(i, 64))
 const readinessItem = (v: unknown) => object(v) && text(v.key, 64) && ['COMPLETE', 'DEFAULT', 'WARNING', 'MISSING'].includes(String(v.status)) && typeof v.blocking === 'boolean' && text(v.message) && uuidList(v.missing)
 const readiness = (v: unknown) => object(v) && typeof v.ready === 'boolean' && count(v.completedCount) && count(v.totalCount) && Array.isArray(v.items) && v.items.every(readinessItem)
@@ -67,6 +73,8 @@ const unfilledGroup = (v: unknown) => object(v) && count(v.count) && Array.isArr
   v.items.every(i => object(i) && text(i.slotId, 64) && date(i.date) && text(i.shiftCode, 64) && (i.teamId == null || text(i.teamId, 64)) && text(i.message))
 const hourGroup = (v: unknown) => object(v) && count(v.count) && count(v.totalShortfallMinutes) && Array.isArray(v.items) && v.items.length === v.count &&
   v.items.every(i => object(i) && text(i.nurseId, 64) && text(i.displayName, 100) && count(i.targetMinutes) && count(i.creditMinutes) && count(i.shortfallMinutes) && Number(i.shortfallMinutes) > 0 && text(i.message))
+const affected = (v: unknown) => object(v) && text(v.slotId, 64) && date(v.date) && text(v.shiftCode, 64) && text(v.nurseId, 64) && Array.isArray(v.violations) && v.violations.every(diagnostic)
+const changes = (v: unknown) => object(v) && text(v.rosterId, 64) && count(v.revision) && Array.isArray(v.affectedAssignments) && v.affectedAssignments.every(affected)
 const confirmation = (v: unknown) => object(v) && text(v.rosterId, 64) && ['DRAFT', 'PUBLISHED'].includes(String(v.status)) && count(v.revision) && typeof v.confirmable === 'boolean' &&
   Array.isArray(v.blockingViolations) && v.blockingViolations.every(diagnostic) && unfilledGroup(v.generalUnfilled) && unfilledGroup(v.seniorUnfilled) && hourGroup(v.hourShortfalls)
 const nightItem = (v: unknown) => object(v) && text(v.nurseId, 64) && text(v.displayName, 100) && typeof v.rosterable === 'boolean' && count(v.nightCount) && count(v.sofDays) && typeof v.dedicated === 'boolean' &&
@@ -74,6 +82,10 @@ const nightItem = (v: unknown) => object(v) && text(v.nurseId, 64) && text(v.dis
   count(v.nightShortfall) && Array.isArray(v.issues) && v.issues.every(i => typeof i === 'string')
 const night = (v: unknown) => object(v) && text(v.rosterId, 64) && count(v.revision) && object(v.policy) && object(v.dedicatedHeadcount) && count(v.dedicatedHeadcount.required) && count(v.dedicatedHeadcount.assigned) &&
   ['SHORTAGE', 'MET', 'EXCESS'].includes(String(v.dedicatedHeadcount.status)) && Array.isArray(v.items) && v.items.every(nightItem)
+
+const shiftType = (v: unknown) => object(v) && text(v.shiftTypeId, 64) && text(v.code, 64) && ['DAY', 'EVENING', 'NIGHT', 'OTHER'].includes(String(v.kind)) && typeof v.active === 'boolean'
+const holidayDay = (v: unknown) => object(v) && date(v.date) && ['PUBLIC_HOLIDAY', 'SUBSTITUTE_HOLIDAY', 'WARD_REST_DAY', 'WARD_WORKDAY'].includes(String(v.kind))
+const holidays = (v: unknown, m: string) => object(v) && v.month === m && Array.isArray(v.days) && v.days.every(holidayDay) && Array.isArray(v.publicHolidays) && v.publicHolidays.every(holidayDay)
 
 async function problem(response: Response): Promise<never> {
   let code = `HTTP_${response.status}`, violations: Diagnostic[] = [], current: number | null = null
@@ -127,16 +139,40 @@ export function createDraftApi(fetch: AuthorizedFetch, wardId: string) {
     cancel: async (jobId: string, key: string) => checked<GenerationJob>(await fetch(`${job$(jobId)}/cancel`, init('POST', undefined, undefined, key)), job),
     validate: async (id: string, slotId: string, nurseId: string, etag: string) =>
       checked<Validation>(await fetch(`${roster$(id)}/assignments/validate`, init('POST', { slotId, nurseId }, etag)), validation),
-    assign: async (id: string, slotId: string, nurseId: string, locked: boolean, etag: string, key: string) =>
-      tagged<Roster>(await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('PUT', { nurseId, locked }, etag, key)), roster),
+    /** With moveFromSlotId (the same nurse's slot that day), the server releases it and places in one transaction. */
+    assign: async (id: string, slotId: string, nurseId: string, locked: boolean, etag: string, key: string, moveFromSlotId?: string) =>
+      tagged<Roster>(await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('PUT', { nurseId, locked, ...(moveFromSlotId ? { moveFromSlotId } : {}) }, etag, key)), roster),
+    /** Each nurse's team from the ward's staff list, to pick an empty slot of the nurse's own team first. */
+    staffTeams: async () => Object.fromEntries((await checked<{ items: S['StaffMember'][] }>(await fetch(`${ward}/staff?includeInactive=true`), v => object(v) && Array.isArray(v.items) && v.items.every(i => object(i) && text(i.nurseId, 64))))
+      .items.map(i => [i.nurseId, i.team?.teamId ?? null])) as Record<string, string | null>,
+    /** Active and inactive shift types; the requirement template uses the active D/E/N ones. */
+    shiftTypes: async () => (await checked<{ items: ShiftType[] }>(await fetch(`${ward}/shift-types`), v => object(v) && Array.isArray(v.items) && v.items.every(shiftType))).items,
+    /** The month's ward and public holidays, to tell weekday from weekend/holiday demand. */
+    holidays: async (m: string) => checked<{ month: string; days: HolidayDay[]; publicHolidays: HolidayDay[] }>(await fetch(`${ward}/holiday-calendar?${new URLSearchParams({ month: m })}`), v => holidays(v, m)),
+    /** Replaces the whole month's demand. The server refuses it once any slot is assigned. */
+    requirements: async (id: string, items: Requirement[], etag: string) => checked<RosterSummary>(await fetch(`${roster$(id)}/requirements`, init('PUT', { items }, etag)), summary),
     /** A18 ward readiness, used before a draft exists. */
     readiness: async () => checked<WardSetupReadiness>(await fetch(`${ward}/setup-readiness`), readiness),
     precheck: async (id: string) => checked<GenerationPrecheck>(await fetch(`${roster$(id)}/generation-precheck`), precheck),
     confirmationCheck: async (id: string) => checked<ConfirmationCheck>(await fetch(`${roster$(id)}/confirmation-check`), confirmation),
+    /** The draft's assignments that break a hard rule now, each with its own slot (A17). */
+    changes: async (id: string) => checked<{ rosterId: string; revision: number; affectedAssignments: AffectedAssignment[] }>(await fetch(`${roster$(id)}/changes`), changes),
     nightDiagnostics: async (id: string) => checked<NightDiagnostics>(await fetch(`${roster$(id)}/night-diagnostics`), night),
     /** A16. Publishes atomically; the server re-validates hard rules and compares every acknowledgement with its own recount. */
     confirm: async (id: string, acknowledgements: ConfirmAcknowledgements, etag: string, key: string) =>
       tagged<RosterSummary>(await fetch(`${roster$(id)}/confirm`, init('POST', { acknowledgements }, etag, key)), summary),
+    /** Discards a draft. For a revision draft the published roster stays in force, untouched. */
+    discard: async (id: string, etag: string) => {
+      const response = await fetch(roster$(id), init('DELETE', undefined, etag))
+      if (!response.ok) return problem(response)
+    },
+    /** The draft's explicit rest days (OF, SOF): OFF is stated like a shift, a cell with neither is unassigned. */
+    restDays: async (id: string) => tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days`), restList),
+    /** Replaces every rest day of the draft; the server refuses one on a day the nurse works. */
+    fillOff: async (id: string, etag: string) =>
+      tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days/fill-off`, init('POST', {}, etag)), restList),
+    saveRestDays: async (id: string, items: RestDay[], etag: string) =>
+      tagged<{ items: RestDay[] }>(await fetch(`${roster$(id)}/rest-days`, init('PUT', { items: items.map(({ nurseId, date, kind }) => ({ nurseId, date, kind })) }, etag)), restList),
     unassign: async (id: string, slotId: string, etag: string) => {
       const response = await fetch(`${roster$(id)}/slots/${encodeURIComponent(slotId)}/assignment`, init('DELETE', undefined, etag))
       if (!response.ok) return problem(response)

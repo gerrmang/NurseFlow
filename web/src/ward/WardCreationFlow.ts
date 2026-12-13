@@ -135,7 +135,7 @@ export class WardCreationFlow {
       this.update({
         busy: false, uncertain,
         error: uncertain
-          ? `${creationErrors[failure.code] ? creationErrors[failure.code] + ' ' : ''}생성 결과를 확인하지 못했어요. 이미 만들어졌을 수 있어요. 같은 요청 재시도로 결과를 확인하거나 내 병동 목록을 확인해 주세요.`
+          ? `${creationErrors[failure.code] ? creationErrors[failure.code] + ' ' : ''}생성 결과를 확인하지 못했어요. 이미 만들어졌을 수 있어요. 다시 시도로 결과를 확인하거나 병동 목록을 확인해 주세요.`
           : creationErrors[failure.code] ?? '병동을 만들지 못했어요. 계정과 입력을 확인하고 다시 시도해 주세요.',
       })
     }

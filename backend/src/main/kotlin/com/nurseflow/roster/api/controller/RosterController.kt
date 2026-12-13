@@ -44,6 +44,17 @@ class RosterController(private val service: RosterService, private val generatio
         return ResponseEntity.ok().eTag(service.etag(result.rosterId, result.revision)).body(result.toResponse())
     }
 
+    /** Discards a draft; a published roster of the month stays in force untouched. */
+    @DeleteMapping("/rosters/{rosterId}")
+    fun discard(
+        @PathVariable rosterId: UUID,
+        @RequestHeader("If-Match") ifMatch: String,
+        @CurrentSubject subject: String,
+    ): ResponseEntity<Void> {
+        service.discardDraft(rosterId, ifMatch, subject)
+        return ResponseEntity.noContent().build()
+    }
+
     @PutMapping("/rosters/{rosterId}/requirements")
     fun requirements(
         @PathVariable rosterId: UUID,
@@ -53,6 +64,13 @@ class RosterController(private val service: RosterService, private val generatio
     ): ResponseEntity<RosterSummary> {
         val result = service.replaceRequirements(rosterId, ifMatch, request.toCommand(), subject)
         return ResponseEntity.ok().eTag(service.etag(result.rosterId, result.revision)).body(result.toResponse())
+    }
+
+    @PutMapping("/rosters/{rosterId}/requirements/adjustments")
+    fun adjustRequirements(@PathVariable rosterId: UUID, @RequestHeader("If-Match") ifMatch: String,
+        @Valid @RequestBody request: AdjustRequirementsRequest, @CurrentSubject subject: String): ResponseEntity<RosterSummary> {
+        val result = service.replaceRequirements(rosterId, ifMatch, ReplaceRequirementsRequest(request.items).toCommand(), subject, true, request.releaseSlotIds)
+        return ResponseEntity.ok().eTag(service.etag(result.rosterId,result.revision)).body(result.toResponse())
     }
 
     @GetMapping("/rosters/{rosterId}/absences")

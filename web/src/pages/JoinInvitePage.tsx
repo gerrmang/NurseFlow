@@ -117,7 +117,7 @@ function AnonymousInvite({ notice }: { notice?: string }) {
       <section className="card">
         <h1>초대를 받았어요</h1>
         <RestoreNotice />
-        <p>로그인하면 초대받은 병동과 역할을 확인하고 가입할 수 있어요.</p>
+        <p>카카오로 로그인하면 초대받은 병원·병동과 역할을 확인하고, 간호사는 병원 입사 연월만 입력하면 바로 가입돼요.</p>
         {shownNotice && !errorCode && (
           <p role="status" className="notice">
             {noticeMessage(shownNotice)}
@@ -145,7 +145,7 @@ function AnonymousInvite({ notice }: { notice?: string }) {
             </button>
           ) : (
             <button type="button" className="kakao" onClick={() => void login(false)} disabled={busy || cookiesDisabled}>
-              {busy ? '카카오로 이동하는 중…' : '카카오로 로그인'}
+              {busy ? '카카오로 이동하는 중…' : '카카오로 로그인하고 가입'}
             </button>
           )}
           <button type="button" className="secondary" onClick={() => store.discard()} disabled={busy}>
@@ -340,7 +340,7 @@ function JoinFlow({ invite, user, linkBusy }: { invite: PendingInvite; user: Ses
             )}
             {phase.preview.role === 'WARD_MEMBER' ? (
               <div className="field">
-                <label htmlFor="join-month">병원 입사 연월 (예: 2021-03)</label>
+                <label htmlFor="join-month">병원 입사 연월</label>
                 <input
                   id="join-month"
                   type="text"
@@ -349,8 +349,11 @@ function JoinFlow({ invite, user, linkBusy }: { invite: PendingInvite; user: Ses
                   value={month}
                   onChange={(event) => setMonth(event.target.value)}
                   autoComplete="off"
+                  placeholder="예: 2021-03"
+                  aria-describedby="join-month-hint"
                   aria-invalid={phase.error === 'joinMonthRequired' || phase.error === 'invalidJoinMonth'}
                 />
+                <span id="join-month-hint" className="notice">관리자가 등록한 간호사 기록과 연결돼요. 실제 경력은 관리자가 따로 확인해요.</span>
               </div>
             ) : (
               <p className="notice">관리자 초대는 입사 연월 입력 없이 가입해요.</p>

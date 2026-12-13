@@ -121,13 +121,14 @@ class SetupReadinessEvaluatorTest {
     }
 
     @Test
-    fun `one senior can hold non-overlapping day and evening slots of one date`() {
+    fun `one senior cannot hold day and evening slots of one date`() {
         val slots = listOf(seniorSlot(teamA, 3, ShiftKind.DAY), seniorSlot(teamA, 3, ShiftKind.EVENING))
         val coverage = SetupReadinessEvaluator.seniorCoverage(ward(nurses = listOf(nurse(teamA, senior = true))), roster(slots))
-        assertTrue(coverage.none { it.shortage }, coverage.toString())
         val total = coverage.single { it.shiftKind == null }
         assertEquals(2, total.requiredSeniorSlots)
-        assertEquals(1, total.requiredSeniorDays)
+        assertEquals(2, total.requiredSeniorDays)
+        assertEquals(listOf(SeniorShortageReason.SAME_DAY), total.reasons)
+        assertTrue(coverage.filter { it.shiftKind != null }.none { it.shortage }, coverage.toString())
     }
 
     @Test
